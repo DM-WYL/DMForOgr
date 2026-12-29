@@ -6,6 +6,14 @@
  *
  ******************************************************************************
  * Copyright (c) 2024, YiLun Wu
+ * Portions Copyright (c) 2000, Frank Warmerdam
+ * Portions Copyright (c) 2008-2013, Even Rouault <even dot rouault at spatialys.com>
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Adapted from GDAL's PostgreSQL driver
+ * (ogr/ogrsf_frmts/pg/ogrpglayer.cpp).
+ * DM-specific changes use the DM DPI API and DMGEO2 instead of libpq.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -196,19 +204,10 @@ OGRFeature *OGRDAMENGLayer::RecordToFeature(
                 pabyData = result[iField][iRecord];
                 if (pabyData)
                 {
-                    int length;
-                    GByte *pabyEWKB = OGRDAMENG_Geo_To_Hexwkb(
-                        reinterpret_cast<GSERIALIZED *>(pabyData), &length);
-                    if (!pabyEWKB)
-                    {
-                        CPLError(CE_Failure, CPLE_AppDefined,
-                                 "DAMENG:Invalid Input Geometry Data!");
-                        return NULL;
-                    }
-                    poGeometry =
-                        OGRGeometryFromEWKB(pabyEWKB, length, nullptr, false);
-                    CPLFree(pabyEWKB);
-                    if (poGeometry != nullptr)
+                    if (OGRDAMENGGeometryFromGSerialized(
+                            reinterpret_cast<const GByte *>(pabyData), 0,
+                            &poGeometry) == OGRERR_NONE &&
+                        poGeometry != nullptr)
                     {
                         poGeometry->assignSpatialReference(
                             poGeomFieldDefn->GetSpatialRef());
@@ -632,10 +631,7 @@ OGRErr OGRDAMENGLayer::IGetExtent(int iGeomField, OGREnvelope *psExtent,
             OGRERR_NONE)
             return OGRERR_NONE;
     }
-    if (iGeomField == 0)
-        return OGRLayer::GetExtent(psExtent, bForce);
-    else
-        return OGRLayer::GetExtent(iGeomField, psExtent, bForce);
+    return OGRLayer::IGetExtent(iGeomField, psExtent, bForce);
 }
 
 /************************************************************************/
@@ -916,11 +912,9 @@ const OGRSpatialReference *OGRDAMENGGeomFieldDefn::GetSpatialRef() const
         poLayer->ResolveSRID(this);
     if (poSRS == nullptr && nSRSId > 0)
     {
-        poSRS = poLayer->GetDS()->FetchSRS(nSRSId);
-        if (poSRS != nullptr)
-            const_cast<OGRSpatialReference *>(poSRS)->Reference();
+        poSRS.reset(poLayer->GetDS()->FetchSRS(nSRSId), true);
     }
-    return poSRS;
+    return poSRS.get();
 }
 
 /************************************************************************/

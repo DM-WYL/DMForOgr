@@ -7,6 +7,8 @@
  ******************************************************************************
  * Copyright (c) 2024, YiLun Wu
  *
+ * SPDX-License-Identifier: MIT
+ *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
  * to deal in the Software without restriction, including without limitation
@@ -89,6 +91,7 @@ void OGRDAMENGStatement::Clean()
             for (int num = 0; num < insert_num; num++)
             {
                 CPLFree(insert_geovalues[iparam][num]);
+                insert_geovalues[iparam][num] = nullptr;
             }
         }
         insert_num = 0;
@@ -373,12 +376,13 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
                 }
             }
         }
-        insert_geovalues = reinterpret_cast<GSERIALIZED ***>(
-            CPLCalloc(sizeof(GSERIALIZED **), i));
+        insert_geovalues =
+            reinterpret_cast<GByte ***>(CPLCalloc(sizeof(GByte **), i));
         for (int iparam = 0; iparam < i; iparam++)
         {
-            insert_geovalues[iparam] = reinterpret_cast<GSERIALIZED **>(
-                CPLCalloc(sizeof(GSERIALIZED *), FORCED_INSERT_NUM));
+            insert_geovalues[iparam] =
+                reinterpret_cast<GByte **>(CPLCalloc(sizeof(GByte *),
+                                                     FORCED_INSERT_NUM));
         }
 
         valuesnum = param_nums - i;
@@ -405,7 +409,7 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
         char s[100];
         strncpy(s, poGeomFieldDefn->GetNameRef(), 99);
         s[99] = '\0';
-        if (mymap[s] == num + 1 && poGeom != nullptr)
+        if (mymap[strToupper(s)] == num + 1 && poGeom != nullptr)
         {
             if (i < params->GetGeomFieldCount())
                 i++;
@@ -422,14 +426,18 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
 
                 if (!CPLTestBool(CPLGetConfigOption("DM_USE_TEXT", "NO")))
                 {
-                    OGREnvelope3D Envelope;
-                    poGeom->getEnvelope(&Envelope);
-                    char *pszHexEWKB =
-                        OGRGeometryToHexEWKB(poGeom, nSRSId, 3, 3);
-                    insert_geovalues[num][insert_num] =
-                        OGRDAMENGGeo_From_Hexwkb(pszHexEWKB, &gser_length,
-                                                 Envelope);
-                    CPLFree(pszHexEWKB);
+                    GByte *pabyGeometry = nullptr;
+                    size_t nGeometrySize = 0;
+                    if (OGRDAMENGGeometryToGSerialized(
+                            poGeom, nSRSId, &pabyGeometry,
+                            &nGeometrySize) != OGRERR_NONE)
+                    {
+                        CPLError(CE_Failure, CPLE_AppDefined,
+                                 "failed to serialize geometry value");
+                        return CE_Failure;
+                    }
+                    insert_geovalues[num][insert_num] = pabyGeometry;
+                    gser_length = nGeometrySize;
                     if (!DSQL_SUCCEEDED(dpi_set_obj_val(
                             insert_objs[num][insert_num], 1, DSQL_C_BINARY,
                             insert_geovalues[num][insert_num], gser_length)))
@@ -563,6 +571,7 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
         for (int num = 0; num < FORCED_INSERT_NUM; num++)
         {
             CPLFree(insert_geovalues[iparam][num]);
+            insert_geovalues[iparam][num] = nullptr;
         }
     }
 

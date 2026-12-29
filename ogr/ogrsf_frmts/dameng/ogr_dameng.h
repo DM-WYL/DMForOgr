@@ -7,6 +7,13 @@
  *
  ******************************************************************************
  * Copyright (c) 2024, YiLun Wu
+ * Portions Copyright (c) 2000, Frank Warmerdam
+ * Portions Copyright (c) 2008-2013, Even Rouault <even dot rouault at spatialys.com>
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Adapted from GDAL's PostgreSQL driver (ogr/ogrsf_frmts/pg/ogr_pg.h).
+ * DM-specific changes use the DM DPI API and DMGEO2 instead of libpq.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -27,8 +34,8 @@
  * DEALINGS IN THE SOFTWARE.
  ****************************************************************************/
 
-#ifndef OGR_DM_H_INCLUDED
-#define OGR_DM_H_INCLUDED
+#ifndef OGR_DAMENG_H_INCLUDED
+#define OGR_DAMENG_H_INCLUDED
 
 #include "ogrsf_frmts.h"
 #include "cpl_port.h"
@@ -71,14 +78,6 @@ typedef enum
     GEOM_TYPE_GEOGRAPHY = 2,
     GEOM_TYPE_WKB = 3
 } DMGeoType;
-
-typedef struct
-{
-    unsigned int size; /* For DMGEO2 use only, use VAR* macros to manipulate. */
-    unsigned char srid[3]; /* 24 bits of SRID */
-    unsigned char gflags;  /* HasZ, HasM, HasBBox, IsGeodetic */
-    unsigned char data[1]; /* See gserialized.txt */
-} GSERIALIZED;
 
 typedef struct
 {
@@ -234,7 +233,7 @@ class CPL_DLL OGRDAMENGStatement
     DmColDesc *paramdescs = nullptr;
     dhobj **insert_objs;
     dhobjdesc insert_objdesc;
-    GSERIALIZED ***insert_geovalues;
+    GByte ***insert_geovalues;
     char ***insert_values;
     int geonum;
     int valuesnum;
@@ -422,7 +421,7 @@ class OGRDAMENGTableLayer final : public OGRDAMENGLayer
     OGRErr DeleteField(int iField) override;
     virtual OGRErr AlterFieldDefn(int iField, OGRFieldDefn *poNewFieldDefn,
                                   int nFlags) override;
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
     OGRErr IGetExtent(int iGeomField, OGREnvelope *psExtent,
                       bool bForce) override;
 
@@ -531,7 +530,7 @@ class OGRDAMENGResultLayer final : public OGRDAMENGLayer
     OGRErr ISetSpatialFilter(int iGeomField,
                              const OGRGeometry *poGeom) override;
 
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
 
     OGRFeature *GetNextFeature() override;
 
@@ -641,7 +640,7 @@ class OGRDAMENGDataSource final : public OGRDataSource
                            const OGRGeomFieldDefn *poGeomFieldDefn,
                            CSLConstList papszOptions) override;
 
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
 
     OGRLayer *ExecuteSQL(const char *pszSQLCommand,
                          OGRGeometry *poSpatialFilter,
@@ -670,9 +669,13 @@ char *OGRDAMENGCommonLaunderName(const char *pszSrcName,
 void OGRDAMENGCommonAppendFieldValue(CPLString &osCommand,
                                      OGRFeature *poFeature, int i);
 
-GSERIALIZED *OGRDAMENGGeo_From_Hexwkb(const char *pszLEHex, size_t *size,
-                                      OGREnvelope3D sEnvelope);
+OGRErr OGRDAMENGGeometryToGSerialized(const OGRGeometry *poGeometry,
+                                      int nSrsId,
+                                      GByte **ppabyBuffer,
+                                      size_t *pnSize);
 
-GByte *OGRDAMENG_Geo_To_Hexwkb(GSERIALIZED *geom, int *size);
+OGRErr OGRDAMENGGeometryFromGSerialized(const GByte *pabyBuffer,
+                                        size_t nBufferSize,
+                                        OGRGeometry **ppoGeometry);
 
-#endif  // !OGR_DM_H_INCLUDED
+#endif  // !OGR_DAMENG_H_INCLUDED

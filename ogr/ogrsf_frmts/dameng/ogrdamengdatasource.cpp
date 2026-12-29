@@ -6,6 +6,14 @@
  *
  ******************************************************************************
  * Copyright (c) 2024, YiLun Wu
+ * Portions Copyright (c) 2000, Frank Warmerdam
+ * Portions Copyright (c) 2008-2014, Even Rouault <even dot rouault at spatialys.com>
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Adapted from GDAL's PostgreSQL driver
+ * (ogr/ogrsf_frmts/pg/ogrpgdatasource.cpp).
+ * DM-specific changes use the DM DPI API and DMGEO2 instead of libpq.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -922,7 +930,7 @@ OGRDAMENGDataSource::ICreateLayer(const char *pszLayerName,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRDAMENGDataSource::TestCapability(const char *pszCap) const
+bool OGRDAMENGDataSource::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, ODsCCreateLayer) || EQUAL(pszCap, ODsCDeleteLayer) ||

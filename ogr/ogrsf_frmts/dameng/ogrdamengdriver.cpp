@@ -1,11 +1,18 @@
 /******************************************************************************
  *
  * Project:  OpenGIS Simple Features Reference Implementation
- * Purpose:  Implements OGRPGDriver class.
+ * Purpose:  Implements the OGR DAMENG driver.
  * Author:   YiLun Wu, wuyilun@dameng.com
  *
  ******************************************************************************
  * Copyright (c) 2024, YiLun Wu
+ * Portions Copyright (c) 2000, Frank Warmerdam
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Adapted from GDAL's PostgreSQL driver
+ * (ogr/ogrsf_frmts/pg/ogrpgdriver.cpp and ogrpgdrivercore.cpp).
+ * DM-specific changes use the DM DPI API and DMGEO2 instead of libpq.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),

@@ -1,3 +1,6 @@
+# DAMENG (DMGEO2) OGR driver: CMake target definitions.
+# SPDX-License-Identifier: MIT
+
 add_gdal_driver(
   TARGET ogr_DAMENG
   SOURCES ogrdamengdatasource.cpp
@@ -9,7 +12,7 @@ add_gdal_driver(
           ogrdamengresultlayer.cpp
           ogrdamengtablelayer.cpp
           ogrdamengutility.cpp
-          ogrdamengtransform.cpp
+          ogrdamenggeometry.cpp
           PLUGIN_CAPABLE)
 gdal_standard_includes(ogr_DAMENG)
 

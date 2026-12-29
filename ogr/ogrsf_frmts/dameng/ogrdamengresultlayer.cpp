@@ -6,6 +6,14 @@
  *
  ******************************************************************************
  * Copyright (c) 2024, YiLun Wu
+ * Portions Copyright (c) 2002, Frank Warmerdam
+ * Portions Copyright (c) 2008-2013, Even Rouault <even dot rouault at spatialys.com>
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Adapted from GDAL's PostgreSQL driver
+ * (ogr/ogrsf_frmts/pg/ogrpgresultlayer.cpp).
+ * DM-specific changes use the DM DPI API and DMGEO2 instead of libpq.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -162,7 +170,7 @@ GIntBig OGRDAMENGResultLayer::GetFeatureCount(int bForce)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRDAMENGResultLayer::TestCapability(const char *pszCap) const
+bool OGRDAMENGResultLayer::TestCapability(const char *pszCap) const
 
 {
     GetLayerDefn();

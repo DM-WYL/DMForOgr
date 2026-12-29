@@ -2,10 +2,18 @@
  *
  * Project:  OpenGIS Simple Features Reference Implementation
  * Purpose:  Implements OGRDAMENGTableLayer class.
- * Author:   Yilun Wu, wuyilun@dameng.com
+ * Author:   YiLun Wu, wuyilun@dameng.com
  *
  ******************************************************************************
  * Copyright (c) 2024, YiLun Wu
+ * Portions Copyright (c) 2000, Frank Warmerdam
+ * Portions Copyright (c) 2008-2014, Even Rouault <even dot rouault at spatialys.com>
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Adapted from GDAL's PostgreSQL driver
+ * (ogr/ogrsf_frmts/pg/ogrpgtablelayer.cpp).
+ * DM-specific changes use the DM DPI API and DMGEO2 instead of libpq.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -1498,10 +1506,10 @@ OGRErr OGRDAMENGTableLayer::CreateFeatureViaInsert(OGRFeature *poFeature)
                 InsertSQL += ", ";
                 sql += ",";
             }
-            InsertSQL += "\"";
-            InsertSQL += hResult[0];
-            InsertSQL += "\"";
-            mymap.insert(std::make_pair(hResult[0], num++));
+            InsertSQL += OGRDAMENGEscapeColumnName(hResult[0]);
+            char szUpperName[256] = {};
+            CPLStrlcpy(szUpperName, hResult[0], sizeof(szUpperName));
+            mymap.insert(std::make_pair(strToupper(szUpperName), num++));
             sql += "?";
             hResult = oCommand.SimpleFetchRow();
         }
@@ -1518,7 +1526,7 @@ OGRErr OGRDAMENGTableLayer::CreateFeatureViaInsert(OGRFeature *poFeature)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRDAMENGTableLayer::TestCapability(const char *pszCap) const
+bool OGRDAMENGTableLayer::TestCapability(const char *pszCap) const
 
 {
     if (bUpdate)
@@ -2328,7 +2336,7 @@ OGRErr OGRDAMENGTableLayer::IGetExtent(int iGeomField, OGREnvelope *psExtent,
             "Unable to get estimated extent by DMGEO2. Trying real extent.");
     }
 
-    return OGRLayer::GetExtent(psExtent, bForce);
+    return OGRLayer::IGetExtent(0, psExtent, bForce);
 }
 
 /************************************************************************/

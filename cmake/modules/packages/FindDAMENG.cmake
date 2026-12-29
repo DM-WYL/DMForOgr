@@ -1,3 +1,8 @@
+# CMake find module for the Dameng client library used by the DAMENG OGR
+# driver. DM_HOME may point to the Dameng installation directory.
+#
+# SPDX-License-Identifier: MIT
+
 set(DM_HOME $ENV{DM_HOME})
 
 find_path(DAMENG_INCLUDE_DIR NAMES DPI.h PATHS

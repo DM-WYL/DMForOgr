@@ -1,11 +1,13 @@
 /******************************************************************************
  *
  * Project:  OpenGIS Simple Features Reference Implementation
- * Purpose:  Utility methods
+ * Purpose:  Utility helpers shared by the DAMENG OGR driver.
  * Author:   YiLun Wu, wuyilun@dameng.com
  *
  ******************************************************************************
  * Copyright (c) 2024, YiLun Wu
+ *
+ * SPDX-License-Identifier: MIT
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
