@@ -227,6 +227,18 @@ def test_gdalalg_vector_set_field_type_errors():
             ]
         )
 
+    # Input does not exist
+    alg = get_set_field_type_alg()
+    alg["input"] = "/vsimem/does_not_exist"
+    alg["field-name"] = "value"
+    alg["field-type"] = "integer"
+    alg["output-format"] = "stream"
+    with pytest.raises(
+        Exception,
+        match="No such file or directory",
+    ):
+        alg.Run()
+
     # No output
     alg = get_set_field_type_alg()
     alg["input"] = src_ds
@@ -281,11 +293,22 @@ def test_gdalalg_set_field_type_completion(tmp_path):
         f"{gdal_path} completion gdal vector set-field-type --input ../ogr/data/poly.shp --field-name"
     )
     assert "EAS_ID" in out
+    assert "OGR_GEOMETRY" not in out
 
     out = gdaltest.runexternal(
         f"{gdal_path} completion gdal pipeline read ../ogr/data/poly.shp ! set-field-type --field-name "
     )
     assert "EAS_ID" in out
+
+    out = gdaltest.runexternal(
+        f"{gdal_path} completion gdal pipeline read ../ogr/data/poly.shp ! set-field-type --active-layer poly --field-name "
+    )
+    assert "EAS_ID" in out
+
+    out = gdaltest.runexternal(
+        f"{gdal_path} completion gdal pipeline read ../ogr/data/poly.shp ! set-field-type --active-layer invalid --field-name "
+    )
+    assert "EAS_ID" not in out
 
     # No completion when there is a tee operator as this can be a slow operation
     out = gdaltest.runexternal(
@@ -345,7 +368,7 @@ def test_gdalalg_set_field_type_multiple_layers(tmp_vsimem, tmp_path):
     assert alg.Run()
 
     # Verify
-    with gdal.OpenEx(out_filename, gdal.OF_VECTOR) as out_ds:
+    with gdal.Open(out_filename, gdal.OF_VECTOR) as out_ds:
         assert out_ds.GetLayerCount() == 2
         assert out_ds.GetLayer(0).GetFeatureCount() == 1
         assert out_ds.GetLayer(1).GetFeatureCount() == 1
@@ -390,7 +413,7 @@ def test_gdalalg_set_field_type_multiple_layers(tmp_vsimem, tmp_path):
     src_ds = None
 
     # Verify
-    with gdal.OpenEx(out_filename, gdal.OF_VECTOR) as out_ds:
+    with gdal.Open(out_filename, gdal.OF_VECTOR) as out_ds:
         assert out_ds.GetLayerCount() == 1
         assert out_ds.GetLayer(0).GetFeatureCount() == 1
         assert (
@@ -422,8 +445,8 @@ def test_gdalalg_set_field_type_src_field_type():
         "vector",
         "set-field-type",
         input=src_ds,
-        src_field_type="String",
-        dst_field_type="Integer",
+        input_field_type="String",
+        output_field_type="Integer",
         output_format="MEM",
     )
     ds = alg.Output()
@@ -432,6 +455,39 @@ def test_gdalalg_set_field_type_src_field_type():
     assert f["string1"] == 123
     assert f["string2"] == 456
     assert f["real"] == 1.25
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"field_name": "date"}, {"input_field_type": "Date"}]
+)
+def test_gdalalg_set_field_type_unconvertible_value(kwargs):
+
+    src_ds = gdal.GetDriverByName("MEM").CreateDataSource("")
+    lyr = src_ds.CreateLayer("layer", geom_type=ogr.wkbPoint)
+    lyr.CreateField(ogr.FieldDefn("name", ogr.OFTString))
+    lyr.CreateField(ogr.FieldDefn("date", ogr.OFTDate))
+    f = ogr.Feature(lyr.GetLayerDefn())
+    f["name"] = "foo"
+    f["date"] = "2024/06/01"
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (1 2)"))
+    lyr.CreateFeature(f)
+
+    with gdaltest.error_raised(gdal.CE_Warning, "setting it to NULL"):
+        alg = gdal.Run(
+            "vector",
+            "set-field-type",
+            input=src_ds,
+            output_field_type="Integer",
+            output_format="MEM",
+            **kwargs,
+        )
+    ds = alg.Output()
+    lyr = ds.GetLayer(0)
+    assert lyr.GetFeatureCount() == 1
+    f = lyr.GetNextFeature()
+    assert f["name"] == "foo"
+    assert f["date"] is None
+    assert f.GetGeometryRef().ExportToWkt() == "POINT (1 2)"
 
 
 @pytest.mark.require_driver("CSV")
@@ -475,3 +531,23 @@ def test_gdalalg_set_field_type_pipeline_fuse_in_open_not_supported(tmp_vsimem):
         assert lyr_defn.GetFieldDefn(0).GetType() == ogr.OFTDate
         assert lyr_defn.GetFieldDefn(1).GetType() == ogr.OFTInteger64
         assert lyr_defn.GetFieldDefn(2).GetType() == ogr.OFTInteger
+
+
+@pytest.mark.parametrize("field_type", ["Integer", "Integer64"])
+def test_gdalalg_set_field_type_pipeline_filter(field_type):
+
+    src_ds = gdal.GetDriverByName("MEM").CreateVector("")
+    src_lyr = src_ds.CreateLayer("test", geom_type=ogr.wkbNone)
+    src_lyr.CreateField(ogr.FieldDefn("id", ogr.OFTInteger))
+    for i in range(1, 4):
+        f = ogr.Feature(src_lyr.GetLayerDefn())
+        f["id"] = i
+        src_lyr.CreateFeature(f)
+
+    with gdal.alg.vector.pipeline(
+        input=src_ds,
+        pipeline=f'read ! set-field-type --field-name id --field-type {field_type} ! filter --where "id = 2"',
+    ) as alg:
+        ds = alg.Output()
+        lyr = ds.GetLayer(0)
+        assert [f["id"] for f in lyr] == [2]

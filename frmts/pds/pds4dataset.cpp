@@ -41,6 +41,28 @@
 #define CURRENT_CART_VERSION "1O00_1970"
 
 /************************************************************************/
+/*                   PDS4BrowseImageProxyRasterBand()                   */
+/************************************************************************/
+
+PDS4BrowseImageProxyRasterBand::PDS4BrowseImageProxyRasterBand(
+    GDALRasterBand *poBaseBandIn)
+    : m_poBaseBand(poBaseBandIn)
+{
+    eDataType = m_poBaseBand->GetRasterDataType();
+    m_poBaseBand->GetBlockSize(&nBlockXSize, &nBlockYSize);
+}
+
+/************************************************************************/
+/*                      RefUnderlyingRasterBand()                       */
+/************************************************************************/
+
+GDALRasterBand *PDS4BrowseImageProxyRasterBand::RefUnderlyingRasterBand(
+    bool /*bForceOpen*/) const
+{
+    return m_poBaseBand;
+}
+
+/************************************************************************/
 /*                       PDS4WrapperRasterBand()                        */
 /************************************************************************/
 
@@ -1073,7 +1095,7 @@ void PDS4Dataset::ReadGeoreferencing(CPLXMLNode *psProduct)
                 CPLString(osProjName).replaceAll(' ', '_').c_str());
             if (psProjParamNode == nullptr &&
                 // typo in https://pds.nasa.gov/pds4/cart/v1/PDS4_CART_1700.sch
-                EQUAL(osProjName, "Orothographic"))
+                cpl::equals_ci(osProjName, "Orothographic"))
             {
                 psProjParamNode =
                     CPLGetXMLNode(psMapProjection, "Orthographic");
@@ -1120,12 +1142,12 @@ void PDS4Dataset::ReadGeoreferencing(CPLXMLNode *psProduct)
             CPLXMLNode *psObliquePoint =
                 CPLGetXMLNode(psProjParamNode, "Oblique_Line_Point");
 
-            if (EQUAL(osProjName, "Equirectangular"))
+            if (cpl::equals_ci(osProjName, "Equirectangular"))
             {
                 oSRS.SetEquirectangular2(dfCenterLat, dfCenterLon,
                                          dfStdParallel1, 0, 0);
             }
-            else if (EQUAL(osProjName, "Lambert Conformal Conic"))
+            else if (cpl::equals_ci(osProjName, "Lambert Conformal Conic"))
             {
                 if (bGotScale)
                 {
@@ -1145,7 +1167,7 @@ void PDS4Dataset::ReadGeoreferencing(CPLXMLNode *psProduct)
                                 dfCenterLon, 0, 0);
                 }
             }
-            else if (EQUAL(osProjName, "Mercator"))
+            else if (cpl::equals_ci(osProjName, "Mercator"))
             {
                 if (bGotScale)
                 {
@@ -1159,11 +1181,11 @@ void PDS4Dataset::ReadGeoreferencing(CPLXMLNode *psProduct)
                                         dfCenterLon, 0.0, 0.0);
                 }
             }
-            else if (EQUAL(osProjName, "Orthographic"))
+            else if (cpl::equals_ci(osProjName, "Orthographic"))
             {
                 oSRS.SetOrthographic(dfCenterLat, dfCenterLon, 0.0, 0.0);
             }
-            else if (EQUAL(osProjName, "Oblique Mercator") &&
+            else if (cpl::equals_ci(osProjName, "Oblique Mercator") &&
                      (psObliqueAzimuth != nullptr || psObliquePoint != nullptr))
             {
                 if (psObliqueAzimuth)
@@ -1217,19 +1239,19 @@ void PDS4Dataset::ReadGeoreferencing(CPLXMLNode *psProduct)
                                     dfLong2, dfScale, 0.0, 0.0);
                 }
             }
-            else if (EQUAL(osProjName, "Polar Stereographic"))
+            else if (cpl::equals_ci(osProjName, "Polar Stereographic"))
             {
                 oSRS.SetPS(dfCenterLat, dfCenterLon, dfScale, 0, 0);
             }
-            else if (EQUAL(osProjName, "Polyconic"))
+            else if (cpl::equals_ci(osProjName, "Polyconic"))
             {
                 oSRS.SetPolyconic(dfCenterLat, dfCenterLon, 0, 0);
             }
-            else if (EQUAL(osProjName, "Sinusoidal"))
+            else if (cpl::equals_ci(osProjName, "Sinusoidal"))
             {
                 oSRS.SetSinusoidal(dfCenterLon, 0, 0);
             }
-            else if (EQUAL(osProjName, "Transverse Mercator"))
+            else if (cpl::equals_ci(osProjName, "Transverse Mercator"))
             {
                 oSRS.SetTM(dfCenterLat, dfCenterLon, dfScale, 0, 0);
             }
@@ -1238,53 +1260,53 @@ void PDS4Dataset::ReadGeoreferencing(CPLXMLNode *psProduct)
             // the schematron but they don't have a dedicated element to
             // hold the projection parameter. Assumed the schema is extended
             // similarly to the existing for a few obvious ones
-            else if (EQUAL(osProjName, "Albers Conical Equal Area"))
+            else if (cpl::equals_ci(osProjName, "Albers Conical Equal Area"))
             {
                 oSRS.SetACEA(dfStdParallel1, dfStdParallel2, dfCenterLat,
                              dfCenterLon, 0.0, 0.0);
             }
-            else if (EQUAL(osProjName, "Azimuthal Equidistant"))
+            else if (cpl::equals_ci(osProjName, "Azimuthal Equidistant"))
             {
                 oSRS.SetAE(dfCenterLat, dfCenterLon, 0, 0);
             }
-            else if (EQUAL(osProjName, "Equidistant Conic"))
+            else if (cpl::equals_ci(osProjName, "Equidistant Conic"))
             {
                 oSRS.SetEC(dfStdParallel1, dfStdParallel2, dfCenterLat,
                            dfCenterLon, 0.0, 0.0);
             }
             // Unhandled: General Vertical Near-sided Projection
-            else if (EQUAL(osProjName, "Gnomonic"))
+            else if (cpl::equals_ci(osProjName, "Gnomonic"))
             {
                 oSRS.SetGnomonic(dfCenterLat, dfCenterLon, 0, 0);
             }
-            else if (EQUAL(osProjName, "Lambert Azimuthal Equal Area"))
+            else if (cpl::equals_ci(osProjName, "Lambert Azimuthal Equal Area"))
             {
                 oSRS.SetLAEA(dfCenterLat, dfCenterLon, 0, 0);
             }
-            else if (EQUAL(osProjName, "Miller Cylindrical"))
+            else if (cpl::equals_ci(osProjName, "Miller Cylindrical"))
             {
                 oSRS.SetMC(dfCenterLat, dfCenterLon, 0, 0);
             }
-            else if (EQUAL(osProjName, "Orothographic")  // typo
-                     || EQUAL(osProjName, "Orthographic"))
+            else if (cpl::equals_ci(osProjName, "Orothographic")  // typo
+                     || cpl::equals_ci(osProjName, "Orthographic"))
             {
                 osProjName = "Orthographic";
                 oSRS.SetOrthographic(dfCenterLat, dfCenterLon, 0, 0);
             }
-            else if (EQUAL(osProjName, "Robinson"))
+            else if (cpl::equals_ci(osProjName, "Robinson"))
             {
                 oSRS.SetRobinson(dfCenterLon, 0, 0);
             }
             // Unhandled: Space Oblique Mercator
-            else if (EQUAL(osProjName, "Stereographic"))
+            else if (cpl::equals_ci(osProjName, "Stereographic"))
             {
                 oSRS.SetStereographic(dfCenterLat, dfCenterLon, dfScale, 0, 0);
             }
-            else if (EQUAL(osProjName, "van der Grinten"))
+            else if (cpl::equals_ci(osProjName, "van der Grinten"))
             {
                 oSRS.SetVDG(dfCenterLon, 0, 0);
             }
-            else if (EQUAL(osProjName, "Oblique Cylindrical"))
+            else if (cpl::equals_ci(osProjName, "Oblique Cylindrical"))
             {
                 const double poleLatitude = GetAngularValue(
                     psProjParamNode, "oblique_proj_pole_latitude");
@@ -1395,8 +1417,9 @@ void PDS4Dataset::ReadGeoreferencing(CPLXMLNode *psProduct)
         }
 
         //(if stereographic with center lat ==90) or (polar stereographic )
-        if ((EQUAL(osProjName, "STEREOGRAPHIC") && fabs(dfCenterLat) == 90) ||
-            (EQUAL(osProjName, "POLAR STEREOGRAPHIC")))
+        if ((cpl::equals_ci(osProjName, "STEREOGRAPHIC") &&
+             fabs(dfCenterLat) == 90) ||
+            (cpl::equals_ci(osProjName, "POLAR STEREOGRAPHIC")))
         {
             if (bIsOgraphic)
             {
@@ -1411,10 +1434,10 @@ void PDS4Dataset::ReadGeoreferencing(CPLXMLNode *psProduct)
                                dfPolarRadius, 0.0, "Reference_Meridian", 0.0);
             }
         }
-        else if ((EQUAL(osProjName, "EQUIRECTANGULAR")) ||
-                 (EQUAL(osProjName, "ORTHOGRAPHIC")) ||
-                 (EQUAL(osProjName, "STEREOGRAPHIC")) ||
-                 (EQUAL(osProjName, "SINUSOIDAL")))
+        else if ((cpl::equals_ci(osProjName, "EQUIRECTANGULAR")) ||
+                 (cpl::equals_ci(osProjName, "ORTHOGRAPHIC")) ||
+                 (cpl::equals_ci(osProjName, "STEREOGRAPHIC")) ||
+                 (cpl::equals_ci(osProjName, "SINUSOIDAL")))
         {
             oSRS.SetGeogCS(osGeogName, osDatumName, osSphereName, dfSemiMajor,
                            0.0, "Reference_Meridian", 0.0);
@@ -1523,7 +1546,7 @@ const OGRLayer *PDS4Dataset::GetLayer(int nIndex) const
 {
     if (nIndex < 0 || nIndex >= GetLayerCount())
         return nullptr;
-    return m_apoLayers[nIndex].get();
+    return dynamic_cast<const OGRLayer *>(m_apoLayers[nIndex].get());
 }
 
 /************************************************************************/
@@ -1582,13 +1605,21 @@ bool PDS4Dataset::OpenTableCharacter(const char *pszFilename,
     const std::string osFullFilename = FixupTableFilename(CPLFormFilenameSafe(
         CPLGetPathSafe(m_osXMLFilename.c_str()).c_str(), pszFilename, nullptr));
     auto poLayer = std::make_unique<PDS4TableCharacter>(
-        this, osLayerName.c_str(), osFullFilename.c_str());
+        this, osLayerName.c_str(), osFullFilename.c_str(),
+        eAccess == GA_Update);
     if (!poLayer->ReadTableDef(psTable))
     {
         return false;
     }
-    m_apoLayers.push_back(
-        std::make_unique<PDS4EditableLayer>(std::move(poLayer)));
+    if (eAccess == GA_Update)
+    {
+        m_apoLayers.push_back(
+            std::make_unique<PDS4EditableLayer>(std::move(poLayer)));
+    }
+    else
+    {
+        m_apoLayers.push_back(std::move(poLayer));
+    }
     return true;
 }
 
@@ -1615,13 +1646,21 @@ bool PDS4Dataset::OpenTableBinary(const char *pszFilename,
     const std::string osFullFilename = FixupTableFilename(CPLFormFilenameSafe(
         CPLGetPathSafe(m_osXMLFilename.c_str()).c_str(), pszFilename, nullptr));
     auto poLayer = std::make_unique<PDS4TableBinary>(this, osLayerName.c_str(),
-                                                     osFullFilename.c_str());
+                                                     osFullFilename.c_str(),
+                                                     eAccess == GA_Update);
     if (!poLayer->ReadTableDef(psTable))
     {
         return false;
     }
-    m_apoLayers.push_back(
-        std::make_unique<PDS4EditableLayer>(std::move(poLayer)));
+    if (eAccess == GA_Update)
+    {
+        m_apoLayers.push_back(
+            std::make_unique<PDS4EditableLayer>(std::move(poLayer)));
+    }
+    else
+    {
+        m_apoLayers.push_back(std::move(poLayer));
+    }
     return true;
 }
 
@@ -1649,13 +1688,21 @@ bool PDS4Dataset::OpenTableDelimited(const char *pszFilename,
     const std::string osFullFilename = FixupTableFilename(CPLFormFilenameSafe(
         CPLGetPathSafe(m_osXMLFilename.c_str()).c_str(), pszFilename, nullptr));
     auto poLayer = std::make_unique<PDS4DelimitedTable>(
-        this, osLayerName.c_str(), osFullFilename.c_str());
+        this, osLayerName.c_str(), osFullFilename.c_str(),
+        eAccess == GA_Update);
     if (!poLayer->ReadTableDef(psTable))
     {
         return false;
     }
-    m_apoLayers.push_back(
-        std::make_unique<PDS4EditableLayer>(std::move(poLayer)));
+    if (eAccess == GA_Update)
+    {
+        m_apoLayers.push_back(
+            std::make_unique<PDS4EditableLayer>(std::move(poLayer)));
+    }
+    else
+    {
+        m_apoLayers.push_back(std::move(poLayer));
+    }
     return true;
 }
 
@@ -1711,6 +1758,97 @@ static std::optional<double> ConstantToDouble(const char *pszItem,
             return std::nullopt;
         }
     }
+}
+
+/************************************************************************/
+/*                             OpenBrowse()                             */
+/************************************************************************/
+
+/* static */ std::unique_ptr<PDS4Dataset>
+PDS4Dataset::OpenBrowse(GDALOpenInfo *poOpenInfo, const CPLXMLNode *psProduct)
+{
+    const CPLXMLNode *psFileAreaBrowse =
+        CPLGetXMLNode(psProduct, "File_Area_Browse");
+    if (!psFileAreaBrowse)
+        return nullptr;
+    const char *pszFilename =
+        CPLGetXMLValue(psFileAreaBrowse, "File.file_name", nullptr);
+    if (!pszFilename)
+        return nullptr;
+    if (CPLHasPathTraversal(pszFilename))
+    {
+        CPLError(CE_Failure, CPLE_NotSupported, "Path traversal detected in %s",
+                 pszFilename);
+        return nullptr;
+    }
+    const char *pszFormat = CPLGetXMLValue(
+        psFileAreaBrowse, "Encoded_Image.encoding_standard_id", "");
+    const char *const apszAllowedDrivers[] = {EQUAL(pszFormat, "TIFF") ? "GTiff"
+                                              : EQUAL(pszFormat, "PNG")
+                                                  ? "PNG"
+                                                  : nullptr,
+                                              nullptr};
+    if (apszAllowedDrivers[0] == nullptr)
+    {
+        CPLError(CE_Failure, CPLE_NotSupported,
+                 "Unhandled encoding_standard_id=%s", pszFormat);
+        return nullptr;
+    }
+    const std::string osImageFullFilename = CPLFormFilenameSafe(
+        CPLGetPathSafe(poOpenInfo->pszFilename).c_str(), pszFilename, nullptr);
+    auto poExternalDS = std::unique_ptr<GDALDataset>(GDALDataset::Open(
+        osImageFullFilename.c_str(), GDAL_OF_RASTER | GDAL_OF_VERBOSE_ERROR,
+        apszAllowedDrivers));
+    if (!poExternalDS)
+        return nullptr;
+
+    auto poDS = std::make_unique<PDS4Dataset>();
+    poDS->SetDescription(poOpenInfo->pszFilename);
+    poDS->m_poExternalDS = poExternalDS.release();
+    poDS->nRasterXSize = poDS->m_poExternalDS->GetRasterXSize();
+    poDS->nRasterYSize = poDS->m_poExternalDS->GetRasterYSize();
+    poDS->eAccess = GA_ReadOnly;
+    poDS->m_osImageFilename = osImageFullFilename;
+
+    for (int i = 0; i < poDS->m_poExternalDS->GetRasterCount(); i++)
+    {
+        auto poBand = std::make_unique<PDS4BrowseImageProxyRasterBand>(
+            poDS->m_poExternalDS->GetRasterBand(i + 1));
+        poDS->SetBand(i + 1, std::move(poBand));
+    }
+
+    if (poDS->m_poExternalDS->GetGeoTransform(poDS->m_gt) == CE_None)
+    {
+        poDS->m_bGotTransform = true;
+    }
+    const auto poSRS = poDS->m_poExternalDS->GetSpatialRef();
+    if (poSRS)
+        poDS->m_oSRS = *poSRS;
+
+    for (const char *pszDomain : {GDAL_MDD_DEFAULT, GDAL_MDD_IMAGE_STRUCTURE})
+    {
+        poDS->GDALDataset::SetMetadata(
+            poDS->m_poExternalDS->GetMetadata(pszDomain), pszDomain);
+    }
+
+    // Expose XML content in xml:PDS4 metadata domain
+    GByte *pabyRet = nullptr;
+    CPL_IGNORE_RET_VAL(VSIIngestFile(nullptr, poOpenInfo->pszFilename, &pabyRet,
+                                     nullptr, 10 * 1024 * 1024));
+    if (pabyRet)
+    {
+        char *apszXML[2] = {reinterpret_cast<char *>(pabyRet), nullptr};
+        poDS->GDALDataset::SetMetadata(apszXML, "xml:PDS4");
+    }
+    VSIFree(pabyRet);
+
+    /*--------------------------------------------------------------------------*/
+    /*  Initialize any PAM information */
+    /*--------------------------------------------------------------------------*/
+    poDS->SetDescription(poOpenInfo->pszFilename);
+    poDS->TryLoadXML();
+
+    return poDS;
 }
 
 /************************************************************************/
@@ -1778,6 +1916,12 @@ std::unique_ptr<PDS4Dataset> PDS4Dataset::OpenInternal(GDALOpenInfo *poOpenInfo)
         if (psProduct == nullptr)
         {
             psProduct = CPLGetXMLNode(psRoot, "=Product_Collection");
+        }
+        if (psProduct == nullptr)
+        {
+            psProduct = CPLGetXMLNode(psRoot, "=Product_Browse");
+            if (psProduct)
+                return OpenBrowse(poOpenInfo, psProduct);
         }
     }
     if (psProduct == nullptr)
@@ -2332,14 +2476,14 @@ std::unique_ptr<PDS4Dataset> PDS4Dataset::OpenInternal(GDALOpenInfo *poOpenInfo)
             if (l_nBands > 1 && dimSemantics[0] == 'B' &&
                 dimSemantics[1] == 'L' && dimSemantics[2] == 'S')
             {
-                poDS->GDALDataset::SetMetadataItem("INTERLEAVE", "BAND",
-                                                   "IMAGE_STRUCTURE");
+                poDS->GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "BAND",
+                                                   GDAL_MDD_IMAGE_STRUCTURE);
             }
             if (l_nBands > 1 && dimSemantics[0] == 'L' &&
                 dimSemantics[1] == 'S' && dimSemantics[2] == 'B')
             {
-                poDS->GDALDataset::SetMetadataItem("INTERLEAVE", "PIXEL",
-                                                   "IMAGE_STRUCTURE");
+                poDS->GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                                   GDAL_MDD_IMAGE_STRUCTURE);
             }
 
             CPLXMLNode *psOS = CPLGetXMLNode(psSubIter, "Object_Statistics");
@@ -2434,7 +2578,8 @@ std::unique_ptr<PDS4Dataset> PDS4Dataset::OpenInternal(GDALOpenInfo *poOpenInfo)
 
     if (nFAOIdxLookup < 0 && aosSubdatasets.size() > 2)
     {
-        poDS->GDALDataset::SetMetadata(aosSubdatasets.List(), "SUBDATASETS");
+        poDS->GDALDataset::SetMetadata(aosSubdatasets.List(),
+                                       GDAL_MDD_SUBDATASETS);
     }
     else if (poDS->nBands == 0 &&
              (poOpenInfo->nOpenFlags & GDAL_OF_RASTER) != 0 &&
@@ -3391,7 +3536,7 @@ void PDS4Dataset::SubstituteVariables(CPLXMLNode *psNode, char **papszDict)
                 }
             }
         }
-        if (osVal.find("${") != std::string::npos)
+        if (cpl::contains(osVal, "${"))
         {
             CPLError(CE_Warning, CPLE_AppDefined, "%s could not be substituted",
                      osVal.c_str());
@@ -3450,7 +3595,7 @@ bool PDS4Dataset::InitImageFile()
         const int nBlockSizeBytes = nBlockXSize * nBlockYSize * nDTSize;
         const int l_nBlocksPerColumn = DIV_ROUND_UP(nRasterYSize, nBlockYSize);
 
-        if (nBands == 1 || EQUAL(m_osInterleave, "BSQ"))
+        if (nBands == 1 || cpl::equals_ci(m_osInterleave, "BSQ"))
         {
             // We need to make sure that blocks are written in the right order
             for (int i = 0; i < nBands; i++)
@@ -3824,34 +3969,37 @@ void PDS4Dataset::WriteArray(const CPLString &osPrefix, CPLXMLNode *psFAO,
             psArray, CXT_Element, (osPrefix + "Axis_Array").c_str());
         CPLCreateXMLElementAndValue(
             psAxis, (osPrefix + "axis_name").c_str(),
-            EQUAL(m_osInterleave, "BSQ")
+            cpl::equals_ci(m_osInterleave, "BSQ")
                 ? "Band"
                 :
-                /* EQUAL(m_osInterleave, "BIL") ? "Line" : */
+                /* cpl::equals_ci(m_osInterleave, "BIL") ? "Line" : */
                 "Line");
         CPLCreateXMLElementAndValue(
             psAxis, (osPrefix + "elements").c_str(),
-            CPLSPrintf("%d",
-                       EQUAL(m_osInterleave, "BSQ")
-                           ? nBands
-                           :
-                           /* EQUAL(m_osInterleave, "BIL") ? nRasterYSize : */
-                           nRasterYSize));
+            CPLSPrintf(
+                "%d",
+                cpl::equals_ci(m_osInterleave, "BSQ")
+                    ? nBands
+                    :
+                    /* cpl::equals_ci(m_osInterleave, "BIL") ? nRasterYSize : */
+                    nRasterYSize));
         CPLCreateXMLElementAndValue(
             psAxis, (osPrefix + "sequence_number").c_str(), "1");
     }
     {
         CPLXMLNode *psAxis = CPLCreateXMLNode(
             psArray, CXT_Element, (osPrefix + "Axis_Array").c_str());
-        CPLCreateXMLElementAndValue(psAxis, (osPrefix + "axis_name").c_str(),
-                                    EQUAL(m_osInterleave, "BSQ")   ? "Line"
-                                    : EQUAL(m_osInterleave, "BIL") ? "Band"
-                                                                   : "Sample");
+        CPLCreateXMLElementAndValue(
+            psAxis, (osPrefix + "axis_name").c_str(),
+            cpl::equals_ci(m_osInterleave, "BSQ")   ? "Line"
+            : cpl::equals_ci(m_osInterleave, "BIL") ? "Band"
+                                                    : "Sample");
         CPLCreateXMLElementAndValue(
             psAxis, (osPrefix + "elements").c_str(),
-            CPLSPrintf("%d", EQUAL(m_osInterleave, "BSQ")   ? nRasterYSize
-                             : EQUAL(m_osInterleave, "BIL") ? nBands
-                                                            : nRasterXSize));
+            CPLSPrintf("%d",
+                       cpl::equals_ci(m_osInterleave, "BSQ")   ? nRasterYSize
+                       : cpl::equals_ci(m_osInterleave, "BIL") ? nBands
+                                                               : nRasterXSize));
         CPLCreateXMLElementAndValue(
             psAxis, (osPrefix + "sequence_number").c_str(), "2");
     }
@@ -3859,15 +4007,17 @@ void PDS4Dataset::WriteArray(const CPLString &osPrefix, CPLXMLNode *psFAO,
     {
         CPLXMLNode *psAxis = CPLCreateXMLNode(
             psArray, CXT_Element, (osPrefix + "Axis_Array").c_str());
-        CPLCreateXMLElementAndValue(psAxis, (osPrefix + "axis_name").c_str(),
-                                    EQUAL(m_osInterleave, "BSQ")   ? "Sample"
-                                    : EQUAL(m_osInterleave, "BIL") ? "Sample"
-                                                                   : "Band");
+        CPLCreateXMLElementAndValue(
+            psAxis, (osPrefix + "axis_name").c_str(),
+            cpl::equals_ci(m_osInterleave, "BSQ")   ? "Sample"
+            : cpl::equals_ci(m_osInterleave, "BIL") ? "Sample"
+                                                    : "Band");
         CPLCreateXMLElementAndValue(
             psAxis, (osPrefix + "elements").c_str(),
-            CPLSPrintf("%d", EQUAL(m_osInterleave, "BSQ")   ? nRasterXSize
-                             : EQUAL(m_osInterleave, "BIL") ? nRasterXSize
-                                                            : nBands));
+            CPLSPrintf("%d",
+                       cpl::equals_ci(m_osInterleave, "BSQ")   ? nRasterXSize
+                       : cpl::equals_ci(m_osInterleave, "BIL") ? nRasterXSize
+                                                               : nBands));
         CPLCreateXMLElementAndValue(
             psAxis, (osPrefix + "sequence_number").c_str(), "3");
     }
@@ -4523,8 +4673,8 @@ void PDS4Dataset::WriteHeader()
             CSLFetchNameValueDef(m_papszCreationOptions, "TEMPLATE", "");
         if (!osTemplateFilename.empty())
         {
-            if (STARTS_WITH(osTemplateFilename, "http://") ||
-                STARTS_WITH(osTemplateFilename, "https://"))
+            if (cpl::starts_with(osTemplateFilename, "http://") ||
+                cpl::starts_with(osTemplateFilename, "https://"))
             {
                 osTemplateFilename = "/vsicurl_streaming/" + osTemplateFilename;
             }
@@ -4676,8 +4826,8 @@ OGRLayer *PDS4Dataset::ICreateLayer(const char *pszName,
 
     if (EQUAL(pszTableType, "DELIMITED"))
     {
-        auto poLayer =
-            std::make_unique<PDS4DelimitedTable>(this, pszName, osFullFilename);
+        auto poLayer = std::make_unique<PDS4DelimitedTable>(
+            this, pszName, osFullFilename, true);
         if (!poLayer->InitializeNewLayer(poSpatialRef, false, eGType,
                                          papszOptions))
         {
@@ -4690,11 +4840,11 @@ OGRLayer *PDS4Dataset::ICreateLayer(const char *pszName,
     {
         std::unique_ptr<PDS4FixedWidthTable> poLayer;
         if (EQUAL(pszTableType, "CHARACTER"))
-            poLayer = std::make_unique<PDS4TableCharacter>(this, pszName,
-                                                           osFullFilename);
+            poLayer = std::make_unique<PDS4TableCharacter>(
+                this, pszName, osFullFilename, true);
         else
             poLayer = std::make_unique<PDS4TableBinary>(this, pszName,
-                                                        osFullFilename);
+                                                        osFullFilename, true);
         if (!poLayer->InitializeNewLayer(poSpatialRef, false, eGType,
                                          papszOptions))
         {
@@ -4703,14 +4853,14 @@ OGRLayer *PDS4Dataset::ICreateLayer(const char *pszName,
         m_apoLayers.push_back(
             std::make_unique<PDS4EditableLayer>(std::move(poLayer)));
     }
-    return m_apoLayers.back().get();
+    return dynamic_cast<OGRLayer *>(m_apoLayers.back().get());
 }
 
 /************************************************************************/
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int PDS4Dataset::TestCapability(const char *pszCap) const
+bool PDS4Dataset::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, ODsCCreateLayer))
         return eAccess == GA_Update;
@@ -4800,7 +4950,7 @@ std::unique_ptr<PDS4Dataset> PDS4Dataset::CreateInternal(
     vsi_l_offset nBandOffset;
 
     const char *pszInterleave =
-        aosOptions.FetchNameValueDef("INTERLEAVE", "BSQ");
+        aosOptions.FetchNameValueDef(GDALMD_INTERLEAVE, "BSQ");
     if (bIsArray2D)
         pszInterleave = "BIP";
 
@@ -4883,14 +5033,14 @@ std::unique_ptr<PDS4Dataset> PDS4Dataset::CreateInternal(
         {
             CPLError(
                 CE_Failure, CPLE_AppDefined,
-                "CREATE_LABEL_ONLY is only compatible of CreateCopy() mode");
+                "CREATE_LABEL_ONLY is only compatible with CreateCopy() mode");
             return nullptr;
         }
         RawBinaryLayout sLayout;
         if (!poSrcDS->GetRawBinaryLayout(sLayout))
         {
             CPLError(CE_Failure, CPLE_AppDefined,
-                     "Source dataset is not compatible of a raw binary format");
+                     "Source dataset is not compatible with raw binary format");
             return nullptr;
         }
         if ((nBandsIn > 1 &&
@@ -5009,7 +5159,7 @@ std::unique_ptr<PDS4Dataset> PDS4Dataset::CreateInternal(
 #endif
 
         papszGTiffOptions =
-            CSLSetNameValue(papszGTiffOptions, "INTERLEAVE",
+            CSLSetNameValue(papszGTiffOptions, GDALMD_INTERLEAVE,
                             EQUAL(pszInterleave, "BSQ") ? "BAND" : "PIXEL");
         // Will make sure that our blocks at nodata are not optimized
         // away but indeed well written
@@ -5078,13 +5228,13 @@ std::unique_ptr<PDS4Dataset> PDS4Dataset::CreateInternal(
 
     if (EQUAL(pszInterleave, "BIP"))
     {
-        poDS->GDALDataset::SetMetadataItem("INTERLEAVE", "PIXEL",
-                                           "IMAGE_STRUCTURE");
+        poDS->GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                           GDAL_MDD_IMAGE_STRUCTURE);
     }
     else if (EQUAL(pszInterleave, "BSQ"))
     {
-        poDS->GDALDataset::SetMetadataItem("INTERLEAVE", "BAND",
-                                           "IMAGE_STRUCTURE");
+        poDS->GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "BAND",
+                                           GDAL_MDD_IMAGE_STRUCTURE);
     }
 
     for (int i = 0; i < nBandsIn; i++)
@@ -5383,7 +5533,7 @@ CPLErr PDS4Dataset::Delete(const char *pszFilename)
     for (int i = 0; papszFileList[i] != nullptr; ++i)
     {
         if (bCreatedFromExistingBinaryFile &&
-            EQUAL(papszFileList[i], osImageFilename))
+            cpl::equals_ci(papszFileList[i], osImageFilename))
         {
             continue;
         }

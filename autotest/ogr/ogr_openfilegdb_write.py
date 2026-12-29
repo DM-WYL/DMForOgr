@@ -1350,6 +1350,67 @@ def test_ogr_openfilegdb_write_delete_field_before_geom(tmp_vsimem):
 
 
 ###############################################################################
+# Test changing the fields of a table does not modify the flags of the
+# geometry field.
+# See https://github.com/OSGeo/gdal/issues/15263
+
+
+def get_geom_field_flags(gdbtable_filename, field_name="SHAPE"):
+    """Return the flags byte of a geometry field in a .gdbtable file
+    (0x01 = nullable, 0x02 = required, 0x04 = editable)"""
+
+    f = gdal.VSIFOpenL(gdbtable_filename, "rb")
+    assert f
+    data = gdal.VSIFReadL(1, gdal.VSIStatL(gdbtable_filename).size, f)
+    gdal.VSIFCloseL(f)
+
+    # A field descriptor starts with its name: a count of UTF-16 chars, then the chars
+    name = bytes([len(field_name)]) + field_name.encode("utf-16le")
+    pos = data.find(name)
+    assert pos >= 0
+    pos += len(name)
+
+    # Then the alias, in the same format
+    alias_len = data[pos]
+    pos += 1 + alias_len * 2
+
+    # Then one byte each for the field type, the role and the flags
+    field_type, _, flags = data[pos : pos + 3]
+    assert field_type == 7  # FGFT_GEOMETRY
+    return flags
+
+
+@pytest.mark.parametrize("operation", ["create", "delete", "alter"])
+def test_ogr_openfilegdb_write_geom_field_flags(tmp_vsimem, operation):
+
+    dirname = tmp_vsimem / "out.gdb"
+    gdbtable_filename = dirname / "a00000009.gdbtable"
+
+    ds = ogr.GetDriverByName("OpenFileGDB").CreateDataSource(dirname)
+    lyr = ds.CreateLayer("test", geom_type=ogr.wkbPoint)
+    assert lyr.CreateField(ogr.FieldDefn("str", ogr.OFTString)) == ogr.OGRERR_NONE
+    ds = None
+
+    # 0x07 = nullable | required | editable
+    assert get_geom_field_flags(gdbtable_filename) == 0x07
+
+    ds = ogr.Open(dirname, update=1)
+    lyr = ds.GetLayer(0)
+    if operation == "create":
+        fld_defn = ogr.FieldDefn("str2", ogr.OFTString)
+        assert lyr.CreateField(fld_defn) == ogr.OGRERR_NONE
+    elif operation == "delete":
+        assert lyr.DeleteField(0) == ogr.OGRERR_NONE
+    else:
+        fld_defn = ogr.FieldDefn("str2", ogr.OFTString)
+        assert lyr.AlterFieldDefn(0, fld_defn, ogr.ALTER_NAME_FLAG) == ogr.OGRERR_NONE
+    ds = None
+
+    # flags should not have changed
+    assert get_geom_field_flags(gdbtable_filename) == 0x07
+
+
+###############################################################################
 
 
 def test_ogr_openfilegdb_write_feature_dataset_no_crs(tmp_vsimem):
@@ -1373,7 +1434,7 @@ def test_ogr_openfilegdb_write_feature_dataset_no_crs(tmp_vsimem):
     assert lyr is not None
     ds = None
 
-    ds = gdal.OpenEx(dirname)
+    ds = gdal.Open(dirname)
     rg = ds.GetRootGroup()
 
     assert rg.GetGroupNames() == ["my_feature_dataset"]
@@ -1438,11 +1499,11 @@ def test_ogr_openfilegdb_write_feature_dataset_crs(tmp_vsimem):
 
     ds = None
 
-    ds = gdal.OpenEx(dirname)
+    ds = gdal.Open(dirname)
     lyr = ds.GetLayerByName("inherited_srs")
     srs = lyr.GetSpatialRef()
     assert srs is not None
-    assert srs.GetAuthorityCode(None) == "4326"
+    assert srs.GetAuthorityCode() == "4326"
 
 
 ###############################################################################
@@ -2463,7 +2524,7 @@ def test_ogr_openfilegdb_write_domains(tmp_vsimem):
     assert ds.AddFieldDomain(domain)
     ds = None
 
-    ds = gdal.OpenEx(dirname)
+    ds = gdal.Open(dirname)
     assert ds.GetLayerByName("GDB_ItemRelationships").GetFeatureCount() == 4
 
     domain = ds.GetFieldDomain("int_range_domain")
@@ -2576,7 +2637,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     fld_defn = ogr.FieldDefn("dest_pkey", ogr.OFTInteger)
     assert lyr.CreateField(fld_defn) == ogr.OGRERR_NONE
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
 
     items_lyr = ds.GetLayerByName("GDB_Items")
     f = items_lyr.GetFeature(1)
@@ -2591,7 +2652,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     assert f["Name"] == "dest_table"
     dest_table_uuid = f["UUID"]
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
 
     assert ds.AddRelationship(relationship)
 
@@ -2746,7 +2807,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     assert f["DestID"] == relationship_uuid
     assert f["Type"] == "{DC78F1AB-34E4-43AC-BA47-1C4EABD0E7C7}"
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
     assert set(ds.GetRelationshipNames()) == {"my_relationship"}
 
     # one to many
@@ -2758,7 +2819,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     fld_defn = ogr.FieldDefn("dest_pkey", ogr.OFTInteger)
     assert lyr.CreateField(fld_defn) == ogr.OGRERR_NONE
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
 
     # should be rejected -- duplicate name
     assert not ds.AddRelationship(relationship)
@@ -2776,7 +2837,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     relationship.SetBackwardPathLabel("backward label")
     assert ds.AddRelationship(relationship)
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
     assert set(ds.GetRelationshipNames()) == {
         "my_relationship",
         "my_one_to_many_relationship",
@@ -2885,7 +2946,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     fld_defn = ogr.FieldDefn("destination_fk", ogr.OFTInteger)
     assert lyr.CreateField(fld_defn) == ogr.OGRERR_NONE
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
 
     relationship = gdal.Relationship(
         "many_to_many",
@@ -2905,7 +2966,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     relationship.SetMappingTableName("many_to_many")
     assert ds.AddRelationship(relationship)
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
     assert set(ds.GetRelationshipNames()) == {
         "my_relationship",
         "my_one_to_many_relationship",
@@ -3025,7 +3086,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     fld_defn = ogr.FieldDefn("dest_pkey", ogr.OFTInteger)
     assert lyr.CreateField(fld_defn) == ogr.OGRERR_NONE
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
 
     relationship = gdal.Relationship(
         "many_to_many_auto",
@@ -3038,7 +3099,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
 
     assert ds.AddRelationship(relationship)
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
     assert set(ds.GetRelationshipNames()) == {
         "my_relationship",
         "my_one_to_many_relationship",
@@ -3084,7 +3145,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
         "my_one_to_many_relationship",
         "many_to_many",
     }
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
     assert set(ds.GetRelationshipNames()) == {
         "my_relationship",
         "my_one_to_many_relationship",
@@ -3124,7 +3185,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     relationship.SetBackwardPathLabel("my new backward label")
     assert ds.UpdateRelationship(relationship)
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
     assert set(ds.GetRelationshipNames()) == {
         "my_relationship",
         "my_one_to_many_relationship",
@@ -3150,7 +3211,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     fld_defn = ogr.FieldDefn("new_dest_pkey", ogr.OFTInteger)
     assert lyr.CreateField(fld_defn) == ogr.OGRERR_NONE
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
     relationship = gdal.Relationship(
         "my_one_to_many_relationship",
         "new_origin_table",
@@ -3161,7 +3222,7 @@ def test_ogr_openfilegdb_write_relationships(tmp_vsimem):
     relationship.SetRightTableFields(["new_dest_pkey"])
     assert ds.UpdateRelationship(relationship)
 
-    ds = gdal.OpenEx(dirname, gdal.GA_Update)
+    ds = gdal.Open(dirname, gdal.GA_Update)
     assert set(ds.GetRelationshipNames()) == {
         "my_relationship",
         "my_one_to_many_relationship",
@@ -3379,6 +3440,63 @@ def test_ogr_openfilegdb_write_emulated_transactions(tmp_path):
     lyr = ds.GetLayerByName("foo2")
     assert lyr.GetFeatureCount() == 1
     ds = None
+
+
+###############################################################################
+# Test emulated transactions
+
+
+@gdaltest.enable_exceptions()
+def test_ogr_openfilegdb_write_emulated_transactions_attr_index(tmp_path):
+
+    dirname = tmp_path / "test.gdb"
+
+    with ogr.GetDriverByName("OpenFileGDB").CreateDataSource(dirname) as ds:
+        lyr = ds.CreateLayer("test", geom_type=ogr.wkbNone)
+        lyr.CreateField(ogr.FieldDefn("str", ogr.OFTString))
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f["str"] = "foo"
+        lyr.CreateFeature(f)
+        del f
+        ds.ExecuteSQL("CREATE INDEX idx_str ON test(str)")
+
+    backup = {}
+    for filename in gdal.ReadDir(dirname):
+        if filename not in (".", ".."):
+            with gdal.VSIFile(dirname / filename, "rb") as f:
+                backup[filename] = f.read()
+
+    with gdal.Open(dirname, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+        ds.StartTransaction(True)
+
+        lyr = ds.GetLayer(0)
+        for i in range(2000):
+            f = ogr.Feature(lyr.GetLayerDefn())
+            f["str"] = "bar"
+            lyr.CreateFeature(f)
+            del f
+
+        lyr = ds.CreateLayer("test2", geom_type=ogr.wkbNone)
+        lyr.CreateField(ogr.FieldDefn("str", ogr.OFTString))
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f["str"] = "foo"
+        lyr.CreateFeature(f)
+        del f
+        ds.ExecuteSQL("CREATE INDEX idx_str ON test2(str)")
+
+        ds.RollbackTransaction()
+
+    new_state = {}
+    for filename in gdal.ReadDir(dirname):
+        if filename not in (".", ".."):
+            with gdal.VSIFile(dirname / filename, "rb") as f:
+                new_state[filename] = f.read()
+
+    sorted_keys = sorted(list(backup.keys()))
+    assert sorted(list(new_state.keys())) == sorted_keys
+    assert [(key, len(new_state[key])) for key in sorted_keys] == [
+        (key, len(backup[key])) for key in sorted_keys
+    ]
 
 
 ###############################################################################
@@ -3896,7 +4014,7 @@ def test_ogr_openfilegdb_write_alter_geom_field_defn(tmp_vsimem):
     assert "WKID" in xml
 
     assert lyr.GetGeometryColumn() == "shape_renamed"
-    assert lyr.GetSpatialRef().GetAuthorityCode(None) == "4326"
+    assert lyr.GetSpatialRef().GetAuthorityCode() == "4326"
 
     # Set SRS to None
     fld_defn = ogr.GeomFieldDefn("shape_renamed", ogr.wkbLineString)
@@ -3953,13 +4071,13 @@ def test_ogr_openfilegdb_write_alter_geom_field_defn(tmp_vsimem):
         == ogr.OGRERR_NONE
     )
     assert lyr.GetSpatialRef() is not None
-    assert lyr.GetSpatialRef().GetAuthorityCode(None) == "4269"
+    assert lyr.GetSpatialRef().GetAuthorityCode() == "4269"
     ds = None
 
     ds = ogr.Open(dirname, update=1)
     lyr = ds.GetLayer(0)
     assert lyr.GetSpatialRef() is not None
-    assert lyr.GetSpatialRef().GetAuthorityCode(None) == "4269"
+    assert lyr.GetSpatialRef().GetAuthorityCode() == "4269"
 
     sql_lyr = ds.ExecuteSQL("GetLayerDefinition test")
     assert sql_lyr
@@ -4701,3 +4819,21 @@ def test_ogropenfilegdb_write_gdal_driver_openfilegdb_repack(tmp_path):
     alg["dataset"] = out_directory
     assert alg.Run(my_progress)
     assert last_pct[0] == 1.0
+
+
+###############################################################################
+# Test that reading back after CreateFeature() doesn't return stale content
+
+
+def test_ogr_openfilegdb_write_read_after_create_feature(tmp_vsimem):
+
+    ds = ogr.GetDriverByName("OpenFileGDB").CreateDataSource(tmp_vsimem / "out.gdb")
+    lyr = ds.CreateLayer("test", geom_type=ogr.wkbNone)
+    lyr.CreateField(ogr.FieldDefn("name", ogr.OFTString))
+    names = []
+    for name in ("a", "b"):
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f["name"] = name
+        lyr.CreateFeature(f)
+        names.append(name)
+        assert [f["name"] for f in lyr] == names

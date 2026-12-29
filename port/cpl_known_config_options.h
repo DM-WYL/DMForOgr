@@ -25,7 +25,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "AWS_NO_SIGN_REQUEST", // from cpl_aws.cpp
    "AWS_PROFILE", // from cpl_aws.cpp
    "AWS_REGION", // from cpl_aws.cpp
-   "AWS_REQUEST_PAYER", // from cpl_aws.cpp
+   "AWS_REQUEST_PAYER", // from cpl_aws.cpp, icechunkrepo.cpp
    "AWS_ROLE_ARN", // from cpl_aws.cpp
    "AWS_ROLE_SESSION_NAME", // from cpl_aws.cpp
    "AWS_S3_ENDPOINT", // from cpl_aws.cpp
@@ -105,7 +105,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "CPL_CURL_GZIP", // from cpl_http.cpp, cpl_vsil_curl_streaming.cpp
    "CPL_CURL_IGNORE_ERROR", // from cpl_http.cpp
    "CPL_CURL_VERBOSE", // from cpl_http.cpp, cpl_vsil_curl.cpp
-   "CPL_CURL_VERBOSE_DATA_IN", // from cpl_http.cpp
+   "CPL_CURL_VERBOSE_DATA_IN", // from cpl_http.cpp, cpl_vsil_curl.cpp
    "CPL_CURL_VSIMEM_PRINT_HEADERS", // from cpl_http.cpp
    "CPL_DEBUG", // from cpl_conv.cpp, cpl_error.cpp, e57driver.cpp, gdalinfo_bin.cpp, gdalsrsinfo.cpp, gdalwarp_bin.cpp, gmlutils.cpp
    "CPL_ENABLE_PATH_TRAVERSAL_DETECTION", // from cpl_path.cpp
@@ -130,7 +130,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "CPL_SOZIP_ENABLED", // from cpl_minizip_zip.cpp
    "CPL_SOZIP_MIN_FILE_SIZE", // from cpl_minizip_zip.cpp
    "CPL_TIMESTAMP", // from cpl_error.cpp
-   "CPL_TMPDIR", // from cogdriver.cpp, cpl_path.cpp, gdal_misc.cpp, gdalwmscache.cpp, wcsutils.cpp
+   "CPL_TMPDIR", // from cogdriver.cpp, cpl_path.cpp, gdal_misc.cpp, gdalwmscache.cpp, ogrpmtilesdriver.cpp, ogrvdvdatasource.cpp, wcsutils.cpp
    "CPL_VSI_MEM_MTIME", // from cpl_vsi_mem.cpp
    "CPL_VSIAZ_UNLINK_BATCH_SIZE", // from cpl_vsil_az.cpp
    "CPL_VSIGS_UNLINK_BATCH_SIZE", // from cpl_vsil_gs.cpp
@@ -140,13 +140,15 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT", // from cpl_http.cpp, cpl_vsil_curl.cpp
    "CPL_VSIL_CURL_CACHE_SIZE", // from cpl_vsil_curl.cpp
    "CPL_VSIL_CURL_CHUNK_SIZE", // from cpl_vsil_curl.cpp
+   "CPL_VSIL_CURL_EXIST_TEST", // from cpl_vsil_curl.cpp
+   "CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED", // from cpl_vsil_curl.cpp
    "CPL_VSIL_CURL_HONOR_CACHE_CONTROL", // from cpl_vsil_curl.cpp
    "CPL_VSIL_CURL_IGNORE_GLACIER_STORAGE", // from cpl_vsil_curl.cpp
    "CPL_VSIL_CURL_IGNORE_STORAGE_CLASSES", // from cpl_vsil_curl.cpp
    "CPL_VSIL_CURL_MAX_RANGES", // from cpl_vsil_curl.cpp
    "CPL_VSIL_CURL_NON_CACHED", // from cpl_vsil_curl.cpp
    "CPL_VSIL_CURL_SLOW_GET_SIZE", // from cpl_vsil_curl.cpp, cpl_vsil_curl_streaming.cpp
-   "CPL_VSIL_CURL_STREMAING_SIMULATED_CURL_ERROR", // from cpl_vsil_curl_streaming.cpp
+   "CPL_VSIL_CURL_STREAMING_SIMULATED_CURL_ERROR", // from cpl_vsil_curl_streaming.cpp
    "CPL_VSIL_CURL_USE_HEAD", // from cpl_vsil_curl.cpp
    "CPL_VSIL_CURL_USE_S3_REDIRECT", // from cpl_vsil_curl.cpp
    "CPL_VSIL_DEFLATE_CHUNK_SIZE", // from cpl_minizip_zip.cpp, cpl_vsil_gzip.cpp
@@ -154,6 +156,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "CPL_VSIL_GZIP_WRITE_PROPERTIES", // from cpl_vsil_gzip.cpp
    "CPL_VSIL_NETWORK_STATS_ENABLED", // from cpl_vsil_curl.cpp
    "CPL_VSIL_SHOW_NETWORK_STATS", // from cpl_vsil_curl.cpp
+   "CPL_VSIL_SUBFILE_OFFSET_SIZE_CHECK", // from cpl_vsil_subfile.cpp
    "CPL_VSIL_USE_TEMP_FILE_FOR_RANDOM_WRITE", // from cpl_vsil_s3.cpp, ogrgeopackagedatasource.cpp, ogrlibkmldatasource.cpp, ogrsqlitedatasource.cpp
    "CPL_VSIL_ZIP_ALLOWED_EXTENSIONS", // from cpl_vsil_gzip.cpp
    "CPL_VSIS3_CREATE_DIR_OBJECT", // from cpl_vsil_s3.cpp
@@ -170,6 +173,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "CREATE_RASTER_TABLES", // from ogrgeopackagedatasource.cpp
    "CREATE_TRIGGERS", // from ogrgeopackagedatasource.cpp
    "CURL_CA_BUNDLE", // from cpl_http.cpp
+   "DEFAULT_EARTHDATA_HOST", // from cpl_nasa_earthdata.cpp
    "DGN_LINK_FORMAT", // from ogrdgnlayer.cpp
    "DISABLE_OPEN_REAL_NETCDF_FILES", // from netcdfdataset.cpp, netcdfdrivercore.cpp
    "DM_USE_TEXT", // from ogrdamengstatement.cpp, ogrdamengtablelayer.cpp
@@ -196,6 +200,10 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "DXF_MERGE_BLOCK_GEOMETRIES", // from ogrdxfdatasource.cpp
    "DXF_TRANSLATE_ESCAPE_SEQUENCES", // from ogrdxfdatasource.cpp
    "DXF_WRITE_HATCH", // from ogrdxfwriterlayer.cpp
+   "EARTHDATA_HOST", // from cpl_nasa_earthdata.cpp
+   "EARTHDATA_PASSWORD", // from cpl_nasa_earthdata.cpp
+   "EARTHDATA_TOKEN", // from cpl_nasa_earthdata.cpp
+   "EARTHDATA_USERNAME", // from cpl_nasa_earthdata.cpp
    "ECW_ALWAYS_UPWARD", // from ecwdataset.cpp
    "ECW_AUTOGEN_J2I", // from ecwdataset.cpp
    "ECW_CACHE_MAXMEM", // from ecwdataset.cpp
@@ -264,6 +272,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "GDAL_ECW_PROMOTE_1BIT_ALPHA_AS_8BIT", // from ecwdataset.cpp
    "GDAL_ECW_WRITE_COMPANY", // from ecwcreatecopy.cpp
    "GDAL_ECW_WRITE_COMPRESSION_SOFTWARE", // from ecwcreatecopy.cpp
+   "GDAL_ENABLE_EXTERNAL", // from gdalalg_external.cpp
    "GDAL_ENABLE_PYTHON_PATH", // from gdalpython.cpp
    "GDAL_ENABLE_PYTHON_SYMLINK", // from gdalpython.cpp
    "GDAL_ENABLE_READ_WRITE_MUTEX", // from gdaldataset.cpp
@@ -305,7 +314,6 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "GDAL_HTTP_MAX_RETRY", // from cpl_http.cpp
    "GDAL_HTTP_MAX_TOTAL_CONNECTIONS", // from cpl_vsil_curl.cpp
    "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES", // from cpl_vsil_curl.cpp
-   "GDAL_HTTP_MULTIPLEX", // from cpl_vsil_curl.cpp
    "GDAL_HTTP_MULTIRANGE", // from cpl_vsil_curl.cpp
    "GDAL_HTTP_NETRC", // from cpl_http.cpp
    "GDAL_HTTP_NETRC_FILE", // from cpl_http.cpp
@@ -334,7 +342,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "GDAL_JPEG2000_STRUCTURE_MAX_LINES", // from gdaljp2structure.cpp
    "GDAL_JPEG_TO_RGB", // from jpgdataset.cpp
    "GDAL_JPEGXL_MAX_BOX_BUFFER_SIZE", // from jpegxl.cpp
-   "GDAL_LOAD_EXTRA_DIM_METADATA_DELAY", // from gdalmultidim.cpp
+   "GDAL_LOAD_EXTRA_DIM_METADATA_DELAY", // from gdalmultidim_array_bridge_classic.cpp
    "GDAL_LOCALE", // from gdaldllmain.cpp
    "GDAL_MAX_BAND_COUNT", // from gdal_misc.cpp, netcdfdataset.cpp, pcidskdataset2.cpp
    "GDAL_MAX_CONNECTIONS", // from gdalogcapidataset.cpp, gdalwmsdataset.cpp
@@ -342,6 +350,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "GDAL_MAX_DATASET_POOL_SIZE", // from gdal_translate_bin.cpp, gdalproxypool.cpp, gdalwarp_bin.cpp
    "GDAL_MAX_RAW_BLOCK_CACHE_SIZE", // from gtiffdataset_read.cpp
    "GDAL_MEM_ENABLE_OPEN", // from memdataset.cpp
+   "GDAL_NAME_AND_SHAME", // from cpl_aws.cpp, cpl_azure.cpp, cpl_google_cloud.cpp
    "GDAL_NETCDF_ASSUME_LONGLAT", // from netcdfdataset.cpp
    "GDAL_NETCDF_BOTTOMUP", // from netcdfdataset.cpp
    "GDAL_NETCDF_CENTERLONG_180", // from netcdfdataset.cpp
@@ -403,6 +412,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "GDAL_READDIR_LIMIT_ON_OPEN", // from gdalopeninfo.cpp, gtiffdataset_read.cpp, tiledbdense.cpp
    "GDAL_REPORT_DIRTY_BLOCK_FLUSHING", // from gdalabstractbandblockcache.cpp
    "GDAL_RPC_DEM_OPTIM", // from gdal_rpc.cpp
+   "GDAL_S101_FEATURE_CATALOG", // from ogrs101featurecatalog.cpp
    "GDAL_SHARED_FILE", // from cpl_vsil_win32.cpp
    "GDAL_SIMUL_MEM_ALLOC_FAILURE_NODATA_MASK_BAND", // from gdalnodatamaskband.cpp
    "GDAL_SKIP", // from gdaldrivermanager.cpp
@@ -410,9 +420,10 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "GDAL_STATS_USE_FLOAT32_OPTIM", // from gdalrasterband.cpp
    "GDAL_STATS_USE_FLOAT64_OPTIM", // from gdalrasterband.cpp
    "GDAL_STATS_USE_INTEGER_STATS", // from gdalrasterband.cpp
-   "GDAL_SWATH_SIZE", // from gdalmultidim.cpp, rasterio.cpp
+   "GDAL_SWATH_SIZE", // from gdalmultidim_array.cpp, rasterio.cpp
    "GDAL_TEMP_DRIVER_NAME", // from nearblack_lib_floodfill.cpp
    "GDAL_TERM_PROGRESS_OSC_9_4", // from cpl_progress.cpp
+   "GDAL_TEST_NAME_AND_SHAME", // from cpl_aws.cpp, cpl_azure.cpp, cpl_google_cloud.cpp
    "GDAL_THRESHOLD_MIN_THREADS_FOR_SPAWN", // from gdalalg_raster_tile.cpp
    "GDAL_THRESHOLD_MIN_TILES_PER_JOB", // from gdalalg_raster_tile.cpp
    "GDAL_TIFF_DEFLATE_SUBCODEC", // from gtiffdataset.cpp
@@ -422,6 +433,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "GDAL_TIFF_OVR_BLOCKSIZE", // from geotiff.cpp
    "GDAL_TRY_PDS3_WITH_VICAR", // from pdsdrivercore.cpp
    "GDAL_USE_AVX", // from gdalgrid.cpp
+   "GDAL_USE_CURL", // from cpl_http.cpp
    "GDAL_USE_GEOJP2", // from gdaljp2metadata.cpp
    "GDAL_USE_GMLJP2", // from gdaljp2metadata.cpp
    "GDAL_USE_SSE", // from gdalgrid.cpp
@@ -437,7 +449,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "GDAL_WARP_USE_AFFINE_OPTIMIZATION", // from gdalwarpkernel.cpp
    "GDAL_WARP_USE_TRANSLATION_OPTIM", // from gdalwarpoperation.cpp
    "GDAL_WMS_MAX_CONNECTIONS", // from gdalogcapidataset.cpp
-   "GDAL_XML_VALIDATION", // from ogrgmlasconf.cpp, ogrvrtdriver.cpp, pdfcreatefromcomposition.cpp
+   "GDAL_XML_VALIDATION", // from gdaltileindexdataset.cpp, ogrgmlasconf.cpp, ogrvrtdriver.cpp, pdfcreatefromcomposition.cpp
    "GDAL_ZARR_SHARD_INDEX_CACHE_MAX_BYTES", // from zarr_v3_codec_sharding.cpp
    "GDAL_ZARR_USE_OPTIMIZED_CODE_PATHS", // from zarr_array.cpp
    "GDALCUTLINE_SKIP_CONTAINMENT_TEST", // from gdalcutline.cpp
@@ -483,7 +495,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "GMLAS_XML_MAX_LEVEL", // from ogrgmlasreader.cpp
    "GMLJP2OVERRIDE", // from gdaljp2metadata.cpp, jp2opjlikedataset.cpp
    "GMT_USE_TAB", // from ogrgmtlayer.cpp
-   "GO2A_AUD", // from cpl_google_oauth2.cpp
+   "GOA2_AUD", // from cpl_google_oauth2.cpp
    "GOA2_AUTH_URL_TOKEN", // from cpl_google_oauth2.cpp
    "GOA2_CLIENT_ID", // from cpl_google_oauth2.cpp
    "GOA2_CLIENT_SECRET", // from cpl_google_oauth2.cpp
@@ -560,6 +572,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "HFA_USE_RRD", // from hfaband.cpp
    "HFA_WRITE_PE_STRING", // from hfaopen.cpp
    "HOME", // from cpl_aws.cpp, cpl_azure.cpp, cpl_conv.cpp, cpl_google_cloud.cpp, cpl_path.cpp, gdal_misc.cpp, gdalwmscache.cpp, wcsutils.cpp
+   "ICECHUNK_ALLOW_LOCAL_CHUNK_LOCATION", // from vsiicechunk.cpp
    "IDB_OGR_FID", // from ogridblayer.cpp
    "IDRISIDIR", // from IdrisiDataset.cpp
    "INTERLEAVE_OVERVIEW", // from gt_overview.cpp
@@ -574,6 +587,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "JP2KAK_USE_STRIPE_COMPRESSOR", // from jp2kakdataset.cpp
    "JP2OPENJPEG_PROMOTE_1BIT_ALPHA_AS_8BIT", // from jp2opjlikedataset.cpp
    "JP2OPENJPEG_USE_THREADED_IO", // from jp2opjlikedataset.cpp
+   "JPEG2000_RATIO_OVERVIEW", // from gt_overview.cpp
    "JPEG_FORCE_INTERNAL_OVERVIEWS", // from jpgdataset.cpp
    "JPEG_MASK_BIT_ORDER", // from jpgdataset.cpp
    "JPEG_QUALITY_OVERVIEW", // from gt_overview.cpp
@@ -657,7 +671,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "MITAB_MAX_LINE_LENGTH", // from mitab_middatafile.cpp
    "MITAB_SET_TOWGS84_ON_KNOWN_DATUM", // from ogrmitabspatialref.cpp
    "MRF_ALL_OVERVIEW_LEVELS", // from marfa_dataset.cpp
-   "MRF_BYPASSCACHING", // from marfa_dataset.cpp
+   "MRF_ENABLE_CACHING", // from marfa_dataset.cpp
    "MSSQLSPATIAL_ALWAYS_OUTPUT_FID", // from ogrmssqlspatialdatasource.cpp
    "MSSQLSPATIAL_BCP_SIZE", // from ogrmssqlspatialdatasource.cpp
    "MSSQLSPATIAL_LIST_ALL_TABLES", // from ogrmssqlspatialdatasource.cpp
@@ -675,6 +689,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "NAS_INDICATOR", // from ogrnasdriver.cpp
    "NAS_SKIP_CORRUPTED_FEATURES", // from ogrnaslayer.cpp
    "NETCDF_TMP_FILE", // from netcdfdataset.cpp, netcdfmultidim.cpp
+   "NETRC", // from cpl_nasa_earthdata.cpp
    "NGW_BATCH_SIZE", // from gdalngwdataset.cpp
    "NGW_CACHE_EXPIRES", // from gdalngwdataset.cpp
    "NGW_CACHE_MAX_SIZE", // from gdalngwdataset.cpp
@@ -693,11 +708,13 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "NITF_USEGEOLOB", // from nitfimage.c
    "OCI_DEFAULT_DIM", // from ogrociwritablelayer.cpp
    "OCI_FID", // from ogrocidatasource.cpp, ogrociloaderlayer.cpp, ogrociselectlayer.cpp, ogrocitablelayer.cpp
+   "OCI_PREFETCH_ROWS", // from ogrocistatement.cpp
    "ODBC_OGR_FID", // from ogrodbclayer.cpp
    "ODS_RESOLVE_FORMULAS", // from ogrodsdatasource.cpp
    "OGR2OGR_MIN_FEATURES_FOR_THREADED_REPROJ", // from ogr2ogr_lib.cpp
    "OGR2OGR_USE_ARROW_API", // from ogr2ogr_lib.cpp
    "OGR_ADBC_AUTO_LOAD_DUCKDB_SPATIAL", // from ogradbcdataset.cpp
+   "OGR_ADBC_LIBDUCKDB", // from ogradbcdataset.cpp
    "OGR_API_SPY_FILE", // from ograpispy.cpp
    "OGR_API_SPY_SNAPSHOT_PATH", // from ograpispy.cpp
    "OGR_APPLY_GEOM_SET_PRECISION", // from ogr2ogr_lib.cpp, ogrlayer.cpp
@@ -769,10 +786,11 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "OGR_MONGODB_SPAT_INDEX_TYPE", // from ogrmongodbv3driver.cpp
    "OGR_MULTIPATCH_OMIT_Z", // from ogrpgeogeometry.cpp
    "OGR_MVT_CLIP", // from ogrmvtdataset.cpp
-   "OGR_MVT_ENFORE_EXTERNAL_RING_IS_CLOCKWISE", // from ogrmvtdataset.cpp
+   "OGR_MVT_ENFORCE_EXTERNAL_RING_IS_CLOCKWISE", // from ogrmvtdataset.cpp
    "OGR_MVT_REMOVE_TEMP_FILE", // from ogrmvtdataset.cpp
    "OGR_MVT_REUSE_TEMP_FILE", // from ogrmvtdataset.cpp
    "OGR_OAPIF_ALLOW_CQL_TEXT", // from ogroapifdriver.cpp
+   "OGR_ODBC_ALLOW_DRIVER_FILENAME", // from ogrutils.cpp
    "OGR_ODS_FIELD_TYPES", // from ogrodsdatasource.cpp
    "OGR_ODS_HEADERS", // from ogrodsdatasource.cpp
    "OGR_ODS_MAX_FIELD_COUNT", // from ogrodsdatasource.cpp
@@ -1010,6 +1028,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "SENTINEL2_USE_MAIN_MTD", // from sentinel2dataset.cpp
    "SHAPE_2GB_LIMIT", // from ogrshapedatasource.cpp
    "SHAPE_ENCODING", // from ogrshapelayer.cpp
+   "SHAPE_PROMOTE_TO_MULTI", // from ogrshapelayer.cpp
    "SHAPE_RESTORE_SHX", // from ogrshapedatasource.cpp
    "SHAPE_REWIND_ON_WRITE", // from ogrshapelayer.cpp
    "SPARSE_OK_OVERVIEW", // from gt_overview.cpp
@@ -1032,10 +1051,12 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "SXF_RSC_FILENAME", // from ogrsxfdatasource.cpp
    "SXF_SET_VERTCS", // from ogrsxfdatasource.cpp
    "TAB_APPROX_GEOTRANSFORM", // from gdal_misc.cpp
-   "TEMP", // from cpl_path.cpp, gdal_misc.cpp, gdalwmscache.cpp, wcsutils.cpp
+   "TEMP", // from cpl_aws.cpp, cpl_azure.cpp, cpl_google_cloud.cpp, cpl_path.cpp, gdal_misc.cpp, gdalwmscache.cpp, wcsutils.cpp
    "THRESHOLD", // from ogrct.cpp
    "TIFF_READ_STREAMING", // from gtiffdataset_read.cpp
    "TIFF_USE_OVR", // from gtiffdataset_write.cpp
+   "TIGER_LFIELD_AS_STRING", // from tigerfilebase.cpp
+   "TIGER_VERSION", // from ogrtigerdatasource.cpp
    "TILEDB_ATTRIBUTE", // from tiledbdense.cpp
    "TILEDB_BINARY_TYPE", // from tiledbsparse.cpp
    "TILEDB_BUG", // from tiledbsparse.cpp
@@ -1050,8 +1071,8 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "USE_SQLITE_DEBUG_MEMALLOC", // from ogrsqlitedatasource.cpp
    "USE_TEMPFILE", // from ogrgpsbabeldatasource.cpp, ogrgpsbabelwritedatasource.cpp
    "USE_TILE_AS_BLOCK", // from jp2kakdataset.cpp
-   "USER", // from gdal_misc.cpp, gdalwmscache.cpp, isis3dataset.cpp, wcsutils.cpp
-   "USERNAME", // from gdal_misc.cpp, gdalwmscache.cpp, isis3dataset.cpp, wcsutils.cpp
+   "USER", // from cpl_aws.cpp, cpl_azure.cpp, cpl_google_cloud.cpp, gdal_misc.cpp, gdalwmscache.cpp, isis3dataset.cpp, wcsutils.cpp
+   "USERNAME", // from cpl_aws.cpp, cpl_azure.cpp, cpl_google_cloud.cpp, gdal_misc.cpp, gdalwmscache.cpp, isis3dataset.cpp, wcsutils.cpp
    "USERPROFILE", // from cpl_aws.cpp, cpl_azure.cpp, cpl_conv.cpp, cpl_google_cloud.cpp, cpl_path.cpp, gdal_misc.cpp, gdalwmscache.cpp, wcsutils.cpp
    "VRT_ALLOW_MEM_DRIVER", // from vrtrasterband.cpp
    "VRT_MIN_MAX_FROM_SOURCES", // from vrtsourcedrasterband.cpp
@@ -1082,6 +1103,7 @@ constexpr static const char* const apszKnownConfigOptions[] =
    "VSIKERCHUNK_USE_CACHE", // from vsikerchunk_json_ref.cpp
    "VSIKERCHUNK_USE_STREAMING_PARSER", // from vsikerchunk_json_ref.cpp
    "VSIS3_COPYFILE_USE_STREAMING_SOURCE", // from cpl_vsil_s3.cpp
+   "VSIS3_EARTHDATA_CREDENTIALS_URL", // from cpl_nasa_earthdata.cpp
    "VSIS3_SIMULATE_THREADING", // from cpl_vsil_s3.cpp
    "VSIS3_SYNC_MULTITHREADING", // from cpl_vsil_s3.cpp
    "VSIWEBHDFS_SIZE", // from cpl_vsil_webhdfs.cpp

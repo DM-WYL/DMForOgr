@@ -272,17 +272,19 @@ CPLErr OGRGMLDataSource::Close(GDALProgressFunc, void *)
         if (poReader)
         {
             if (bOutIsTempFile)
-                VSIUnlink(poReader->GetSourceFileName());
+            {
+                VSIUnlinkOrEmit(poReader->GetSourceFileName(), CE_Warning);
+            }
             delete poReader;
             poReader = nullptr;
         }
 
-        delete poStoredGMLFeature;
-        poStoredGMLFeature = nullptr;
+        poStoredGMLFeature.reset();
 
         if (m_bUnlinkXSDFilename)
         {
-            VSIUnlink(osXSDFilename);
+            if (VSIUnlinkOrEmit(osXSDFilename, CE_Failure) != 0)
+                eErr = CE_Failure;
             m_bUnlinkXSDFilename = false;
         }
 
@@ -432,7 +434,7 @@ bool OGRGMLDataSource::Open(GDALOpenInfo *poOpenInfo)
     // it transparently with /vsigzip/.
     if (static_cast<GByte>(szHeader[0]) == 0x1f &&
         static_cast<GByte>(szHeader[1]) == 0x8b &&
-        EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "gz") &&
+        cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "gz") &&
         !STARTS_WITH(pszFilename, "/vsigzip/"))
     {
         if (fpToClose)
@@ -732,8 +734,7 @@ bool OGRGMLDataSource::Open(GDALOpenInfo *poOpenInfo)
     if (szSRSName[0] != '\0')
         poReader->SetGlobalSRSName(szSRSName);
 
-    const bool bIsWFSFromServer =
-        CPLString(pszFilename).ifind("SERVICE=WFS") != std::string::npos;
+    const bool bIsWFSFromServer = cpl::contains_ci(pszFilename, "SERVICE=WFS");
 
     // Resolve the xlinks in the source file and save it with the
     // extension ".resolved.gml". The source file will to set to that.
@@ -862,7 +863,7 @@ bool OGRGMLDataSource::Open(GDALOpenInfo *poOpenInfo)
     if (!bIsWFSFromServer)
     {
         osGFSFilename = CPLResetExtensionSafe(pszFilename, "gfs");
-        if (STARTS_WITH(osGFSFilename, "/vsigzip/"))
+        if (cpl::starts_with(osGFSFilename, "/vsigzip/"))
             osGFSFilename = osGFSFilename.substr(strlen("/vsigzip/"));
     }
 
@@ -924,8 +925,8 @@ bool OGRGMLDataSource::Open(GDALOpenInfo *poOpenInfo)
         }
         else
         {
-            if (STARTS_WITH(osXSDFilename, "http://") ||
-                STARTS_WITH(osXSDFilename, "https://") ||
+            if (cpl::starts_with(osXSDFilename, "http://") ||
+                cpl::starts_with(osXSDFilename, "https://") ||
                 VSIStatExL(osXSDFilename, &sXSDStatBuf, VSI_STAT_EXISTS_FLAG) ==
                     0)
             {
@@ -1015,9 +1016,10 @@ bool OGRGMLDataSource::Open(GDALOpenInfo *poOpenInfo)
                                 {
                                     osXSDFilename =
                                         oFeatureType.osSchemaLocation;
-                                    if (STARTS_WITH(osXSDFilename, "http://") ||
-                                        STARTS_WITH(osXSDFilename,
-                                                    "https://") ||
+                                    if (cpl::starts_with(osXSDFilename,
+                                                         "http://") ||
+                                        cpl::starts_with(osXSDFilename,
+                                                         "https://") ||
                                         VSIStatExL(osXSDFilename, &sXSDStatBuf,
                                                    VSI_STAT_EXISTS_FLAG) == 0)
                                     {
@@ -1491,7 +1493,7 @@ void OGRGMLDataSource::BuildJointClassFromXSD()
     CPLString osJointClassName = "join";
     for (int i = 0; i < poReader->GetClassCount(); i++)
     {
-        osJointClassName += "_";
+        osJointClassName += '_';
         osJointClassName += poReader->GetClass(i)->GetName();
     }
     GMLFeatureClass *poJointClass = new GMLFeatureClass(osJointClassName);
@@ -1587,7 +1589,7 @@ void OGRGMLDataSource::BuildJointClassFromScannedSchema()
         }
         if (iSubClass == static_cast<int>(aapoProps.size()))
         {
-            osJointClassName += "_";
+            osJointClassName += '_';
             osJointClassName += osPrefix;
             aapoProps.push_back(std::vector<GMLPropertyDefn *>());
         }
@@ -1658,10 +1660,10 @@ OGRLayer *OGRGMLDataSource::TranslateGMLSchema(GMLFeatureClass *poClass)
 {
     // Create an empty layer.
     const char *pszSRSName = poClass->GetSRSName();
-    OGRSpatialReference *poSRS = nullptr;
+    OGRSpatialReferenceRefCountedPtr poSRS;
     if (pszSRSName)
     {
-        poSRS = new OGRSpatialReference();
+        poSRS = OGRSpatialReferenceRefCountedPtr::makeInstance();
         poSRS->SetAxisMappingStrategy(m_bInvertAxisOrderIfLatLong
                                           ? OAMS_TRADITIONAL_GIS_ORDER
                                           : OAMS_AUTHORITY_COMPLIANT);
@@ -1670,8 +1672,7 @@ OGRLayer *OGRGMLDataSource::TranslateGMLSchema(GMLFeatureClass *poClass)
                 OGRSpatialReference::SET_FROM_USER_INPUT_LIMITATIONS_get()) !=
             OGRERR_NONE)
         {
-            delete poSRS;
-            poSRS = nullptr;
+            poSRS.reset();
         }
     }
     else
@@ -1680,7 +1681,7 @@ OGRLayer *OGRGMLDataSource::TranslateGMLSchema(GMLFeatureClass *poClass)
 
         if (pszSRSName && GML_IsLegitSRSName(pszSRSName))
         {
-            poSRS = new OGRSpatialReference();
+            poSRS = OGRSpatialReferenceRefCountedPtr::makeInstance();
             poSRS->SetAxisMappingStrategy(m_bInvertAxisOrderIfLatLong
                                               ? OAMS_TRADITIONAL_GIS_ORDER
                                               : OAMS_AUTHORITY_COMPLIANT);
@@ -1689,8 +1690,7 @@ OGRLayer *OGRGMLDataSource::TranslateGMLSchema(GMLFeatureClass *poClass)
                     OGRSpatialReference::
                         SET_FROM_USER_INPUT_LIMITATIONS_get()) != OGRERR_NONE)
             {
-                delete poSRS;
-                poSRS = nullptr;
+                poSRS.reset();
             }
 
             if (poSRS != nullptr && m_bInvertAxisOrderIfLatLong &&
@@ -1777,7 +1777,7 @@ OGRLayer *OGRGMLDataSource::TranslateGMLSchema(GMLFeatureClass *poClass)
         const auto &osSRSName = poProperty->GetSRSName();
         if (!osSRSName.empty())
         {
-            OGRSpatialReference *poSRS2 = new OGRSpatialReference();
+            auto poSRS2 = OGRSpatialReferenceRefCountedPtr::makeInstance();
             poSRS2->SetAxisMappingStrategy(m_bInvertAxisOrderIfLatLong
                                                ? OAMS_TRADITIONAL_GIS_ORDER
                                                : OAMS_AUTHORITY_COMPLIANT);
@@ -1786,13 +1786,12 @@ OGRLayer *OGRGMLDataSource::TranslateGMLSchema(GMLFeatureClass *poClass)
                     OGRSpatialReference::
                         SET_FROM_USER_INPUT_LIMITATIONS_get()) == OGRERR_NONE)
             {
-                oField.SetSpatialRef(poSRS2);
+                oField.SetSpatialRef(poSRS2.get());
             }
-            poSRS2->Release();
         }
         else
         {
-            oField.SetSpatialRef(poSRS);
+            oField.SetSpatialRef(poSRS.get());
         }
         oField.SetNullable(poProperty->IsNullable());
         oField.SetCoordinatePrecision(poProperty->GetCoordinatePrecision());
@@ -1834,9 +1833,6 @@ OGRLayer *OGRGMLDataSource::TranslateGMLSchema(GMLFeatureClass *poClass)
         oField.SetComment(poProperty->GetDocumentation());
         poLayer->GetLayerDefn()->AddFieldDefn(&oField);
     }
-
-    if (poSRS != nullptr)
-        poSRS->Release();
 
     return poLayer;
 }
@@ -1930,7 +1926,7 @@ bool OGRGMLDataSource::Create(const char *pszFilename,
     }
     else if (STARTS_WITH(pszFilename, "/vsizip/"))
     {
-        if (EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "zip"))
+        if (cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "zip"))
         {
             SetDescription(
                 CPLFormFilenameSafe(pszFilename, "out.gml", nullptr).c_str());
@@ -2277,7 +2273,8 @@ void OGRGMLDataSource::DeclareNewWriteSRS(const OGRSpatialReference *poSRS)
             m_bWriteGlobalSRSInit = true;
             if (poSRS)
             {
-                m_poWriteGlobalSRS.reset(poSRS->Clone());
+                m_poWriteGlobalSRS =
+                    OGRSpatialReferenceRefCountedPtr::makeClone(poSRS);
                 m_poWriteGlobalSRS->SetAxisMappingStrategy(
                     OAMS_TRADITIONAL_GIS_ORDER);
             }
@@ -2383,7 +2380,7 @@ OGRGMLDataSource::ICreateLayer(const char *pszLayerName,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRGMLDataSource::TestCapability(const char *pszCap) const
+bool OGRGMLDataSource::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, ODsCCreateLayer))
@@ -3249,18 +3246,13 @@ class OGRGMLSingleFeatureLayer final : public OGRLayer
 {
   private:
     const int nVal;
-    OGRFeatureDefn *poFeatureDefn = nullptr;
+    OGRFeatureDefnRefCountedPtr poFeatureDefn{};
     int iNextShapeId = 0;
 
     CPL_DISALLOW_COPY_ASSIGN(OGRGMLSingleFeatureLayer)
 
   public:
     explicit OGRGMLSingleFeatureLayer(int nVal);
-
-    ~OGRGMLSingleFeatureLayer() override
-    {
-        poFeatureDefn->Release();
-    }
 
     void ResetReading() override
     {
@@ -3271,10 +3263,10 @@ class OGRGMLSingleFeatureLayer final : public OGRLayer
 
     const OGRFeatureDefn *GetLayerDefn() const override
     {
-        return poFeatureDefn;
+        return poFeatureDefn.get();
     }
 
-    int TestCapability(const char *) const override
+    bool TestCapability(const char *) const override
     {
         return FALSE;
     }
@@ -3285,9 +3277,10 @@ class OGRGMLSingleFeatureLayer final : public OGRLayer
 /************************************************************************/
 
 OGRGMLSingleFeatureLayer::OGRGMLSingleFeatureLayer(int nValIn)
-    : nVal(nValIn), poFeatureDefn(new OGRFeatureDefn("SELECT")), iNextShapeId(0)
+    : nVal(nValIn),
+      poFeatureDefn(OGRFeatureDefnRefCountedPtr::makeInstance("SELECT")),
+      iNextShapeId(0)
 {
-    poFeatureDefn->Reference();
     OGRFieldDefn oField("Validates", OFTInteger);
     poFeatureDefn->AddFieldDefn(&oField);
 }
@@ -3301,7 +3294,7 @@ OGRFeature *OGRGMLSingleFeatureLayer::GetNextFeature()
     if (iNextShapeId != 0)
         return nullptr;
 
-    OGRFeature *poFeature = new OGRFeature(poFeatureDefn);
+    OGRFeature *poFeature = new OGRFeature(poFeatureDefn.get());
     poFeature->SetField(0, nVal);
     poFeature->SetFID(iNextShapeId++);
     return poFeature;
@@ -3348,7 +3341,7 @@ void OGRGMLDataSource::FindAndParseTopElements(VSILFILE *fp)
     // Build a shortened XML file that contain only the global
     // boundedBy element, so as to be able to parse it easily.
 
-    char szStartTag[128];
+    char szStartTag[128] = {};
     char *pszXML = static_cast<char *>(CPLMalloc(8192 + 128 + 3 + 1));
     VSIFSeekL(fp, 0, SEEK_SET);
     int nRead = static_cast<int>(VSIFReadL(pszXML, 1, 8192, fp));

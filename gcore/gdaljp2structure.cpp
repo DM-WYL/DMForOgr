@@ -281,10 +281,10 @@ static void DumpGeoTIFFBox(CPLXMLNode *psBox, GDALJP2Box &oBox,
                 CPLCreateXMLNode(psXMLVRT, CXT_Element, "VRTRasterBand");
             }
 
-            VSIUnlink(osTmpVRTFilename);
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpVRTFilename));
             GDALClose(poDS);
         }
-        VSIUnlink(osTmpFilename);
+        CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename));
     }
     CPLFree(pabyBoxData);
 }
@@ -2555,7 +2555,8 @@ const char *GDALGetJPEG2000Reversibility(const char *pszFilename, VSILFILE *fp)
                     pszReversibility = "LOSSY";
                 }
             }
-            else if (pszCOM && STARTS_WITH(pszCOM, "Created by OpenJPEG"))
+            else if ((pszCOM && STARTS_WITH(pszCOM, "Created by OpenJPEG")) ||
+                     (pszCOM && STARTS_WITH(pszCOM, "Created by Grok")))
             {
                 // Starting with GDAL 3.6, the JP2OpenJPEG driver will write
                 // if the encoding parameters are lossless/lossy (for 5x3

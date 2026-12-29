@@ -628,7 +628,7 @@ def test_ogr_mitab_bounds_metadata_pipeline(tmp_vsimem):
     src_fname = "/vsizip/data/mitab/all_geoms_block_32256.zip"
     dst_fname = tmp_vsimem / "out.tab"
 
-    with gdal.OpenEx(src_fname) as src_ds:
+    with gdal.Open(src_fname) as src_ds:
         src_bounds = src_ds.GetLayer(0).GetMetadataItem("BOUNDS")
         assert src_bounds
 
@@ -636,7 +636,7 @@ def test_ogr_mitab_bounds_metadata_pipeline(tmp_vsimem):
         ["read", src_fname, "!", "buffer", 20, "!", "write", dst_fname]
     )
 
-    with gdal.OpenEx(dst_fname) as dst_ds:
+    with gdal.Open(dst_fname) as dst_ds:
         dst_bounds = dst_ds.GetLayer(0).GetMetadataItem("BOUNDS")
         assert dst_bounds
         assert dst_bounds != src_bounds
@@ -1616,7 +1616,7 @@ def test_ogr_mitab_35(tmp_vsimem):
         == 'CoordSys Earth Projection 3, 33, "m", 3, 46.5, 44, 49, 700000, 6600000'
     )
     srs = get_srs_from_coordsys(tmp_vsimem, coordsys)
-    assert srs.GetAuthorityCode(None) == "2154"
+    assert srs.GetAuthorityCode() == "2154"
     coordsys = get_coordsys_from_srs(tmp_vsimem, srs)
     assert (
         coordsys
@@ -1870,7 +1870,7 @@ def test_ogr_mitab_42():
 
 def test_ogr_mitab_43(tmp_vsimem):
 
-    src_ds = gdal.OpenEx("/vsizip/data/mitab/all_geoms_block_32256.zip")
+    src_ds = gdal.Open("/vsizip/data/mitab/all_geoms_block_32256.zip")
     gdal.VectorTranslate(
         tmp_vsimem / "all_geoms_block_512.tab", src_ds, format="MapInfo File"
     )
@@ -2571,6 +2571,19 @@ def test_ogr_mitab_description(tmp_vsimem):
 
 
 ###############################################################################
+# Check write/read description
+
+
+def test_ogr_mitab_all_double_quotes(tmp_vsimem):
+    filename = tmp_vsimem / "test_description.tab"
+
+    ds = ogr.GetDriverByName("MapInfo File").CreateDataSource(filename)
+    lyr = ds.CreateLayer("test_description", options=["DESCRIPTION=" + ('"' * 100)])
+    lyr.CreateField(ogr.FieldDefn("test", ogr.OFTInteger))
+    assert lyr.GetMetadataItem("DESCRIPTION") == ('"' * 100)
+
+
+###############################################################################
 # Test writing and reading back unset/null date, time, datetime
 
 
@@ -3118,3 +3131,59 @@ def test_ogr_mitab_mif_multilinestring_one_point(tmp_vsimem):
         lyr = ds.GetLayer(0)
         f = lyr.GetNextFeature()
         assert f.GetGeometryRef().ExportToWkt() == "MULTILINESTRING ((1 2))"
+
+
+###############################################################################
+
+
+@gdaltest.enable_exceptions()
+def test_ogr_mitab_used_layer_creation_option_instead_of_creation_option(tmp_vsimem):
+
+    with gdal.GetDriverByName("MapInfo File").CreateVector(
+        tmp_vsimem / "out.mif"
+    ) as ds:
+        with gdaltest.error_raised(
+            gdal.CE_Warning, match="but a creation option of that name exists"
+        ):
+            lyr = ds.CreateLayer("out", options=["FORMAT=TAB"])
+            lyr.CreateField(ogr.FieldDefn("x"))
+
+
+###############################################################################
+
+
+@gdaltest.disable_exceptions()
+def test_ogr_mitab_gh_14529(tmp_vsimem):
+
+    with gdal.quiet_errors():
+        with ogr.Open("data/mitab/poc_14529") as ds:
+            for lyr in ds:
+                for f in lyr:
+                    pass
+
+
+###############################################################################
+# Check that field names in the .dat header are zero-padded to 11 bytes,
+# rather than leaving uninitialized memory after the terminating nul.
+
+
+@gdaltest.enable_exceptions()
+def test_ogr_mitab_dat_field_names_zero_padded(tmp_vsimem):
+
+    filename = tmp_vsimem / "field_name_padding.tab"
+
+    with gdal.GetDriverByName("MapInfo File").CreateVector(filename) as ds:
+        lyr = ds.CreateLayer("field_name_padding")
+        # A one-character name leaves 9 padding bytes after its nul,
+        # so it is the least likely to pass by luck.
+        lyr.CreateField(ogr.FieldDefn("name", ogr.OFTString))
+        lyr.CreateField(ogr.FieldDefn("x", ogr.OFTString))
+    # The dataset is closed here, so the .dat header has been flushed.
+
+    with gdal.VSIFile(filename.with_suffix(".dat"), "rb") as f:
+        data = f.read()
+
+    for i, name in enumerate((b"name", b"x")):
+        got = data[32 + 32 * i : 43 + 32 * i]
+        expected = name.ljust(11, b"\x00")
+        assert got == expected, f"field {i}: got {got!r}, expected {expected!r}"

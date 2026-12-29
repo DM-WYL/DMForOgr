@@ -42,6 +42,7 @@
 #include "ogrgeojsonwriter.h"
 #include "ogrsf_frmts.h"
 #include "ogr_schema_override.h"
+#include "ogr_p.h"
 
 // #include "symbol_renames.h"
 
@@ -49,15 +50,7 @@
 /*                        OGRGeoJSONDataSource()                        */
 /************************************************************************/
 
-OGRGeoJSONDataSource::OGRGeoJSONDataSource()
-    : pszName_(nullptr), pszGeoData_(nullptr), nGeoDataLen_(0),
-      papoLayers_(nullptr), papoLayersWriter_(nullptr), nLayers_(0),
-      fpOut_(nullptr), flTransGeom_(OGRGeoJSONDataSource::eGeometryPreserve),
-      flTransAttrs_(OGRGeoJSONDataSource::eAttributesPreserve),
-      bOtherPages_(false), bFpOutputIsSeekable_(false), nBBOXInsertLocation_(0),
-      bUpdatable_(false)
-{
-}
+OGRGeoJSONDataSource::OGRGeoJSONDataSource() = default;
 
 /************************************************************************/
 /*                       ~OGRGeoJSONDataSource()                        */
@@ -226,18 +219,20 @@ int OGRGeoJSONDataSource::Open(GDALOpenInfo *poOpenInfo,
 
     if (nLayers_ == 0)
     {
-        bool bEmitError = true;
-        if (eGeoJSONSourceService == nSrcType)
+        // If the server returned an error, it has already been reported
+        bool bEmitError = osServerErrorMsg_.empty();
+        if (bEmitError && eGeoJSONSourceService == nSrcType)
         {
             const CPLString osTmpFilename =
                 VSIMemGenerateHiddenFilename(CPLSPrintf(
                     "geojson_%s", CPLGetFilename(poOpenInfo->pszFilename)));
-            VSIFCloseL(VSIFileFromMemBuffer(osTmpFilename, (GByte *)pszGeoData_,
-                                            nGeoDataLen_, TRUE));
+            VSIFCloseL(VSIFileFromMemBuffer(
+                osTmpFilename, reinterpret_cast<GByte *>(pszGeoData_),
+                nGeoDataLen_, TRUE));
             pszGeoData_ = nullptr;
             if (GDALIdentifyDriver(osTmpFilename, nullptr))
                 bEmitError = false;
-            VSIUnlink(osTmpFilename);
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename));
         }
         Clear();
 
@@ -381,7 +376,7 @@ OGRGeoJSONDataSource::ICreateLayer(const char *pszNameIn,
     bool bWriteCRSIfWGS84 = true;
     bool bFoundNameInNativeData = false;
     if (pszNativeData && pszNativeMediaType &&
-        EQUAL(pszNativeMediaType, "application/vnd.geo+json"))
+        OGRIsGeoJSONMediaType(pszNativeMediaType))
     {
         json_object *poObj = nullptr;
         if (OGRJSonParse(pszNativeData, &poObj) &&
@@ -670,7 +665,7 @@ OGRGeoJSONDataSource::ICreateLayer(const char *pszNameIn,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRGeoJSONDataSource::TestCapability(const char *pszCap) const
+bool OGRGeoJSONDataSource::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, ODsCCreateLayer))
         return fpOut_ != nullptr && nLayers_ == 0;
@@ -861,7 +856,8 @@ int OGRGeoJSONDataSource::ReadFromService(GDALOpenInfo *poOpenInfo,
     /* -------------------------------------------------------------------- */
     /*      Fetch the GeoJSON result.                                        */
     /* -------------------------------------------------------------------- */
-    CPLHTTPResult *pResult = GeoJSONHTTPFetchWithContentTypeHeader(pszSource);
+    CPLHTTPResult *pResult = GeoJSONHTTPFetchWithContentTypeHeader(
+        pszSource, /* bCanUsePOST = */ osJSonFlavor_ == "ESRIJSON", poOpenInfo);
     if (!pResult)
     {
         return FALSE;
@@ -977,6 +973,8 @@ void OGRGeoJSONDataSource::LoadLayers(GDALOpenInfo *poOpenInfo,
         if (OGRERR_NONE == err)
         {
             json_object *poObj = reader.GetJSonObject();
+            if (CheckServerError(poObj))
+                return;
             CheckExceededTransferLimit(poObj);
             reader.ReadLayers(this, nSrcType);
         }
@@ -1205,6 +1203,50 @@ void OGRGeoJSONDataSource::CheckExceededTransferLimit(json_object *poObj)
 }
 
 /************************************************************************/
+/*                          CheckServerError()                          */
+/************************************************************************/
+
+/** Check if the document is an error object, rather than features.
+ *
+ * ArcGIS servers may report errors with a HTTP 200 status and a body like
+ * {"error":{"code":504,"message":"Your request has timed out.","details":[]}}
+ *
+ * @return true if that is the case, after having emitted an error.
+ */
+bool OGRGeoJSONDataSource::CheckServerError(json_object *poObj)
+{
+    if (!poObj || json_object_get_type(poObj) != json_type_object ||
+        CPL_json_object_object_get(poObj, "features") ||
+        CPL_json_object_object_get(poObj, "layers"))
+    {
+        return false;
+    }
+
+    json_object *poError = CPL_json_object_object_get(poObj, "error");
+    if (!poError || json_object_get_type(poError) != json_type_object)
+        return false;
+
+    osServerErrorMsg_ = "Server returned error";
+    json_object *poCode = CPL_json_object_object_get(poError, "code");
+    if (poCode && json_object_get_type(poCode) == json_type_int)
+    {
+        nServerErrorCode_ = json_object_get_int(poCode);
+        osServerErrorMsg_ += ' ';
+        osServerErrorMsg_ += std::to_string(nServerErrorCode_);
+    }
+    json_object *poMessage = CPL_json_object_object_get(poError, "message");
+    if (poMessage && json_object_get_type(poMessage) == json_type_string &&
+        json_object_get_string_len(poMessage) > 0)
+    {
+        osServerErrorMsg_ += ": ";
+        osServerErrorMsg_ += json_object_get_string(poMessage);
+    }
+
+    CPLError(CE_Failure, CPLE_AppDefined, "%s", osServerErrorMsg_.c_str());
+    return true;
+}
+
+/************************************************************************/
 /*                              AddLayer()                              */
 /************************************************************************/
 
@@ -1282,11 +1324,11 @@ CPLErr OGRGeoJSONDataSource::FlushCache(bool /*bAtClosing*/)
             // Otherwise do layer translation.
             if (!bAlreadyDone)
             {
-                char **papszOptions = CSLAddString(nullptr, "-f");
-                papszOptions = CSLAddString(papszOptions, "GeoJSON");
+                const char *const apszOpenOptions[] = {"-f", "GeoJSON",
+                                                       nullptr};
                 GDALVectorTranslateOptions *psOptions =
-                    GDALVectorTranslateOptionsNew(papszOptions, nullptr);
-                CSLDestroy(papszOptions);
+                    GDALVectorTranslateOptionsNew(
+                        const_cast<char **>(apszOpenOptions), nullptr);
                 GDALDatasetH hSrcDS = this;
                 CPLString osNewFilename(pszName_);
                 osNewFilename += ".tmp";
@@ -1333,7 +1375,7 @@ CPLErr OGRGeoJSONDataSource::FlushCache(bool /*bAtClosing*/)
                                 bCopyOK = false;
                             if (bCopyOK)
                             {
-                                VSIUnlink(osNewFilename);
+                                VSIUnlinkOrEmit(osNewFilename, CE_Failure);
                             }
                             else
                             {
@@ -1349,18 +1391,18 @@ CPLErr OGRGeoJSONDataSource::FlushCache(bool /*bAtClosing*/)
                         osBackup += ".bak";
                         if (VSIRename(pszName_, osBackup) < 0)
                         {
-                            CPLError(CE_Failure, CPLE_AppDefined,
+                            CPLError(CE_Failure, CPLE_FileIO,
                                      "Cannot create backup copy");
                         }
                         else if (VSIRename(osNewFilename, pszName_) < 0)
                         {
-                            CPLError(CE_Failure, CPLE_AppDefined,
+                            CPLError(CE_Failure, CPLE_FileIO,
                                      "Cannot rename %s to %s",
                                      osNewFilename.c_str(), pszName_);
                         }
                         else
                         {
-                            VSIUnlink(osBackup);
+                            VSIUnlinkOrEmit(osBackup, CE_Failure);
                         }
                     }
                 }

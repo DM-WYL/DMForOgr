@@ -29,7 +29,7 @@ def test_gdalalg_vector_convert_base(tmp_vsimem):
     convert = get_convert_alg()
     assert convert.ParseRunAndFinalize(["../ogr/data/poly.shp", out_filename])
 
-    with gdal.OpenEx(out_filename, gdal.OF_UPDATE) as ds:
+    with gdal.Open(out_filename, gdal.OF_UPDATE) as ds:
         assert ds.GetLayer(0).GetFeatureCount() == 10
         for i in range(10):
             ds.GetLayer(0).DeleteFeature(i + 1)
@@ -38,7 +38,7 @@ def test_gdalalg_vector_convert_base(tmp_vsimem):
     with pytest.raises(Exception, match="already exists"):
         convert.ParseRunAndFinalize(["../ogr/data/poly.shp", out_filename])
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.GetLayer(0).GetFeatureCount() == 0
 
     convert = get_convert_alg()
@@ -46,7 +46,7 @@ def test_gdalalg_vector_convert_base(tmp_vsimem):
         ["--overwrite", "../ogr/data/poly.shp", out_filename]
     )
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.GetLayer(0).GetFeatureCount() == 10
 
     convert = get_convert_alg()
@@ -54,7 +54,7 @@ def test_gdalalg_vector_convert_base(tmp_vsimem):
         ["--append", "../ogr/data/poly.shp", out_filename]
     )
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.GetLayer(0).GetFeatureCount() == 20
 
     convert = get_convert_alg()
@@ -62,7 +62,7 @@ def test_gdalalg_vector_convert_base(tmp_vsimem):
         ["--update", "--nln", "layer2", "../ogr/data/poly.shp", out_filename]
     )
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.GetLayerByName("poly").GetFeatureCount() == 20
         assert ds.GetLayerByName("layer2").GetFeatureCount() == 10
 
@@ -79,9 +79,40 @@ def test_gdalalg_vector_convert_base(tmp_vsimem):
         ]
     )
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.GetLayerByName("poly").GetFeatureCount() == 10
         assert ds.GetLayerByName("layer2").GetFeatureCount() == 10
+
+
+###############################################################################
+
+
+@pytest.mark.require_driver("GPKG")
+def test_gdalalg_vector_convert_append_without_existing_file(tmp_vsimem):
+
+    out_filename = str(tmp_vsimem / "out.gpkg")
+    gdal.alg.vector.convert(
+        input="../ogr/data/poly.shp",
+        output=out_filename,
+        append=True,
+        creation_option={"ADD_GPKG_OGR_CONTENTS": "NO"},
+    )
+
+    with gdal.Open(out_filename) as ds:
+        assert ds.GetLayerByName("poly").GetFeatureCount() == 10
+        with ds.ExecuteSQL(
+            "SELECT * FROM sqlite_master WHERE name = 'gpkg_ogr_contents'"
+        ) as sql_lyr:
+            assert sql_lyr.GetFeatureCount() == 0
+    gdal.alg.vector.convert(
+        input="../ogr/data/poly.shp", output=out_filename, append=True
+    )
+
+    with gdal.Open(out_filename) as ds:
+        assert ds.GetLayerByName("poly").GetFeatureCount() == 20
+
+
+###############################################################################
 
 
 @pytest.mark.require_driver("GPKG")
@@ -94,7 +125,7 @@ def test_gdalalg_vector_convert_dsco(tmp_vsimem):
         ["../ogr/data/poly.shp", out_filename, "--co", "ADD_GPKG_OGR_CONTENTS=NO"]
     )
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         with ds.ExecuteSQL(
             "SELECT * FROM sqlite_master WHERE name = 'gpkg_ogr_contents'"
         ) as lyr:
@@ -111,7 +142,7 @@ def test_gdalalg_vector_convert_lco(tmp_vsimem):
         ["../ogr/data/poly.shp", out_filename, "--lco", "FID=my_fid"]
     )
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.GetLayer(0).GetFIDColumn() == "my_fid"
 
 
@@ -132,7 +163,7 @@ def test_gdalalg_vector_convert_progress(tmp_vsimem):
 
     assert last_pct[0] == 1.0
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.GetLayer(0).GetFeatureCount() == 10
 
 
@@ -173,7 +204,7 @@ def test_gdalalg_vector_convert_vsistdout(tmp_vsimem):
     convert["output-format"] = "GeoJSON"
     assert convert.Run()
     assert convert.Finalize()
-    assert gdal.OpenEx(f"{tmp_vsimem}/tmp.json") is not None
+    assert gdal.Open(f"{tmp_vsimem}/tmp.json") is not None
 
 
 @pytest.mark.require_driver("OpenFileGDB")
@@ -315,7 +346,7 @@ def test_gdalalg_vector_convert_output_format_multiple_layers(tmp_vsimem, driver
     }
 
     src_ds = gdal.GetDriverByName("MEM").CreateVector("")
-    with gdal.OpenEx("../ogr/data/poly.shp") as poly_ds:
+    with gdal.Open("../ogr/data/poly.shp") as poly_ds:
         src_ds.CopyLayer(poly_ds.GetLayer(0), "poly_1")
         src_ds.CopyLayer(poly_ds.GetLayer(0), "poly_2")
 
@@ -336,11 +367,27 @@ def test_gdalalg_vector_convert_output_format_multiple_layers(tmp_vsimem, driver
         assert convert.Run()
 
 
+def test_gdalalg_vector_convert_multiple_layers_shp_zip(tmp_vsimem):
+
+    src_ds = gdal.GetDriverByName("MEM").CreateVector("")
+    with gdal.Open("../ogr/data/poly.shp") as poly_ds:
+        src_ds.CopyLayer(poly_ds.GetLayer(0), "poly_1")
+        src_ds.CopyLayer(poly_ds.GetLayer(0), "poly_2")
+
+    convert = get_convert_alg()
+    convert["input"] = src_ds
+    convert["output"] = tmp_vsimem / "out.shp.zip"
+    assert convert.Run() and convert.Finalize()
+
+    with gdal.OpenEx(tmp_vsimem / "out.shp.zip") as ds:
+        assert ds.GetLayerCount() == 2
+
+
 @pytest.mark.parametrize("output_format", ("stream", "MEM"))
 def test_gdalalg_vector_convert_no_create_empty_layers(output_format):
 
     src_ds = gdal.GetDriverByName("MEM").CreateVector("")
-    with gdal.OpenEx("../ogr/data/poly.shp") as poly_ds:
+    with gdal.Open("../ogr/data/poly.shp") as poly_ds:
         src_ds.CopyLayer(poly_ds.GetLayer(0), "poly_1")
         src_ds.CopyLayer(poly_ds.GetLayer(0), "poly_2")
 
@@ -455,7 +502,7 @@ def test_gdalalg_vector_convert_upsert(tmp_vsimem, output_format):
         return srcDS
 
     if output_format == "SQLite":
-        with pytest.raises(Exception, match="SQLite driver doest not support upsert"):
+        with pytest.raises(Exception, match="SQLite driver does not support upsert"):
             gdal.Run(
                 "vector",
                 "convert",
@@ -504,4 +551,154 @@ def test_error_message_leak(tmp_vsimem):
                 json_path,
                 out_path,
             ],
+        )
+
+
+###############################################################################
+
+
+@pytest.mark.require_driver("GeoJSON")
+@pytest.mark.parametrize("quiet", [True, False])
+def test_gdalalg_vector_convert_warn_no_curve_support(tmp_vsimem, quiet):
+
+    src_ds = gdal.GetDriverByName("MEM").CreateVector("")
+    src_lyr = src_ds.CreateLayer("test")
+    f = ogr.Feature(src_lyr.GetLayerDefn())
+    f.SetGeometry(ogr.CreateGeometryFromWkt("CIRCULARSTRING(0 0,1 1,2 0)"))
+    src_lyr.CreateFeature(f)
+
+    if quiet:
+        with gdaltest.error_raised(gdal.CE_None):
+            gdal.alg.vector.convert(
+                input=src_ds, output=tmp_vsimem / "out.geojson", quiet=True
+            )
+    else:
+        with gdaltest.error_raised(
+            gdal.CE_Warning, match="Attempt to write curve geometries"
+        ):
+            gdal.alg.vector.convert(input=src_ds, output=tmp_vsimem / "out.geojson")
+
+
+###############################################################################
+
+
+@pytest.mark.require_driver("GeoJSON")
+@pytest.mark.parametrize("quiet", [True, False])
+def test_gdalalg_vector_convert_pipeline_warn_no_curve_support(tmp_vsimem, quiet):
+
+    src_ds = gdal.GetDriverByName("MEM").CreateVector("")
+    src_lyr = src_ds.CreateLayer("test")
+    f = ogr.Feature(src_lyr.GetLayerDefn())
+    f.SetGeometry(ogr.CreateGeometryFromWkt("CIRCULARSTRING(0 0,1 1,2 0)"))
+    src_lyr.CreateFeature(f)
+
+    if quiet:
+        with gdaltest.error_raised(gdal.CE_None):
+            gdal.alg.vector.pipeline(
+                input=src_ds,
+                pipeline=f'read ! write {tmp_vsimem / "out.geojson"}',
+                quiet=True,
+            )
+    else:
+        with gdaltest.error_raised(
+            gdal.CE_Warning, match="Attempt to write curve geometries"
+        ):
+            gdal.alg.vector.pipeline(
+                input=src_ds, pipeline=f'read ! write {tmp_vsimem / "out.geojson"}'
+            )
+
+
+###############################################################################
+
+
+@pytest.mark.require_driver("GeoJSON")
+def test_gdalalg_vector_convert_overwrite_fails(tmp_vsimem):
+
+    gdal.alg.vector.convert(
+        input="../ogr/data/poly.shp", output=f"/vsizip/{tmp_vsimem}/out.zip/out.geojson"
+    )
+    with pytest.raises(
+        Exception, match=f"Deleting /vsizip/{tmp_vsimem}/out.zip/out.geojson failed"
+    ):
+        gdal.alg.vector.convert(
+            input="../ogr/data/poly.shp",
+            output=f"/vsizip/{tmp_vsimem}/out.zip/out.geojson",
+            overwrite=True,
+        )
+
+
+###############################################################################
+
+
+@pytest.mark.require_driver("CSV")
+def test_gdalalg_vector_convert_multiple_geometry_fields(tmp_vsimem):
+
+    src_fname = tmp_vsimem / "in"
+    dst_fname = tmp_vsimem / "out"
+
+    with gdal.GetDriverByName("CSV").CreateVector(src_fname) as src_ds:
+        src_lyr = src_ds.CreateLayer(
+            "test", geom_type=ogr.wkbNone, options={"GEOMETRY": "AS_WKT"}
+        )
+        src_lyr.CreateGeomField(ogr.GeomFieldDefn("geom1", ogr.wkbMultiPoint))
+        src_lyr.CreateGeomField(ogr.GeomFieldDefn("geom2", ogr.wkbMultiPoint))
+
+        f = ogr.Feature(src_lyr.GetLayerDefn())
+        f.SetGeomField(0, ogr.CreateGeometryFromWkt("MULTIPOINT (3 2, 4 7, 1 9)"))
+        f.SetGeomField(
+            1,
+            ogr.CreateGeometryFromWkt("MULTIPOINT (4 3, 2 2)"),
+        )
+
+        src_lyr.CreateFeature(f)
+
+    gdal.VectorTranslate(
+        dst_fname,
+        src_fname,
+        options=[
+            "-oo",
+            "KEEP_GEOM_COLUMNS=NO",
+            "-of",
+            "CSV",
+            "-lco",
+            "GEOMETRY=AS_WKT",
+        ],
+    )
+
+    with gdal.Open(dst_fname) as dst_ds:
+        assert dst_ds.GetLayerCount() == 1
+        dst_lyr = dst_ds.GetLayer(0)
+
+        assert dst_lyr.GetLayerDefn().GetGeomFieldCount() == 2
+
+    gdal.alg.vector.convert(
+        input=src_fname,
+        open_option={"KEEP_GEOM_COLUMNS": "NO"},
+        output=dst_fname,
+        output_format="CSV",
+        layer_creation_option={"GEOMETRY": "AS_WKT"},
+        overwrite=True,
+    )
+
+    with gdal.Open(dst_fname) as dst_ds:
+        assert dst_ds.GetLayerCount() == 1
+        dst_lyr = dst_ds.GetLayer(0)
+
+        assert dst_lyr.GetLayerDefn().GetGeomFieldCount() == 2
+
+
+################################################################################
+
+
+@pytest.mark.require_driver("GeoJSON")
+@pytest.mark.require_driver("OSM")
+def test_pbf_to_geojson_warning(tmp_vsimem):
+    """Test for issue GH #14608: do not raise warning about random layer reading on single layers"""
+
+    with gdaltest.error_raised(gdal.CE_None):
+        gdal.alg.vector.convert(
+            input="../ogr/data/osm/test.pbf",
+            output=tmp_vsimem / "out.geojson",
+            output_format="GeoJSON",
+            input_layer="points",
         )

@@ -143,12 +143,12 @@ class OGRWAsPLayer final : public OGRLayer,
     }
 
     void ResetReading() override;
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
 
-    virtual OGRErr CreateField(const OGRFieldDefn *poField,
-                               int bApproxOK = TRUE) override;
-    virtual OGRErr CreateGeomField(const OGRGeomFieldDefn *poGeomField,
-                                   int bApproxOK = TRUE) override;
+    OGRErr CreateField(const OGRFieldDefn *poField,
+                       int bApproxOK = TRUE) override;
+    OGRErr CreateGeomField(const OGRGeomFieldDefn *poGeomField,
+                           int bApproxOK = TRUE) override;
 
     OGRErr ICreateFeature(OGRFeature *poFeature) override;
 
@@ -198,7 +198,7 @@ class OGRWAsPDataSource final : public GDALDataset
                            const OGRGeomFieldDefn *poGeomFieldDefn,
                            CSLConstList papszOptions) override;
 
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
     OGRErr Load(bool bSilent = false);
 };
 

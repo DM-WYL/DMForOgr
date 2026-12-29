@@ -51,6 +51,9 @@
 
 #ifdef CAN_DETECT_AVX2_FMA_AT_RUNTIME
 #include "gdal_matrix_avx2_fma.h"
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 #endif
 
 #include "gdalsubdatasetinfo.h"
@@ -1361,7 +1364,9 @@ static thread_local int tlsEnableLayersInGetSpatialRefCounter = 0;
  *
  * Since GDAL 3.12, the default implementation of this method will iterate over
  * vector layers and return their SRS if all geometry columns of all layers use
- * the same SRS, or nullptr otherwise.
+ * the same SRS, or nullptr otherwise. Since GDAL 3.14, if the raster has a
+ * spatial reference, it will be returned, and layers will not be taken
+ * into account.
  *
  * @since GDAL 3.0
  *
@@ -1410,8 +1415,8 @@ const OGRSpatialReference *GDALDataset::GetSpatialRefVectorOnly() const
                 bInit = true;
                 poGlobalSRS = poSRS;
             }
-            else if ((poSRS && !poGlobalSRS) || (!poSRS && poGlobalSRS) ||
-                     (poSRS && poGlobalSRS && !poSRS->IsSame(poGlobalSRS)))
+            else if (((poSRS != nullptr) != (poGlobalSRS != nullptr)) ||
+                     (poSRS && !poSRS->IsSame(poGlobalSRS)))
             {
                 CPLDebug("GDAL",
                          "Not all geometry fields or layers have the same CRS");
@@ -1498,7 +1503,7 @@ const char *CPL_STDCALL GDALGetProjectionRef(GDALDatasetH hDS)
  *
  * This method is the same as the C GDALSetProjection() function.
  *
- * \note Startig with GDAL 3.0, this is a compatibility layer around
+ * \note Starting with GDAL 3.0, this is a compatibility layer around
  * SetSpatialRef()
 
  * @param pszProjection projection reference string.
@@ -1826,7 +1831,7 @@ void *CPL_STDCALL GDALGetInternalHandle(GDALDatasetH hDS,
  * GDALCreate().
  */
 
-GDALDriver *GDALDataset::GetDriver()
+GDALDriver *GDALDataset::GetDriver() const
 {
     return poDriver;
 }
@@ -2086,7 +2091,9 @@ void GDALDataset::CleanupPostFileClosing()
     {
         char **papszFileList = GetFileList();
         for (int i = 0; papszFileList && papszFileList[i]; ++i)
-            VSIUnlink(papszFileList[i]);
+        {
+            VSIUnlinkOrEmit(papszFileList[i], CE_Warning);
+        }
         CSLDestroy(papszFileList);
     }
 }
@@ -2516,8 +2523,9 @@ CPLErr GDALDataset::BuildOverviews(const char *pszResampling, int nOverviews,
 
             CPLString osDriver;
             osDriver.Printf("driver %s", poDriver->GetDescription());
-            GDALValidateOptions(pszOptionList, aosOptions.List(),
-                                "overview creation option", osDriver);
+            GDALValidateOptions(GDALDriver::ToHandle(poDriver), pszOptionList,
+                                aosOptions.List(), "overview creation option",
+                                osDriver);
         }
     }
 
@@ -2718,8 +2726,8 @@ CPLErr GDALDataset::IRasterIO(GDALRWFlag eRWFlag, int nXOff, int nYOff,
 
     if (!bHasSubpixelShift && nXSize == nBufXSize && nYSize == nBufYSize &&
         nBandCount > 1 &&
-        (pszInterleave = GetMetadataItem("INTERLEAVE", "IMAGE_STRUCTURE")) !=
-            nullptr &&
+        (pszInterleave = GetMetadataItem(
+             GDALMD_INTERLEAVE, GDAL_MDD_IMAGE_STRUCTURE)) != nullptr &&
         EQUAL(pszInterleave, "PIXEL"))
     {
         return BlockBasedRasterIO(eRWFlag, nXOff, nYOff, nXSize, nYSize, pData,
@@ -2949,6 +2957,11 @@ CPLErr GDALDataset::ValidateRasterIOOrAdviseReadParameters(
     int nYOff, int nXSize, int nYSize, int nBufXSize, int nBufYSize,
     int nBandCount, const int *panBandMap)
 {
+    if (nBands == 0)
+    {
+        *pbStopProcessingOnCENone = TRUE;
+        return CE_None;
+    }
 
     /* -------------------------------------------------------------------- */
     /*      Some size values are "noop".  Lets just return to avoid         */
@@ -3183,7 +3196,8 @@ CPLErr GDALDataset::RasterIO(GDALRWFlag eRWFlag, int nXOff, int nYOff,
     /*      Do some validation of parameters.                               */
     /* -------------------------------------------------------------------- */
 
-    if (CPL_UNLIKELY(eRWFlag != GF_Read && eRWFlag != GF_Write))
+    if (CPL_UNLIKELY(static_cast<int>(eRWFlag) != static_cast<int>(GF_Read) &&
+                     static_cast<int>(eRWFlag) != static_cast<int>(GF_Write)))
     {
         ReportError(
             CE_Failure, CPLE_IllegalArg,
@@ -4419,9 +4433,10 @@ retry:
             {
                 CPLString osVal(
                     CSLFetchNameValue(papszOpenOptions, "OVERVIEW_LEVEL"));
-                const int nOvrLevel = EQUAL(osVal, "NONE") ? -1 : atoi(osVal);
+                const int nOvrLevel =
+                    cpl::equals_ci(osVal, "NONE") ? -1 : atoi(osVal);
                 const bool bThisLevelOnly =
-                    nOvrLevel == -1 || osVal.ifind("only") != std::string::npos;
+                    nOvrLevel == -1 || cpl::contains_ci(osVal, "only");
                 GDALDataset *poOvrDS =
                     GDALCreateOverviewDataset(poDS, nOvrLevel, bThisLevelOnly);
                 if (poOvrDS && (nOpenFlags & GDAL_OF_SHARED) != 0)
@@ -6136,8 +6151,8 @@ int GDALDataset::ValidateLayerCreationOptions(const char *const *papszLCO)
     }
     CPLString osDataset;
     osDataset.Printf("dataset %s", GetDescription());
-    return GDALValidateOptions(pszOptionList, papszLCO, "layer creation option",
-                               osDataset);
+    return GDALValidateOptions(GDALDriver::ToHandle(poDriver), pszOptionList,
+                               papszLCO, "layer creation option", osDataset);
 }
 
 //! @endcond
@@ -6647,19 +6662,15 @@ OGRLayer *GDALDataset::GetLayerByName(const char *pszName)
         return nullptr;
 
     // First a case sensitive check.
-    for (int i = 0; i < GetLayerCount(); ++i)
+    for (auto *poLayer : GetLayers())
     {
-        OGRLayer *poLayer = GetLayer(i);
-
         if (strcmp(pszName, poLayer->GetName()) == 0)
             return poLayer;
     }
 
     // Then case insensitive.
-    for (int i = 0; i < GetLayerCount(); ++i)
+    for (auto *poLayer : GetLayers())
     {
-        OGRLayer *poLayer = GetLayer(i);
-
         if (EQUAL(pszName, poLayer->GetName()))
             return poLayer;
     }
@@ -7443,7 +7454,7 @@ GDALDataset::ExecuteSQL(const char *pszStatement, OGRGeometry *poSpatialFilter,
                 {
                     osDialectList += ", '";
                     osDialectList += aosTokens[i];
-                    osDialectList += "'";
+                    osDialectList += '\'';
                 }
             }
         }
@@ -8378,7 +8389,7 @@ OGRFeature *GDALDataset::GetNextFeature(OGRLayer **ppoBelongingLayer,
             if (pdfProgressPct)
                 *pdfProgressPct = dfPct;
             if (pfnProgress)
-                pfnProgress(dfPct, "", nullptr);
+                pfnProgress(dfPct, "", pProgressData);
         }
 
         if (ppoBelongingLayer != nullptr)
@@ -8497,7 +8508,7 @@ OGRFeatureH CPL_DLL GDALDatasetGetNextFeature(GDALDatasetH hDS,
  @return TRUE if capability available otherwise FALSE.
 */
 
-int GDALDataset::TestCapability(const char *pszCap) const
+bool GDALDataset::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, GDsCFastGetExtent) ||
         EQUAL(pszCap, GDsCFastGetExtentWGS84LongLat))
@@ -9999,6 +10010,96 @@ const GDALRasterBand *GDALDataset::ConstBands::operator[](size_t iBand) const
 std::shared_ptr<GDALGroup> GDALDataset::GetRootGroup() const
 {
     return nullptr;
+}
+
+/************************************************************************/
+/*                      GDALDatasetGetRootGroup()                       */
+/************************************************************************/
+
+/** Return the root GDALGroup of this dataset.
+ *
+ * Only valid for multidimensional datasets.
+ *
+ * The returned value must be freed with GDALGroupRelease().
+ *
+ * This is the same as the C++ method GDALDataset::GetRootGroup().
+ *
+ * @since GDAL 3.1
+ */
+GDALGroupH GDALDatasetGetRootGroup(GDALDatasetH hDS)
+{
+    VALIDATE_POINTER1(hDS, __func__, nullptr);
+    auto poGroup(GDALDataset::FromHandle(hDS)->GetRootGroup());
+    return poGroup ? new GDALGroupHS(poGroup) : nullptr;
+}
+
+/************************************************************************/
+/*                        GDALDatasetAsMDArray()                        */
+/************************************************************************/
+
+/** Return a view of this dataset as a 3D multidimensional GDALMDArray.
+ *
+ * If this dataset is not already marked as shared, it will be, so that the
+ * returned array holds a reference to it.
+ *
+ * If the dataset has a geotransform attached, the X and Y dimensions of the
+ * returned array will have an associated indexing variable.
+ *
+ * The currently supported list of options is:
+ * <ul>
+ * <li>DIM_ORDER=&lt;order&gt; where order can be "AUTO", "Band,Y,X" or "Y,X,Band".
+ * "Band,Y,X" means that the first (slowest changing) dimension is Band
+ * and the last (fastest changing direction) is X
+ * "Y,X,Band" means that the first (slowest changing) dimension is Y
+ * and the last (fastest changing direction) is Band.
+ * "AUTO" (the default) selects "Band,Y,X" for single band datasets, or takes
+ * into account the INTERLEAVE metadata item in the IMAGE_STRUCTURE domain.
+ * If it equals BAND, then "Band,Y,X" is used. Otherwise (if it equals PIXEL),
+ * "Y,X,Band" is use.
+ * </li>
+ * <li>BAND_INDEXING_VAR_ITEM={Description}|{None}|{Index}|{ColorInterpretation}|&lt;BandMetadataItem&gt;:
+ * item from which to build the band indexing variable.
+ * <ul>
+ * <li>"{Description}", the default, means to use the band description (or "Band index" if empty).</li>
+ * <li>"{None}" means that no band indexing variable must be created.</li>
+ * <li>"{Index}" means that the band index (starting at one) is used.</li>
+ * <li>"{ColorInterpretation}" means that the band color interpretation is used (i.e. "Red", "Green", "Blue").</li>
+ * <li>&lt;BandMetadataItem&gt; is the name of a band metadata item to use.</li>
+ * </ul>
+ * </li>
+ * <li>BAND_INDEXING_VAR_TYPE=String|Real|Integer: the data type of the band
+ * indexing variable, when BAND_INDEXING_VAR_ITEM corresponds to a band metadata item.
+ * Defaults to String.
+ * </li>
+ * <li>BAND_DIM_NAME=&lt;string&gt;: Name of the band dimension.
+ * Defaults to "Band".
+ * </li>
+ * <li>X_DIM_NAME=&lt;string&gt;: Name of the X dimension. Defaults to "X".
+ * </li>
+ * <li>Y_DIM_NAME=&lt;string&gt;: Name of the Y dimension. Defaults to "Y".
+ * </li>
+ * </ul>
+ *
+ * The returned pointer must be released with GDALMDArrayRelease().
+ *
+ * The "reverse" methods are GDALRasterBand::AsMDArray() and
+ * GDALDataset::AsMDArray()
+ *
+ * This is the same as the C++ method GDALDataset::AsMDArray().
+ *
+ * @param hDS Dataset handle.
+ * @param papszOptions Null-terminated list of strings, or nullptr.
+ * @return a new array, or NULL.
+ *
+ * @since GDAL 3.12
+ */
+GDALMDArrayH GDALDatasetAsMDArray(GDALDatasetH hDS, CSLConstList papszOptions)
+{
+    VALIDATE_POINTER1(hDS, __func__, nullptr);
+    auto poArray(GDALDataset::FromHandle(hDS)->AsMDArray(papszOptions));
+    if (!poArray)
+        return nullptr;
+    return new GDALMDArrayHS(poArray);
 }
 
 /************************************************************************/
@@ -11880,8 +11981,8 @@ class GDALMDArrayFromDataset final : public GDALMDArray
                 CSLFetchNameValueDef(papszOptions, "DIM_ORDER", "AUTO");
             if (EQUAL(pszDimOrder, "AUTO"))
             {
-                const char *pszInterleave =
-                    poDS->GetMetadataItem("INTERLEAVE", "IMAGE_STRUCTURE");
+                const char *pszInterleave = poDS->GetMetadataItem(
+                    GDALMD_INTERLEAVE, GDAL_MDD_IMAGE_STRUCTURE);
                 return nBandCount == 1 || !pszInterleave ||
                        !EQUAL(pszInterleave, "PIXEL");
             }
@@ -12926,6 +13027,32 @@ std::vector<double> GDALDataset::ComputeInterBandCovarianceMatrix(
 /*              ComputeInterBandCovarianceMatrixInternal()              */
 /************************************************************************/
 
+#ifdef CAN_DETECT_AVX2_FMA_AT_RUNTIME
+/** Returns whether the CPU supports the AVX2 and FMA instruction sets.
+ *
+ * This does not check whether the OS saves the AVX registers, which
+ * CPLHaveRuntimeAVX() does.
+ */
+static bool GDALHasCPUAVX2AndFMA()
+{
+#ifdef _MSC_VER
+    // __builtin_cpu_supports() reads __cpu_model from compiler-rt, which is
+    // not linked for MSVC targets (e.g. clang-cl), so query CPUID directly
+    int anRegs[4];  // EAX, EBX, ECX, EDX
+    __cpuid(anRegs, 0);
+    if (anRegs[0] < 7)
+        return false;
+    __cpuid(anRegs, 1);
+    const bool bHasFMA = (anRegs[2] & (1 << 12)) != 0;
+    __cpuidex(anRegs, 7, 0);
+    const bool bHasAVX2 = (anRegs[1] & (1 << 5)) != 0;
+    return bHasFMA && bHasAVX2;
+#else
+    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+#endif
+}
+#endif
+
 template <class T>
 // CPL_NOSANITIZE_UNSIGNED_INT_OVERFLOW because it seems the uses of openmp-simd
 // causes that to happen
@@ -13130,9 +13257,7 @@ ComputeInterBandCovarianceMatrixInternal(GDALDataset *poDS,
 #endif
 
 #ifdef CAN_DETECT_AVX2_FMA_AT_RUNTIME
-    const bool bHasAVX2_FMA = CPLHaveRuntimeAVX() &&
-                              __builtin_cpu_supports("avx2") &&
-                              __builtin_cpu_supports("fma");
+    const bool bHasAVX2_FMA = CPLHaveRuntimeAVX() && GDALHasCPUAVX2AndFMA();
 #endif
 
     // Iterate over all blocks
@@ -13234,7 +13359,7 @@ ComputeInterBandCovarianceMatrixInternal(GDALDataset *poDS,
             //
             // There might be a small gotcha in the fact that the set of
             // pixels on which the means are computed is not always the
-            // same as the the one on which the comoment is computed, if
+            // same as the one on which the comoment is computed, if
             // pixels are not valid/invalid at the same indices among bands
             // It is not obvious (to me) what should be the correct behavior.
             // The current approach has the benefit to avoid recomputing

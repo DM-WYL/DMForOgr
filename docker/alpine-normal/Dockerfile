@@ -7,7 +7,7 @@
 # Public domain
 # or licensed under MIT (LICENSE.TXT) Copyright 2019 Even Rouault <even.rouault@spatialys.com>
 
-ARG ALPINE_VERSION=3.23
+ARG ALPINE_VERSION=3.25
 FROM alpine:${ALPINE_VERSION} AS builder
 
 # Derived from osgeo/proj by Howard Butler <howard@hobu.co>
@@ -16,12 +16,12 @@ LABEL maintainer="Even Rouault <even.rouault@spatialys.com>"
 ENV HOME="/root"
 
 # Setup build env for PROJ
-RUN apk add --no-cache curl unzip cmake make libtool autoconf automake pkgconfig gcc g++ sqlite sqlite-dev tiff-dev
+RUN apk add --no-cache curl unzip cmake make pkgconfig gcc g++ sqlite sqlite-dev tiff-dev
 
 ARG PROJ_DATUMGRID_LATEST_LAST_MODIFIED
 RUN \
     mkdir -p /build_projgrids/usr/share/proj \
-    && curl -LOs http://download.osgeo.org/proj/proj-datumgrid-latest.zip \
+    && curl --retry 3 --retry-all-errors --retry-delay 3 -LOs http://download.osgeo.org/proj/proj-datumgrid-latest.zip \
     && unzip -q -j -u -o proj-datumgrid-latest.zip  -d /build_projgrids/usr/share/proj \
     && rm -f *.zip
 
@@ -33,6 +33,7 @@ RUN apk add --no-cache \
     basisu-dev \
     blosc-dev \
     brunsli-dev \
+    cargo \
     ccache \
     cfitsio-dev \
     cmake \
@@ -88,7 +89,6 @@ RUN apk add --no-cache \
     snappy-dev \
     sqlite-dev \
     swig \
-    tiledb-dev \
     tiff-dev \
     unixodbc-dev \
     xerces-c-dev \
@@ -105,21 +105,26 @@ RUN if test "$(uname -m)" = "x86_64"; then ( \
     ); fi
 
 # Build hdf4
-ARG HDF4_VERSION=4.3.1
-RUN if test "${HDF4_VERSION}" != "" -a "$(uname -m)" = "x86_64"; then ( \
+ARG HDF4_VERSION=4.4.0
+RUN if test "${HDF4_VERSION}" != ""; then ( \
     apk add --no-cache byacc flex libtirpc-dev \
     && mkdir hdf4 \
-    && curl -L -fsS https://github.com/HDFGroup/hdf4/archive/refs/tags/hdf${HDF4_VERSION}.tar.gz \
+    && curl --retry 3 --retry-all-errors --retry-delay 3 -L -fsS https://github.com/HDFGroup/hdf4/archive/refs/tags/hdf${HDF4_VERSION}.tar.gz \
         | tar xz -C hdf4 --strip-components=1 \
     && cd hdf4 \
-    && CFLAGS="-std=c99" LDFLAGS=-ltirpc ./configure --prefix=/usr --enable-shared --disable-static \
-        --with-szlib=/usr --disable-fortran --disable-netcdf \
+    && mkdir build \
+    && cd build \
+    && LDFLAGS=-ltirpc cmake .. \
+        -DBUILD_SHARED_LIBS=ON \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
     && make -j$(nproc) \
     && make install \
     && cp -P /usr/lib/libdf*.so* /build_thirdparty/usr/lib \
+    && cp -P /usr/lib/libhdf*.so* /build_thirdparty/usr/lib \
     && cp -P /usr/lib/libmfhdf*.so* /build_thirdparty/usr/lib \
     && for i in /build_thirdparty/usr/lib/*; do strip -s $i 2>/dev/null || /bin/true; done \
-    && cd .. \
+    && cd ../.. \
     && rm -rf hdf4 \
     && apk del byacc flex libtirpc-dev \
     ); fi
@@ -127,7 +132,7 @@ RUN if test "${HDF4_VERSION}" != "" -a "$(uname -m)" = "x86_64"; then ( \
 # Build libOpenDRIVE
 ARG OPENDRIVE_VERSION=0.6.0-gdal
 RUN if test "${OPENDRIVE_VERSION}" != ""; then ( \
-    curl -LO -fsS https://github.com/DLR-TS/libOpenDRIVE/archive/refs/tags/${OPENDRIVE_VERSION}.tar.gz \
+    curl --retry 3 --retry-all-errors --retry-delay 3 -LO -fsS https://github.com/DLR-TS/libOpenDRIVE/archive/refs/tags/${OPENDRIVE_VERSION}.tar.gz \
     && tar xzf ${OPENDRIVE_VERSION}.tar.gz \
     && rm -f ${OPENDRIVE_VERSION}.tar.gz \
     && cd libOpenDRIVE-${OPENDRIVE_VERSION} \
@@ -150,7 +155,7 @@ ARG WITH_CCACHE
 # Build PROJ
 ARG PROJ_VERSION=master
 RUN --mount=type=cache,id=alpine-normal-proj,target=$HOME/.cache \
-    curl -L -fsS https://github.com/OSGeo/PROJ/archive/${PROJ_VERSION}.tar.gz \
+    curl --retry 3 --retry-all-errors --retry-delay 3 -L -fsS https://github.com/OSGeo/PROJ/archive/${PROJ_VERSION}.tar.gz \
         | tar xz -C proj --strip-components=1 \
     && cd proj \
     && if test "${RSYNC_REMOTE}" != ""; then \
@@ -195,7 +200,7 @@ RUN --mount=type=cache,id=alpine-normal-proj,target=$HOME/.cache \
 ARG SPATIALITE_VERSION=5.1.0
 RUN --mount=type=cache,id=alpine-normal-spatialite,target=$HOME/.cache \
     if test "${SPATIALITE_VERSION}" != "" -a "$(uname -m)" = "x86_64"; then ( \
-    curl -LO -fsS https://www.gaia-gis.it/gaia-sins/libspatialite-sources/libspatialite-${SPATIALITE_VERSION}.tar.gz \
+    curl --retry 3 --retry-all-errors --retry-delay 3 -LO -fsS https://www.gaia-gis.it/gaia-sins/libspatialite-sources/libspatialite-${SPATIALITE_VERSION}.tar.gz \
     && tar xzf libspatialite-${SPATIALITE_VERSION}.tar.gz \
     && rm -f libspatialite-${SPATIALITE_VERSION}.tar.gz \
     && cd libspatialite-${SPATIALITE_VERSION} \
@@ -233,7 +238,7 @@ RUN --mount=type=cache,id=alpine-normal-spatialite,target=$HOME/.cache \
     fi
 
 # Download exprtk
-RUN curl -LO -fsS https://github.com/ArashPartow/exprtk/raw/refs/heads/release/exprtk.hpp \
+RUN curl --retry 3 --retry-all-errors --retry-delay 3 -LO -fsS https://github.com/ArashPartow/exprtk/raw/refs/heads/release/exprtk.hpp \
     && mv exprtk.hpp /usr/include
 
 # Build GDAL
@@ -247,14 +252,14 @@ COPY --link . gdal/
 RUN --mount=type=cache,id=alpine-normal-gdal,target=$HOME/.cache \
     cd gdal \
     && if test "${GDAL_VERSION}" = "master"; then \
-        export GDAL_VERSION=$(curl -Ls https://api.github.com/repos/${GDAL_REPOSITORY}/commits/HEAD -H "Accept: application/vnd.github.VERSION.sha"); \
+        export GDAL_VERSION=$(curl --retry 3 --retry-all-errors --retry-delay 3 -Ls https://api.github.com/repos/${GDAL_REPOSITORY}/commits/HEAD -H "Accept: application/vnd.github.VERSION.sha"); \
         export GDAL_RELEASE_DATE=$(date "+%Y%m%d"); \
     fi \
     && if test "${GDAL_VERSION}" = "local"; then \
         export GDAL_VERSION=$(git describe --match=BOGUSTAG --always --abbrev=40 --dirty); \
     else \
         rm -rf ./*; \
-        (curl -Lo - -fsS https://github.com/${GDAL_REPOSITORY}/archive/${GDAL_VERSION}.tar.gz \
+        (curl --retry 3 --retry-all-errors --retry-delay 3 -Lo - -fsS https://github.com/${GDAL_REPOSITORY}/archive/${GDAL_VERSION}.tar.gz \
           | tar xz --strip-components=1) || exit 1; \
     fi \
     && if test "x${GDAL_BUILD_IS_RELEASE}" = "x"; then \
@@ -293,6 +298,7 @@ RUN --mount=type=cache,id=alpine-normal-gdal,target=$HOME/.cache \
         -DOpenDrive_DIR=/usr/lib/ \
         -DOGR_ENABLE_DRIVER_XODR_PLUGIN=TRUE \
         -DGDAL_USE_EXPRTK:BOOL=ON \
+        -DGDAL_USE_PCODEC=ON \
     && ninja \
     && DESTDIR="/build" ninja install \
     && (ninja multireadtest && cp apps/multireadtest /build/usr/bin) \
@@ -396,7 +402,6 @@ RUN apk add --no-cache \
         snappy \
         sqlite-libs \
         tiff \
-        tiledb \
         unixodbc \
         xerces-c \
         xz-libs \
@@ -427,6 +432,7 @@ COPY --from=builder --link  /build_proj/usr/lib/ /usr/lib/
 
 COPY --from=builder --link  /build/usr/share/bash-completion/ /usr/share/bash-completion/
 COPY --from=builder --link  /build/usr/share/gdal/ /usr/share/gdal/
+COPY --from=builder --link  /build/usr/share/doc/ /usr/share/doc/
 COPY --from=builder --link  /build/usr/include/ /usr/include/
 COPY --from=builder --link  /build_gdal_python/usr/ /usr/
 COPY --from=builder --link  /build_gdal_version_changing/usr/ /usr/

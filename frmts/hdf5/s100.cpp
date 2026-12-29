@@ -10,6 +10,10 @@
  * SPDX-License-Identifier: MIT
  ****************************************************************************/
 
+#ifdef _POSIX_C_SOURCE
+#undef _POSIX_C_SOURCE
+#endif
+
 #include "cpl_time.h"
 
 #include "s100.h"
@@ -1303,8 +1307,8 @@ bool S100BaseWriter::BaseChecks(const char *pszDriverName, bool crsMustBeEPSG,
         return false;
     }
 
-    const char *pszAuthName = m_poSRS->GetAuthorityName(nullptr);
-    const char *pszAuthCode = m_poSRS->GetAuthorityCode(nullptr);
+    const char *pszAuthName = m_poSRS->GetAuthorityName();
+    const char *pszAuthCode = m_poSRS->GetAuthorityCode();
     if (pszAuthName && pszAuthCode && EQUAL(pszAuthName, "EPSG"))
     {
         m_nEPSGCode = atoi(pszAuthCode);
@@ -1629,8 +1633,8 @@ bool S100BaseWriter::WriteHorizontalCRS()
             {
                 uint8_t val;
                 val = 1;
-                ret = ret && H5_CHECK(H5Tenum_insert(hEnumType, "geodeticCRS2D",
-                                                     &val)) >= 0;
+                ret = H5_CHECK(H5Tenum_insert(hEnumType, "geodeticCRS2D",
+                                              &val)) >= 0;
                 val = 2;
                 ret = ret && H5_CHECK(H5Tenum_insert(hEnumType, "projectedCRS",
                                                      &val)) >= 0;
@@ -2000,9 +2004,9 @@ bool S100BaseWriter::WriteDataCodingFormat(hid_t hGroup, int nCode)
     {
         uint8_t val = 0;
         for (const char *pszEnumName :
-             {"Fixed Stations", "Regular Grid", "Ungeorectified Grid",
-              "Moving Platform", "Irregular Grid", "Variable cell size", "TIN",
-              "Fixed Stations (Stationwise)", "Feature oriented Regular Grid"})
+             {"fixedStations", "regularGrid", "ungeorectifiedGrid",
+              "movingPlatform", "irregularGrid", "variableCellSize", "TIN",
+              "stationwiseFixed", "featureOrientedRegularGrid"})
         {
             ++val;
             ret = ret &&

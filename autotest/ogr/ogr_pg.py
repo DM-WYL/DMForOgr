@@ -90,7 +90,7 @@ def reconnect(ds, update=True, open_options=None):
     if open_options is None:
         open_options = {}
 
-    return gdal.OpenEx(dsn, flags, open_options=open_options)
+    return gdal.Open(dsn, flags, open_options=open_options)
 
 
 def clean_identifier(x):
@@ -1635,7 +1635,7 @@ def test_ogr_pg_tables_open_option(pg_ds):
     )
     pg_ds.FlushCache()
 
-    with gdal.OpenEx(
+    with gdal.Open(
         pg_ds.GetDescription(),
         gdal.OF_VECTOR,
         open_options=["TABLES=test \\(with parenthesis and \\\\)"],
@@ -1643,7 +1643,7 @@ def test_ogr_pg_tables_open_option(pg_ds):
         assert ds.GetLayerCount() == 1
         assert ds.GetLayer(0).GetName() == "test (with parenthesis and \\)"
 
-    with gdal.OpenEx(
+    with gdal.Open(
         pg_ds.GetDescription(),
         gdal.OF_VECTOR,
         open_options=["TABLES=test \\(with parenthesis and \\\\)(geometry)"],
@@ -1651,7 +1651,7 @@ def test_ogr_pg_tables_open_option(pg_ds):
         assert ds.GetLayerCount() == 1
         assert ds.GetLayer(0).GetName() == "test (with parenthesis and \\)"
 
-    with gdal.OpenEx(
+    with gdal.Open(
         pg_ds.GetDescription(),
         gdal.OF_VECTOR,
         open_options=['TABLES="test with, comma"'],
@@ -2478,7 +2478,7 @@ def test_ogr_pg_47(pg_ds, pg_postgis_version, pg_postgis_schema):
     lyr = pg_ds.GetLayerByName("test_geog")
     assert lyr.GetExtent() == (2.0, 2.0, 49.0, 49.0), "bad extent for test_geog"
 
-    assert lyr.GetSpatialRef().GetAuthorityCode(None) == str(srid)
+    assert lyr.GetSpatialRef().GetAuthorityCode() == str(srid)
 
     feat = lyr.GetNextFeature()
     geom = feat.GetGeometryRef()
@@ -2549,7 +2549,7 @@ def test_ogr_pg_48(pg_ds, use_postgis):
         assert found is not False, "layer no_pk_table not listed"
 
         # Test LIST_ALL_TABLES=YES open option
-        pg_ds = gdal.OpenEx(
+        pg_ds = gdal.Open(
             pg_ds.GetDescription(),
             gdal.OF_VECTOR | gdal.OF_UPDATE,
             open_options=["LIST_ALL_TABLES=YES"],
@@ -4582,7 +4582,7 @@ def test_ogr_pg_78(pg_ds):
 def test_ogr_pg_79(pg_ds):
 
     # PRELUDE_STATEMENTS starting with BEGIN (use case: pg_bouncer in transaction pooling)
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         pg_ds.GetDescription(),
         gdal.OF_VECTOR | gdal.OF_UPDATE,
         open_options=[
@@ -4608,7 +4608,7 @@ def test_ogr_pg_79(pg_ds):
 def test_ogr_pg_79a(pg_ds):
 
     # random PRELUDE_STATEMENTS
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         pg_ds.GetDescription(),
         gdal.OF_VECTOR | gdal.OF_UPDATE,
         open_options=['PRELUDE_STATEMENTS=SET statement_timeout TO "1h"'],
@@ -4632,7 +4632,7 @@ def test_ogr_pg_79b(pg_ds):
 
     # Test wrong PRELUDE_STATEMENTS
     with gdal.quiet_errors():
-        ds = gdal.OpenEx(
+        ds = gdal.Open(
             pg_ds.GetDescription(),
             gdal.OF_VECTOR | gdal.OF_UPDATE,
             open_options=[
@@ -4646,7 +4646,7 @@ def test_ogr_pg_79b(pg_ds):
 def test_ogr_pg_79c(pg_ds):
 
     # Test wrong CLOSING_STATEMENTS
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         pg_ds.GetDescription(),
         gdal.OF_VECTOR | gdal.OF_UPDATE,
         open_options=[
@@ -4808,7 +4808,7 @@ def test_ogr_pg_83(pg_ds, geom_type, options, wkt, expected_wkt):
         "ogr_pg_83", geom_type=ogr.wkbNone, options=options + ["OVERWRITE=YES"]
     )
     # To force table creation to happen now so that following
-    # CreateGeomField() is done through a AddGeometryColumn() call
+    # CreateGeomField() is done through an AddGeometryColumn() call
     lyr.ResetReading()
     lyr.GetNextFeature()
     lyr.CreateGeomField(ogr.GeomFieldDefn("my_geom", geom_type))
@@ -5417,7 +5417,7 @@ def test_ogr_pg_url(pg_autotest_ds, pg_version):
     url = "postgresql://"
     if params_without_dbname:
         url += "?" + "&".join(params_without_dbname)
-    ds = gdal.OpenEx(url, gdal.OF_VECTOR, open_options=open_options)
+    ds = gdal.Open(url, gdal.OF_VECTOR, open_options=open_options)
     assert ds is not None
 
 
@@ -5501,14 +5501,14 @@ def test_ogr_pg_alter_geom_field_defn(pg_ds):
     )
     assert lyr.GetGeometryColumn() == "new_geomfield_name"
     assert lyr.GetGeomType() == ogr.wkbPoint
-    assert lyr.GetSpatialRef().GetAuthorityCode(None) == "4269"
+    assert lyr.GetSpatialRef().GetAuthorityCode() == "4269"
     assert not lyr.GetLayerDefn().GetGeomFieldDefn(0).IsNullable()
 
     test_ds = reconnect(pg_ds, update=0)
     test_lyr = test_ds.GetLayer("ogr_pg_alter_geom_field_defn")
     assert test_lyr.GetGeometryColumn() == "new_geomfield_name"
     assert test_lyr.GetGeomType() == ogr.wkbPoint
-    assert test_lyr.GetSpatialRef().GetAuthorityCode(None) == "4269"
+    assert test_lyr.GetSpatialRef().GetAuthorityCode() == "4269"
     assert not test_lyr.GetLayerDefn().GetGeomFieldDefn(0).IsNullable()
     test_ds = None
 
@@ -5538,13 +5538,13 @@ def test_ogr_pg_alter_geom_field_defn(pg_ds):
         )
         == ogr.OGRERR_NONE
     )
-    assert lyr.GetSpatialRef().GetAuthorityCode(None) == "4269"
+    assert lyr.GetSpatialRef().GetAuthorityCode() == "4269"
 
     test_ds = reconnect(pg_ds, update=0)
     test_lyr = test_ds.GetLayer("ogr_pg_alter_geom_field_defn")
     assert test_lyr.GetGeometryColumn() == "new_geomfield_name"
     assert test_lyr.GetGeomType() == ogr.wkbPoint
-    assert test_lyr.GetSpatialRef().GetAuthorityCode(None) == "4269"
+    assert test_lyr.GetSpatialRef().GetAuthorityCode() == "4269"
     assert test_lyr.GetLayerDefn().GetGeomFieldDefn(0).IsNullable()
     test_ds = None
 
@@ -5585,7 +5585,7 @@ def test_ogr_pg_alter_geom_field_defn(pg_ds):
     test_lyr = test_ds.GetLayer("ogr_pg_alter_geom_field_defn")
     assert test_lyr.GetGeometryColumn() == "new_geomfield_name"
     assert test_lyr.GetGeomType() == ogr.wkbPoint
-    assert test_lyr.GetSpatialRef().GetAuthorityCode(None) == "4269"
+    assert test_lyr.GetSpatialRef().GetAuthorityCode() == "4269"
     assert test_lyr.GetLayerDefn().GetGeomFieldDefn(0).IsNullable()
     test_ds = None
 
@@ -6429,3 +6429,24 @@ def test_ogr_pg_geometry_intersection_spatial_filter(
         assert f.GetGeometryRef().ExportToWkt() == "POINT (0.5 0.5)"
         f = sql_lyr.GetNextFeature()
         assert f is None
+
+
+###############################################################################
+# Test backslash characters are properly read when reading string lists
+
+
+@only_without_postgis
+def test_ogr_pg_string_list_escaping(pg_ds):
+
+    paths = [r"c:\data", r'c:\"Program Files"']
+
+    lyr = pg_ds.CreateLayer("paths")
+    lyr.CreateField(ogr.FieldDefn("txt", ogr.OFTStringList))
+    f = ogr.Feature(lyr.GetLayerDefn())
+    f["txt"] = paths
+    lyr.CreateFeature(f)
+
+    lyr.ResetReading()
+
+    f_out = lyr.GetNextFeature()
+    assert f_out["txt"] == paths

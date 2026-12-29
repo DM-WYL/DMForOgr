@@ -16,6 +16,7 @@ import string
 
 import gdaltest
 import pytest
+import test_cli_utilities
 
 from osgeo import gdal, ogr, osr
 
@@ -27,7 +28,7 @@ def alg():
 
 def test_gdalalg_vector_combine(alg):
 
-    src_ds = gdal.OpenEx("../ogr/data/poly.shp")
+    src_ds = gdal.Open("../ogr/data/poly.shp", open_options=["PROMOTE_TO_MULTI=NO"])
 
     alg["input"] = src_ds
     alg["output"] = ""
@@ -288,7 +289,7 @@ def test_gdalalg_vector_combine_group_by_invalid(alg):
     with pytest.raises(Exception, match="attribute field .* does not exist"):
         alg.Run()
 
-    with pytest.raises(Exception, match="must be a list of unique field names"):
+    with pytest.raises(Exception, match="must be a list of unique values"):
         alg["group-by"] = ["EAS_ID", "AREA", "EAS_ID"]
 
 
@@ -374,7 +375,7 @@ def test_gdalalg_vector_combine_test_ogrsf(tmp_path):
 
         src_lyr.CreateField(ogr.FieldDefn("GRP", ogr.OFTInteger))
 
-        with gdal.OpenEx("../ogr/data/poly.shp", gdal.OF_VECTOR) as poly_ds:
+        with gdal.Open("../ogr/data/poly.shp", gdal.OF_VECTOR) as poly_ds:
             for i, src_feature in enumerate(poly_ds.GetLayer(0)):
                 dst_feature = ogr.Feature(src_lyr.GetLayerDefn())
                 dst_feature["GRP"] = i % 3
@@ -399,3 +400,192 @@ def test_gdalalg_vector_combine_test_ogrsf(tmp_path):
     assert "INFO" in ret
     assert "ERROR" not in ret
     assert "FAILURE" not in ret
+
+
+@pytest.mark.require_driver("SQLITE")
+@pytest.mark.parametrize(
+    "add_extra_fields", ["always-identical", "sometimes-identical"]
+)
+def test_gdalalg_vector_combine_extra_fields(add_extra_fields):
+
+    src_ds = gdal.GetDriverByName("MEM").CreateVector("")
+    src_lyr = src_ds.CreateLayer(
+        "layer", srs=osr.SpatialReference(epsg=4326), geom_type=ogr.wkbPoint
+    )
+    src_lyr.CreateField(ogr.FieldDefn("name", ogr.OFTString))
+    src_lyr.CreateField(ogr.FieldDefn("country", ogr.OFTString))
+    src_lyr.CreateField(ogr.FieldDefn("country_fr", ogr.OFTString))
+    src_lyr.CreateField(ogr.FieldDefn("type", ogr.OFTString))
+    src_lyr.CreateField(ogr.FieldDefn("some_dt", ogr.OFTDateTime))
+
+    f = ogr.Feature(src_lyr.GetLayerDefn())
+    f["name"] = "Mainland France"
+    f["country"] = "France"
+    f["country_fr"] = "France"
+    f["type"] = "continental"
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT(2.4 48.9)"))
+    src_lyr.CreateFeature(f)
+
+    f = ogr.Feature(src_lyr.GetLayerDefn())
+    f["name"] = "Corsica"
+    f["country"] = "France"
+    f["country_fr"] = "France"
+    f["type"] = "island"
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT(9.4 42.6)"))
+    src_lyr.CreateFeature(f)
+
+    f = ogr.Feature(src_lyr.GetLayerDefn())
+    f["name"] = "Mainland USA"
+    f["country"] = "USA"
+    f["country_fr"] = "Etats-Unis d'Amérique"
+    f["type"] = "continental"
+    f["some_dt"] = "2026-01-30T12:34:56.789Z"
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT(-77.0 38.9)"))
+    src_lyr.CreateFeature(f)
+
+    f = ogr.Feature(src_lyr.GetLayerDefn())
+    f["name"] = "Alaska"
+    f["country"] = "USA"
+    f["country_fr"] = "Etats-Unis d'Amérique"
+    f["type"] = "continental"
+    f["some_dt"] = "2026-01-30T12:34:56.789Z"
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT(-149.9 61.2)"))
+    src_lyr.CreateFeature(f)
+
+    with gdal.alg.vector.combine(
+        input=src_ds,
+        output="",
+        output_format="MEM",
+        group_by="country",
+        add_extra_fields=add_extra_fields,
+    ) as alg:
+        ds = alg.Output()
+        lyr = ds.GetLayer(0)
+        lyr_defn = lyr.GetLayerDefn()
+
+        if add_extra_fields == "sometimes-identical":
+            assert lyr_defn.GetFieldCount() == 4
+            # Check that "name" is not present, since it is always non-identical
+            # within a same group of grouped features.
+            assert lyr_defn.GetFieldDefn(0).GetName() == "country"
+            assert lyr_defn.GetFieldDefn(1).GetName() == "country_fr"
+            assert lyr_defn.GetFieldDefn(2).GetName() == "type"
+            assert lyr_defn.GetFieldDefn(3).GetName() == "some_dt"
+            assert lyr_defn.GetFieldDefn(3).GetType() == ogr.OFTDateTime
+            assert lyr.GetFeatureCount() == 2
+
+            f = lyr.GetNextFeature()
+            assert f["country"] == "France"
+            assert f["country_fr"] == "France"
+            assert not f.IsFieldSet("type")
+            assert not f.IsFieldSet("some_dt")
+            assert f.GetGeometryRef().GetGeometryCount() == 2
+
+            f = lyr.GetNextFeature()
+            assert f["country"] == "USA"
+            assert f["country_fr"] == "Etats-Unis d'Amérique"
+            assert f["type"] == "continental"
+            assert f["some_dt"] == "2026/01/30 12:34:56.789+00"
+            assert f.GetGeometryRef().GetGeometryCount() == 2
+
+        else:
+            assert lyr_defn.GetFieldCount() == 3
+            assert lyr_defn.GetFieldDefn(0).GetName() == "country"
+            assert lyr_defn.GetFieldDefn(1).GetName() == "country_fr"
+            assert lyr_defn.GetFieldDefn(2).GetName() == "some_dt"
+            assert lyr_defn.GetFieldDefn(2).GetType() == ogr.OFTDateTime
+
+
+def test_gdalalg_vector_combine_completion(tmp_path):
+
+    gdal_path = test_cli_utilities.get_gdal_path()
+    if gdal_path is None:
+        pytest.skip("gdal binary missing")
+
+    out = gdaltest.runexternal(
+        f"{gdal_path} completion gdal vector combine ../ogr/data/poly.shp --group-by"
+    )
+    assert "EAS_ID" in out
+    assert "OGR_GEOMETRY" not in out
+
+    out = gdaltest.runexternal(
+        f"{gdal_path} completion gdal vector combine ../ogr/data/poly.shp --layer poly --group-by"
+    )
+    assert "EAS_ID" in out
+
+    out = gdaltest.runexternal(
+        f"{gdal_path} completion gdal vector combine ../ogr/data/poly.shp --layer invalid --group-by"
+    )
+    assert "EAS_ID" not in out
+
+
+@pytest.mark.parametrize(
+    "geom_type,wkts,expected",
+    [
+        (
+            ogr.wkbTriangle,
+            ["TRIANGLE ((0 0,0 1,1 1,0 0))", "TRIANGLE ((0 0,0 2,2 2,0 0))"],
+            "MULTIPOLYGON (((0 0,0 1,1 1,0 0)),((0 0,0 2,2 2,0 0)))",
+        ),
+        (
+            ogr.wkbTriangleZ,
+            ["TRIANGLE Z ((0 0 1,0 1 1,1 1 1,0 0 1))"],
+            "MULTIPOLYGON Z (((0 0 1,0 1 1,1 1 1,0 0 1)))",
+        ),
+        (
+            ogr.wkbTriangleM,
+            ["TRIANGLE M ((0 0 1,0 1 1,1 1 1,0 0 1))"],
+            "MULTIPOLYGON M (((0 0 1,0 1 1,1 1 1,0 0 1)))",
+        ),
+    ],
+)
+def test_gdalalg_vector_combine_triangle(alg, geom_type, wkts, expected):
+
+    src_ds = gdal.GetDriverByName("MEM").CreateVector("")
+    src_lyr = src_ds.CreateLayer("layer", geom_type=geom_type)
+
+    f = ogr.Feature(src_lyr.GetLayerDefn())
+    for wkt in wkts:
+        f.SetGeometry(ogr.CreateGeometryFromWkt(wkt))
+        src_lyr.CreateFeature(f)
+
+    alg["input"] = src_ds
+    alg["output"] = ""
+    alg["output-format"] = "stream"
+
+    assert alg.Run()
+
+    dst_ds = alg["output"].GetDataset()
+    dst_lyr = dst_ds.GetLayer()
+
+    # A Triangle cannot be a member of a MultiPolygon, so it is converted to
+    # a Polygon rather than dropped.
+    f = dst_lyr.GetNextFeature()
+    assert f.GetGeometryRef().ExportToIsoWkt() == expected
+
+
+def test_gdalalg_vector_combine_curve(alg):
+
+    src_ds = gdal.GetDriverByName("MEM").CreateVector("")
+    src_lyr = src_ds.CreateLayer("layer", geom_type=ogr.wkbCircularString)
+
+    f = ogr.Feature(src_lyr.GetLayerDefn())
+    for wkt in ["CIRCULARSTRING (0 0,1 1,2 0)", "CIRCULARSTRING (0 0,1 -1,2 0)"]:
+        f.SetGeometry(ogr.CreateGeometryFromWkt(wkt))
+        src_lyr.CreateFeature(f)
+
+    alg["input"] = src_ds
+    alg["output"] = ""
+    alg["output-format"] = "stream"
+
+    assert alg.Run()
+
+    dst_ds = alg["output"].GetDataset()
+    dst_lyr = dst_ds.GetLayer()
+
+    # A MultiCurve accepts a CircularString as such: it must not be turned
+    # into a CompoundCurve.
+    f = dst_lyr.GetNextFeature()
+    assert f.GetGeometryRef().ExportToIsoWkt() == (
+        "MULTICURVE (CIRCULARSTRING (0 0,1 1,2 0),CIRCULARSTRING (0 0,1 -1,2 0))"
+    )

@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <cassert>
 
+PDS4TableLayerInterface::~PDS4TableLayerInterface() = default;
+
 /************************************************************************/
 /* ==================================================================== */
 /*                        PDS4TableBaseLayer                            */
@@ -25,8 +27,9 @@
 /************************************************************************/
 
 PDS4TableBaseLayer::PDS4TableBaseLayer(PDS4Dataset *poDS, const char *pszName,
-                                       const char *pszFilename)
-    : m_poDS(poDS), m_poRawFeatureDefn(new OGRFeatureDefn(pszName)),
+                                       const char *pszFilename, bool bUpdate)
+    : m_bUpdate(bUpdate), m_poDS(poDS),
+      m_poRawFeatureDefn(new OGRFeatureDefn(pszName)),
       m_poFeatureDefn(new OGRFeatureDefn(pszName)), m_osFilename(pszFilename)
 {
     m_poRawFeatureDefn->SetGeomType(wkbNone);
@@ -37,6 +40,18 @@ PDS4TableBaseLayer::PDS4TableBaseLayer(PDS4Dataset *poDS, const char *pszName,
 
     m_bKeepGeomColmuns =
         CPLFetchBool(m_poDS->GetOpenOptions(), "KEEP_GEOM_COLUMNS", false);
+}
+
+/************************************************************************/
+/*                           SetSpatialRef()                            */
+/************************************************************************/
+
+void PDS4TableBaseLayer::SetSpatialRef(OGRSpatialReference *poSRS)
+{
+    if (GetGeomType() != wkbNone)
+    {
+        GetLayerDefn()->GetGeomFieldDefn(0)->SetSpatialRef(poSRS);
+    }
 }
 
 /************************************************************************/
@@ -62,24 +77,37 @@ bool PDS4TableBaseLayer::RenameFileTo(const char *pszNewName)
     m_fp = nullptr;
     CPLString osBackup(pszNewName);
     osBackup += ".bak";
-    VSIRename(pszNewName, osBackup);
+    if (VSIRename(pszNewName, osBackup) != 0)
+    {
+        CPLError(CE_Failure, CPLE_AppDefined, "Cannot rename %s to %s",
+                 pszNewName, osBackup.c_str());
+        return false;
+    }
     bool bSuccess = VSIRename(m_osFilename, pszNewName) == 0;
     if (bSuccess)
     {
         m_fp = VSIFOpenL(pszNewName, "rb+");
         if (!m_fp)
         {
-            VSIRename(osBackup, pszNewName);
+            if (VSIRename(osBackup, pszNewName) != 0)
+            {
+                CPLError(CE_Failure, CPLE_AppDefined, "Cannot rename %s to %s",
+                         osBackup.c_str(), pszNewName);
+            }
             return false;
         }
 
         m_osFilename = pszNewName;
-        VSIUnlink(osBackup);
+        VSIUnlinkOrEmit(osBackup, CE_Warning);
         return true;
     }
     else
     {
-        VSIRename(osBackup, pszNewName);
+        if (VSIRename(osBackup, pszNewName) != 0)
+        {
+            CPLError(CE_Failure, CPLE_AppDefined, "Cannot rename %s to %s",
+                     osBackup.c_str(), pszNewName);
+        }
         return false;
     }
 }
@@ -476,8 +504,8 @@ GDALDataset *PDS4TableBaseLayer::GetDataset()
 /************************************************************************/
 
 PDS4FixedWidthTable::PDS4FixedWidthTable(PDS4Dataset *poDS, const char *pszName,
-                                         const char *pszFilename)
-    : PDS4TableBaseLayer(poDS, pszName, pszFilename)
+                                         const char *pszFilename, bool bUpdate)
+    : PDS4TableBaseLayer(poDS, pszName, pszFilename, bUpdate)
 {
 }
 
@@ -519,7 +547,7 @@ OGRFeature *PDS4FixedWidthTable::GetNextFeature()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int PDS4FixedWidthTable::TestCapability(const char *pszCap) const
+bool PDS4FixedWidthTable::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCRandomRead) || EQUAL(pszCap, OLCStringsAsUTF8) ||
         EQUAL(pszCap, OLCZGeometries))
@@ -798,6 +826,13 @@ OGRErr PDS4FixedWidthTable::ISetFeature(OGRFeature *poFeature)
 
 OGRErr PDS4FixedWidthTable::ICreateFeature(OGRFeature *poFeature)
 {
+    if (!m_bUpdate)
+    {
+        CPLError(CE_Failure, CPLE_NotSupported,
+                 "Operation not supported on read-only layer");
+        return OGRERR_FAILURE;
+    }
+
     m_nFeatureCount++;
     poFeature->SetFID(m_nFeatureCount);
     OGRErr eErr = ISetFeature(poFeature);
@@ -836,7 +871,7 @@ OGRFeature *PDS4FixedWidthTable::GetFeature(GIntBig nFID)
                                           m_aoFields[i].m_nLength));
 
         const CPLString &osDT(m_aoFields[i].m_osDataType);
-        if (STARTS_WITH(osDT, "ASCII_") || STARTS_WITH(osDT, "UTF8_"))
+        if (cpl::starts_with(osDT, "ASCII_") || cpl::starts_with(osDT, "UTF8_"))
         {
             osVal.Trim();
             if (osVal.empty())
@@ -989,8 +1024,10 @@ OGRFeature *PDS4FixedWidthTable::GetFeature(GIntBig nFID)
         }
         else if (osDT == "ASCII_Boolean")
         {
-            poRawFeature->SetField(
-                i, EQUAL(osVal, "t") || EQUAL(osVal, "1") ? 1 : 0);
+            poRawFeature->SetField(i, cpl::equals_ci(osVal, "t") ||
+                                              cpl::equals_ci(osVal, "1")
+                                          ? 1
+                                          : 0);
         }
         else
         {
@@ -1596,8 +1633,8 @@ bool PDS4FixedWidthTable::InitializeNewLayer(const OGRSpatialReference *poSRS,
 /************************************************************************/
 
 PDS4TableCharacter::PDS4TableCharacter(PDS4Dataset *poDS, const char *pszName,
-                                       const char *pszFilename)
-    : PDS4FixedWidthTable(poDS, pszName, pszFilename)
+                                       const char *pszFilename, bool bUpdate)
+    : PDS4FixedWidthTable(poDS, pszName, pszFilename, bUpdate)
 {
 }
 
@@ -1690,8 +1727,8 @@ bool PDS4TableCharacter::CreateFieldInternal(OGRFieldType eType,
 /************************************************************************/
 
 PDS4TableBinary::PDS4TableBinary(PDS4Dataset *poDS, const char *pszName,
-                                 const char *pszFilename)
-    : PDS4FixedWidthTable(poDS, pszName, pszFilename)
+                                 const char *pszFilename, bool bUpdate)
+    : PDS4FixedWidthTable(poDS, pszName, pszFilename, bUpdate)
 {
 }
 
@@ -1767,8 +1804,8 @@ bool PDS4TableBinary::CreateFieldInternal(OGRFieldType eType,
 /************************************************************************/
 
 PDS4DelimitedTable::PDS4DelimitedTable(PDS4Dataset *poDS, const char *pszName,
-                                       const char *pszFilename)
-    : PDS4TableBaseLayer(poDS, pszName, pszFilename)
+                                       const char *pszFilename, bool bUpdate)
+    : PDS4TableBaseLayer(poDS, pszName, pszFilename, bUpdate)
 {
 }
 
@@ -1996,7 +2033,7 @@ OGRFeature *PDS4DelimitedTable::GetNextFeature()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int PDS4DelimitedTable::TestCapability(const char *pszCap) const
+bool PDS4DelimitedTable::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCRandomRead) || EQUAL(pszCap, OLCStringsAsUTF8) ||
         EQUAL(pszCap, OLCZGeometries))
@@ -2037,6 +2074,13 @@ CPLString PDS4DelimitedTable::QuoteIfNeeded(const char *pszVal)
 
 OGRErr PDS4DelimitedTable::ICreateFeature(OGRFeature *poFeature)
 {
+    if (!m_bUpdate)
+    {
+        CPLError(CE_Failure, CPLE_NotSupported,
+                 "Operation not supported on read-only layer");
+        return OGRERR_FAILURE;
+    }
+
     if (m_bAddWKTColumnPending)
     {
         OGRFieldDefn oFieldDefn(
@@ -2612,7 +2656,7 @@ PDS4EditableSynchronizer<T>::EditableSyncToDisk(OGRLayer *poEditableLayer,
             poOriLayer->GetGeomType(), aosLCO.List()))
     {
         delete poNewLayer;
-        VSIUnlink(osTmpFilename);
+        VSIUnlinkOrEmit(osTmpFilename, CE_Failure);
         return OGRERR_FAILURE;
     }
 
@@ -2704,7 +2748,7 @@ PDS4EditableSynchronizer<T>::EditableSyncToDisk(OGRLayer *poEditableLayer,
         !poNewLayer->RenameFileTo(poOriLayer->GetFileName()))
     {
         delete poNewLayer;
-        VSIUnlink(osTmpFilename);
+        VSIUnlinkOrEmit(osTmpFilename, CE_Failure);
         return OGRERR_FAILURE;
     }
 

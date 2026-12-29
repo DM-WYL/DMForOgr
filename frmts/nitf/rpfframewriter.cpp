@@ -1469,7 +1469,7 @@ static bool Perform_CADRG_VQ_Compression(
     CPLAssert(nVQImgWidth > 0);
     CPLAssert(nVQImgHeight > 0);
     CPLAssert(nVQImgWidth < INT_MAX / nVQImgHeight);
-    VQImage.resize(nVQImgHeight * nVQImgWidth);
+    VQImage.resize(cpl::fits_on<int>(nVQImgHeight * nVQImgWidth));
 
     // Collect all the occurrences of 4x4 pixel values into a map indexed by them
     std::map<Vector<ColorTableBased4x4Pixels>, Occurrences> vectorMap;
@@ -2031,7 +2031,7 @@ bool RPFFrameWriteCADRG_RPFDES(GDALOffsetPatcher::OffsetPatcher *offsetPatcher,
 
     const auto GetYYYMMDDDate = [](const std::string &osValue) -> std::string
     {
-        if (EQUAL(osValue.c_str(), "NOW"))
+        if (cpl::equals_ci(osValue, "NOW"))
         {
             time_t unixTime;
             time(&unixTime);
@@ -2090,7 +2090,7 @@ bool RPFFrameWriteCADRG_RPFDES(GDALOffsetPatcher::OffsetPatcher *offsetPatcher,
             // If the data series abbreviation doesn't contain a scale indication,
             // add it.
             std::string osVal(psEntry->abbreviation);
-            if (osVal.find('0') != std::string::npos)
+            if (cpl::contains(osVal, '0'))
             {
                 if (nReciprocalScale >= Million)
                     osVal += CPLSPrintf(" %dM", nReciprocalScale / Million);
@@ -2818,9 +2818,9 @@ CADRGCreateCopy(const char *pszFilename, GDALDataset *poSrcDS, int bStrict,
             std::vector<GByte> abyData;
             try
             {
-                abyData.resize(poSrcDS->GetRasterCount() *
-                               poSrcDS->GetRasterXSize() *
-                               poSrcDS->GetRasterYSize());
+                abyData.resize(cpl::fits_on<int>(poSrcDS->GetRasterCount() *
+                                                 poSrcDS->GetRasterXSize() *
+                                                 poSrcDS->GetRasterYSize()));
             }
             catch (const std::exception &)
             {
@@ -2828,14 +2828,15 @@ CADRGCreateCopy(const char *pszFilename, GDALDataset *poSrcDS, int bStrict,
                          "Out of memory when allocating temporary buffer");
                 return false;
             }
-            if (poSrcDS->RasterIO(
-                    GF_Read, 0, 0, poSrcDS->GetRasterXSize(),
-                    poSrcDS->GetRasterYSize(), abyData.data(),
-                    poSrcDS->GetRasterXSize(), poSrcDS->GetRasterYSize(),
-                    GDT_UInt8, poSrcDS->GetRasterCount(), nullptr,
-                    poSrcDS->GetRasterCount(),
-                    poSrcDS->GetRasterXSize() * poSrcDS->GetRasterCount(), 1,
-                    nullptr) != CE_None)
+            if (poSrcDS->RasterIO(GF_Read, 0, 0, poSrcDS->GetRasterXSize(),
+                                  poSrcDS->GetRasterYSize(), abyData.data(),
+                                  poSrcDS->GetRasterXSize(),
+                                  poSrcDS->GetRasterYSize(), GDT_UInt8,
+                                  poSrcDS->GetRasterCount(), nullptr,
+                                  poSrcDS->GetRasterCount(),
+                                  cpl::fits_on<int>(poSrcDS->GetRasterXSize() *
+                                                    poSrcDS->GetRasterCount()),
+                                  1, nullptr) != CE_None)
             {
                 return false;
             }
@@ -3035,15 +3036,15 @@ CADRGCreateCopy(const char *pszFilename, GDALDataset *poSrcDS, int bStrict,
             if (!bLooksLikeCADRGFilename)
             {
                 const int nZone = frameDefinitions[0].nZone;
-                VSIMkdir(pszFilename, 0755);
+                CPL_IGNORE_RET_VAL(VSIMkdir(pszFilename, 0755));
                 const std::string osRPFDir =
                     CPLFormFilenameSafe(pszFilename, "RPF", nullptr);
-                VSIMkdir(osRPFDir.c_str(), 0755);
+                CPL_IGNORE_RET_VAL(VSIMkdir(osRPFDir.c_str(), 0755));
                 const std::string osZoneDir = CPLFormFilenameSafe(
                     osRPFDir.c_str(),
                     CPLSPrintf("ZONE%c", RPFCADRGZoneNumToChar(nZone)),
                     nullptr);
-                VSIMkdir(osZoneDir.c_str(), 0755);
+                CPL_IGNORE_RET_VAL(VSIMkdir(osZoneDir.c_str(), 0755));
                 VSIStatBufL sStat;
                 if (VSIStatL(osZoneDir.c_str(), &sStat) != 0 ||
                     !VSI_ISDIR(sStat.st_mode))
@@ -3104,10 +3105,10 @@ CADRGCreateCopy(const char *pszFilename, GDALDataset *poSrcDS, int bStrict,
 
             int nCurFrameCounter = 0;
 
-            VSIMkdir(pszFilename, 0755);
+            CPL_IGNORE_RET_VAL(VSIMkdir(pszFilename, 0755));
             const std::string osRPFDir =
                 CPLFormFilenameSafe(pszFilename, "RPF", nullptr);
-            VSIMkdir(osRPFDir.c_str(), 0755);
+            CPL_IGNORE_RET_VAL(VSIMkdir(osRPFDir.c_str(), 0755));
 
             bool bMissingFramesFound = false;
 
@@ -3157,7 +3158,7 @@ CADRGCreateCopy(const char *pszFilename, GDALDataset *poSrcDS, int bStrict,
                     (VSIStatL(osZoneDir.c_str(), &sStat) == 0);
                 if (!bDirectoryAlreadyExists)
                 {
-                    VSIMkdir(osZoneDir.c_str(), 0755);
+                    CPL_IGNORE_RET_VAL(VSIMkdir(osZoneDir.c_str(), 0755));
                     if (VSIStatL(osZoneDir.c_str(), &sStat) != 0 ||
                         !VSI_ISDIR(sStat.st_mode))
                     {
@@ -3272,7 +3273,8 @@ CADRGCreateCopy(const char *pszFilename, GDALDataset *poSrcDS, int bStrict,
                                 continue;
                             }
                             bFrameFullyInSrcDS =
-                                sExtentNativeCRS.Contains(sFrameExtentInSrcSRS);
+                                CPL_TO_BOOL(sExtentNativeCRS.Contains(
+                                    sFrameExtentInSrcSRS));
                         }
                         else
                         {
@@ -3373,7 +3375,8 @@ CADRGCreateCopy(const char *pszFilename, GDALDataset *poSrcDS, int bStrict,
                                 dynamic_cast<NITFDummyDataset *>(
                                     poDS_CADRG.get()) != nullptr;
                             poDS_CADRG.reset();
-                            VSIUnlink((osFilename + ".aux.xml").c_str());
+                            CPL_IGNORE_RET_VAL(
+                                VSIUnlink((osFilename + ".aux.xml").c_str()));
 
                             LOCK();
                             ++nCurFrameThisZone;
@@ -3459,7 +3462,11 @@ CADRGCreateCopy(const char *pszFilename, GDALDataset *poSrcDS, int bStrict,
                 if (!bDirectoryAlreadyExists &&
                     nNonEmptyFrameCountThisZone == 0)
                 {
-                    VSIRmdir(osZoneDir.c_str());
+                    if (VSIRmdir(osZoneDir.c_str()) != 0)
+                    {
+                        CPLError(CE_Failure, CPLE_FileIO, "Cannot delete %s",
+                                 osZoneDir.c_str());
+                    }
                 }
             }
 
@@ -3483,6 +3490,9 @@ CADRGCreateCopy(const char *pszFilename, GDALDataset *poSrcDS, int bStrict,
             {
                 return nullptr;
             }
+
+            if (pfnProgress)
+                pfnProgress(1.0, "", pProgressData);
 
             return std::make_unique<NITFDummyDataset>();
         }

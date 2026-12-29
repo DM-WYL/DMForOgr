@@ -125,7 +125,7 @@ collinsb	Benjamin Collins        collinsb at mitre.org		gdal
                         oSRS.SetLinearUnits("kilometre", 1000.0);
 float32*gridwidth offset in arcseconds (or in metres for geoids)
 // name=foo,transpose=[1,0],view=[0],dstname=bar,ot=Float32
-        else if (STARTS_WITH(token.c_str(), "ot="))
+        else if (cpl::starts_with(token, "ot="))
             auto outputTypeStr = token.substr(strlen("ot="));
         // On Mach, the default limit is 256 files per process
     grep -v "frmts/jpeg/libjpeg/jdphuff.c:493,error,shiftNegative,Shifting a negative value is undefined behaviour" | \
@@ -250,7 +250,7 @@ static const char * const ILC_N[] = { "PNG", "PPNG", "JPEG", "JPNG", "NONE", "DE
  *	 S       Le           ue       ve
     unsigned int Le, ue, ve;
         ue = 0;
-        ue = tiff_itrunc(UVSCALE * u, em);
+        ue = (unsigned int)tiff_itrunc(UVSCALE * u, em);
     if (ue > 255)
         ue = 255;
 	return (Le << 16 | ue << 8 | ve);
@@ -382,3 +382,15 @@ for Bosnia and Herzegovina (country code "BA"), limited to the "county" subtype.
     AddKeyValue(Key_IndexesNomsCamps, osIndexsNomsCamps);
         AddKeyValue("IndexsJoinTaula", osIJT);
     osSectionIn.append(":INOUT");
+                  "RCNM!RCID!ENSP!ENED!PRSP!PRED!PROF!DSNM!DSTL!DSRD!DSLG!"
+        {"ENED", "ENCODING_SPECIFICATION_EDITION"},
+             {"RCNM!RCID!ENSP!ENED!PRSP!PRED!PROF!DSNM!DSTL!DSRD!DSLG!DSAB!"
+    assert rel_content.count("[TAULA_PRINCIPAL:PERIMETRE]") == 1
+#   \sloppy relaxes LaTeX's line-breaking strictness for edge cases
+    EXPECT_EQ(cpl::strict_parse<bool>("\tyes "), true);
+     - ``ot``
+- ``ot=<type>``: output band data type.
+  scales from the source range to 0,255. Consider also setting ``ot`` so that
+  convert stored values to unscaled values. Consider also setting ``ot``.
+        "data/miramon/palettes/Continous/LinearLogSimbo/LinearSimboI.rel",
+    /** @brief THRESHHOLD_* bilevel rendering convention. */

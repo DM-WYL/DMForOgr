@@ -383,7 +383,7 @@ GDALDataset *GTXDataset::Create(const char *pszFilename, int nXSize, int nYSize,
         return nullptr;
     }
 
-    if (!EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "gtx"))
+    if (!cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "gtx"))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "Attempt to create gtx file with extension other than gtx.");
@@ -433,7 +433,8 @@ GDALDataset *GTXDataset::Create(const char *pszFilename, int nXSize, int nYSize,
     CPL_IGNORE_RET_VAL(VSIFWriteL(header, 40, 1, fp));
     CPL_IGNORE_RET_VAL(VSIFCloseL(fp));
 
-    return GDALDataset::FromHandle(GDALOpen(pszFilename, GA_Update));
+    GDALOpenInfo oOpenInfo(pszFilename, GA_Update);
+    return Open(&oOpenInfo);
 }
 
 /************************************************************************/

@@ -1,6 +1,6 @@
 /**********************************************************************
  *
- * Name:     cpl_alibaba_oss.h
+ * Name:     cpl_alibaba_oss.cpp
  * Project:  CPL - Common Portability Library
  * Purpose:  Alibaba Cloud Object Storage Service
  * Author:   Even Rouault <even.rouault at spatialys.com>
@@ -87,7 +87,7 @@ CPLGetOSSHeaders(const std::string &osSecretAccessKey,
 
     std::string osAuthorization("OSS ");
     osAuthorization += osAccessKeyId;
-    osAuthorization += ":";
+    osAuthorization += ':';
     osAuthorization += GetSignature(osStringToSign, osSecretAccessKey);
 
 #ifdef DEBUG_VERBOSE
@@ -414,8 +414,8 @@ std::string VSIOSSHandleHelper::GetSignedURL(CSLConstList papszOptions)
 
     std::string osStringToSign;
     osStringToSign += osVerb + "\n";
-    osStringToSign += "\n";
-    osStringToSign += "\n";
+    osStringToSign += '\n';
+    osStringToSign += '\n';
     osStringToSign += osExpires + "\n";
     // osStringToSign += ; // osCanonicalizedHeaders;
     osStringToSign += osCanonicalizedResource;

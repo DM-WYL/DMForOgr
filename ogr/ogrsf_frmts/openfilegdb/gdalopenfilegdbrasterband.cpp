@@ -339,15 +339,18 @@ bool OGROpenFileGDBDataSource::OpenRaster(const GDALOpenInfo *poOpenInfo,
             break;
         case 4:
             m_eRasterCompression = Compression::LZ77;
-            SetMetadataItem("COMPRESSION", "DEFLATE", "IMAGE_STRUCTURE");
+            SetMetadataItem(GDALMD_COMPRESSION, "DEFLATE",
+                            GDAL_MDD_IMAGE_STRUCTURE);
             break;
         case 8:
             m_eRasterCompression = Compression::JPEG;
-            SetMetadataItem("COMPRESSION", "JPEG", "IMAGE_STRUCTURE");
+            SetMetadataItem(GDALMD_COMPRESSION, "JPEG",
+                            GDAL_MDD_IMAGE_STRUCTURE);
             break;
         case 12:
             m_eRasterCompression = Compression::JPEG2000;
-            SetMetadataItem("COMPRESSION", "JPEG2000", "IMAGE_STRUCTURE");
+            SetMetadataItem(GDALMD_COMPRESSION, "JPEG2000",
+                            GDAL_MDD_IMAGE_STRUCTURE);
             break;
         default:
         {
@@ -472,7 +475,6 @@ bool OGROpenFileGDBDataSource::OpenRaster(const GDALOpenInfo *poOpenInfo,
                             if (poSRS)
                             {
                                 m_oRasterSRS = *poSRS;
-                                poSRS->Release();
                             }
                         }
                     }
@@ -553,7 +555,6 @@ bool OGROpenFileGDBDataSource::OpenRaster(const GDALOpenInfo *poOpenInfo,
                         if (poSRS)
                         {
                             m_oRasterSRS = *poSRS;
-                            poSRS->Release();
                         }
                     }
                 }
@@ -595,7 +596,7 @@ bool OGROpenFileGDBDataSource::OpenRaster(const GDALOpenInfo *poOpenInfo,
 
     if (m_oMapGDALBandToGDBBandId.size() > 1)
     {
-        SetMetadataItem("INTERLEAVE", "BAND", "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_INTERLEAVE, "BAND", GDAL_MDD_IMAGE_STRUCTURE);
     }
 
     // Figure out number of overviews by looking at the biggest block_key
@@ -902,14 +903,14 @@ void OGROpenFileGDBDataSource::GuessJPEGQuality(int nOverviewCount)
                     if (poJPEGDS)
                     {
                         const char *pszQuality = poJPEGDS->GetMetadataItem(
-                            "JPEG_QUALITY", "IMAGE_STRUCTURE");
+                            "JPEG_QUALITY", GDAL_MDD_IMAGE_STRUCTURE);
                         if (pszQuality)
                         {
                             SetMetadataItem("JPEG_QUALITY", pszQuality,
-                                            "IMAGE_STRUCTURE");
+                                            GDAL_MDD_IMAGE_STRUCTURE);
                         }
                     }
-                    VSIUnlink(osTmpFilename);
+                    CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename));
                 }
             }
         }
@@ -1103,8 +1104,8 @@ GDALOpenFileGDBRasterBand::GDALOpenFileGDBRasterBand(
     nBlockYSize = nBlockHeight;
     if (nBitWidth < 8)
     {
-        SetMetadataItem("NBITS", CPLSPrintf("%d", nBitWidth),
-                        "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_NBITS, CPLSPrintf("%d", nBitWidth),
+                        GDAL_MDD_IMAGE_STRUCTURE);
     }
 }
 
@@ -1543,7 +1544,7 @@ CPLErr GDALOpenFileGDBRasterBand::IReadBlock(int nBlockXOff, int nBlockYOff,
                 osTmpFilename.c_str(), GDAL_OF_RASTER, apszDrivers));
             if (!poJPEGDS)
             {
-                VSIUnlink(osTmpFilename.c_str());
+                CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
                 CPLError(CE_Failure, CPLE_AppDefined, "Cannot open JPEG blob");
                 return CE_Failure;
             }
@@ -1551,7 +1552,7 @@ CPLErr GDALOpenFileGDBRasterBand::IReadBlock(int nBlockXOff, int nBlockYOff,
                 poJPEGDS->GetRasterXSize() != nBlockXSize ||
                 poJPEGDS->GetRasterYSize() != nBlockYSize)
             {
-                VSIUnlink(osTmpFilename.c_str());
+                CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
                 CPLError(CE_Failure, CPLE_AppDefined,
                          "Inconsistent characteristics of JPEG blob");
                 return CE_Failure;
@@ -1567,7 +1568,7 @@ CPLErr GDALOpenFileGDBRasterBand::IReadBlock(int nBlockXOff, int nBlockYOff,
                           GF_Read, 0, 0, nBlockXSize, nBlockYSize, pImageData,
                           nBlockXSize, nBlockYSize, eImageDT, 0, 0, nullptr)
                     : CE_None;
-            VSIUnlink(osTmpFilename.c_str());
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
             if (poBlock)
                 poBlock->DropLock();
 
@@ -1665,7 +1666,7 @@ CPLErr GDALOpenFileGDBRasterBand::IReadBlock(int nBlockXOff, int nBlockYOff,
                 osTmpFilename.c_str(), GDAL_OF_RASTER, apszDrivers));
             if (!poJP2KDS)
             {
-                VSIUnlink(osTmpFilename.c_str());
+                CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
                 CPLError(CE_Failure, CPLE_AppDefined,
                          "Cannot open JPEG2000 blob");
                 return CE_Failure;
@@ -1674,7 +1675,7 @@ CPLErr GDALOpenFileGDBRasterBand::IReadBlock(int nBlockXOff, int nBlockYOff,
                 poJP2KDS->GetRasterXSize() != nBlockXSize ||
                 poJP2KDS->GetRasterYSize() != nBlockYSize)
             {
-                VSIUnlink(osTmpFilename.c_str());
+                CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
                 CPLError(CE_Failure, CPLE_AppDefined,
                          "Inconsistent characteristics of JPEG2000 blob");
                 return CE_Failure;
@@ -1690,7 +1691,7 @@ CPLErr GDALOpenFileGDBRasterBand::IReadBlock(int nBlockXOff, int nBlockYOff,
                           GF_Read, 0, 0, nBlockXSize, nBlockYSize, pImageData,
                           nBlockXSize, nBlockYSize, eImageDT, 0, 0, nullptr)
                     : CE_None;
-            VSIUnlink(osTmpFilename.c_str());
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
             if (poBlock)
                 poBlock->DropLock();
 

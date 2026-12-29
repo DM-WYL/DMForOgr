@@ -131,7 +131,7 @@ void OGRDXFLayer::TranslateGenericProperty(OGRDXFFeature *poFeature, int nCode,
         {
             CPLString osSubClass = poFeature->GetFieldAsString("SubClasses");
             if (!osSubClass.empty())
-                osSubClass += ":";
+                osSubClass += ':';
             osSubClass += pszValue;
             poFeature->SetField("SubClasses", osSubClass.c_str());
         }
@@ -402,7 +402,7 @@ void OGRDXFLayer::PrepareBrushStyle(
         osStyle += ",id:\"ogr-brush-1\"";
     }
 
-    osStyle += ")";
+    osStyle += ')';
 
     poFeature->SetStyleString(osStyle);
 }
@@ -464,7 +464,8 @@ void OGRDXFLayer::PrepareLineStyle(
     CPLString osLinetype = poFeature->GetFieldAsString("Linetype");
 
     // Use ByBlock line style?
-    if (!osLinetype.empty() && EQUAL(osLinetype, "ByBlock") && poBlockFeature)
+    if (!osLinetype.empty() && cpl::equals_ci(osLinetype, "ByBlock") &&
+        poBlockFeature)
     {
         osLinetype = poBlockFeature->GetFieldAsString("Linetype");
 
@@ -520,10 +521,10 @@ void OGRDXFLayer::PrepareLineStyle(
     {
         osStyle += ",p:\"";
         osStyle += osPattern;
-        osStyle += "\"";
+        osStyle += '\"';
     }
 
-    osStyle += ")";
+    osStyle += ')';
 
     poFeature->SetStyleString(osStyle);
 }
@@ -634,8 +635,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateMTEXT()
         return nullptr;
     }
 
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     OGRPoint *poGeom = nullptr;
     if (bHaveZ)
@@ -687,7 +687,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateMTEXT()
     // Preserve legacy behavior of specifying "Arial" as a default font name.
     osStyle += poDS->LookupTextStyleProperty(osStyleName, "Font", "Arial");
 
-    osStyle += "\"";
+    osStyle += '\"';
 
     // Bold, italic
     if (EQUAL(poDS->LookupTextStyleProperty(osStyleName, "Bold", "0"), "1"))
@@ -702,7 +702,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateMTEXT()
     // Text string itself
     osStyle += ",t:\"";
     osStyle += osText;
-    osStyle += "\"";
+    osStyle += '\"';
 
     if (dfAngle != 0.0)
     {
@@ -737,7 +737,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateMTEXT()
     osStyle += ",c:";
     osStyle += poFeature->GetColor(poDS);
 
-    osStyle += ")";
+    osStyle += ')';
 
     poFeature->SetStyleString(osStyle);
 
@@ -874,8 +874,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateTEXT(const bool bIsAttribOrAttdef)
         return nullptr;
     }
 
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     OGRPoint *poGeom = nullptr;
     if (bHaveZ)
@@ -950,7 +949,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateTEXT(const bool bIsAttribOrAttdef)
     // Preserve legacy behavior of specifying "Arial" as a default font name.
     osStyle += poDS->LookupTextStyleProperty(osStyleName, "Font", "Arial");
 
-    osStyle += "\"";
+    osStyle += '\"';
 
     // Bold, italic
     if (EQUAL(poDS->LookupTextStyleProperty(osStyleName, "Bold", "0"), "1"))
@@ -965,7 +964,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateTEXT(const bool bIsAttribOrAttdef)
     // Text string itself
     osStyle += ",t:\"";
     osStyle += osText;
-    osStyle += "\"";
+    osStyle += '\"';
 
     // Other attributes
     osStyle += CPLString().Printf(",p:%d", nAnchorPosition);
@@ -1006,7 +1005,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateTEXT(const bool bIsAttribOrAttdef)
     osStyle += ",c:";
     osStyle += poFeature->GetColor(poDS);
 
-    osStyle += ")";
+    osStyle += ')';
 
     poFeature->SetStyleString(osStyle);
 
@@ -1056,8 +1055,7 @@ OGRDXFFeature *OGRDXFLayer::TranslatePOINT()
         return nullptr;
     }
 
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     OGRPoint *poGeom = nullptr;
     if (bHaveZ)
@@ -1135,8 +1133,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateLINE()
         return nullptr;
     }
 
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     /* -------------------------------------------------------------------- */
     /*      Create geometry                                                 */
@@ -1255,8 +1252,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateLWPOLYLINE()
         return nullptr;
     }
 
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     if (bHaveX && bHaveY)
         smoothPolyline.AddPoint(dfX, dfY, dfZ, dfBulge);
@@ -1801,8 +1797,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateCIRCLE()
         return nullptr;
     }
 
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     /* -------------------------------------------------------------------- */
     /*      Create geometry                                                 */
@@ -1977,8 +1972,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateELLIPSE()
         return nullptr;
     }
 
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     /* -------------------------------------------------------------------- */
     /*      Setup coordinate system                                         */
@@ -2110,8 +2104,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateARC()
         return nullptr;
     }
 
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     /* -------------------------------------------------------------------- */
     /*      Create geometry                                                 */
@@ -2498,8 +2491,7 @@ OGRDXFFeature *OGRDXFLayer::Translate3DFACE()
         return nullptr;
     }
 
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     /* -------------------------------------------------------------------- */
     /*      Create geometry                                                 */
@@ -2632,8 +2624,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateSOLID()
         DXF_LAYER_READER_ERROR();
         return nullptr;
     }
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     // do we want Z-coordinates?
     const bool bWantZ =
@@ -2982,8 +2973,7 @@ OGRDXFFeature *OGRDXFLayer::TranslateWIPEOUT()
         return nullptr;
     }
 
-    if (nCode == 0)
-        poDS->UnreadValue();
+    poDS->UnreadValue();
 
     if (smoothPolyline.IsEmpty())
     {
@@ -3510,7 +3500,7 @@ bool OGRDXFLayer::TranslateINSERT()
         for (const auto &poAttr : m_oInsertState.m_apoAttribs)
         {
             CPLString osAttribString = poAttr->osAttributeTag;
-            osAttribString += " ";
+            osAttribString += ' ';
             osAttribString += poAttr->GetFieldAsString("Text");
 
             m_oInsertState.m_aosAttribs.AddString(osAttribString);
@@ -3785,18 +3775,16 @@ OGRDXFFeature *OGRDXFLayer::GetNextUnfilteredFeature()
             {
                 poFeature = TranslateASMEntity();
             }
-            else if (oIgnoredEntities.count(szLineBuf) == 0)
+            else if (oIgnoredEntities.insert(szLineBuf).second)
             {
-                oIgnoredEntities.insert(szLineBuf);
                 CPLDebug("DXF", "3D mode is off; ignoring all '%s' entities.",
                          szLineBuf);
             }
         }
         else
         {
-            if (oIgnoredEntities.count(szLineBuf) == 0)
+            if (oIgnoredEntities.insert(szLineBuf).second)
             {
-                oIgnoredEntities.insert(szLineBuf);
                 CPLDebug("DXF", "Ignoring one or more of entity '%s'.",
                          szLineBuf);
             }
@@ -3841,7 +3829,7 @@ OGRFeature *OGRDXFLayer::GetNextFeature()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRDXFLayer::TestCapability(const char *pszCap) const
+bool OGRDXFLayer::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, OLCStringsAsUTF8))

@@ -740,7 +740,9 @@ netCDFSharedResources::~netCDFSharedResources()
 
 #ifdef ENABLE_NCDUMP
     if (m_bFileToDestroyAtClosing)
-        VSIUnlink(m_osFilename);
+    {
+        VSIUnlinkOrEmit(m_osFilename, CE_Failure);
+    }
 #endif
 }
 
@@ -1312,9 +1314,8 @@ netCDFGroup::GetGroupNames(CSLConstList papszOptions) const
                 if (apoDims.size() == 1)
                 {
                     const auto &osDimName = apoDims[0]->GetName();
-                    if (oSetDimNames.find(osDimName) == oSetDimNames.end())
+                    if (oSetDimNames.insert(osDimName).second)
                     {
-                        oSetDimNames.insert(osDimName);
                         names.emplace_back(osDimName);
                     }
                 }
@@ -1422,19 +1423,16 @@ netCDFGroup::GetMDArrayNames(CSLConstList papszOptions) const
             CPLStringList aosTokens;
             if (!bCoordinates)
             {
-                char *pszTemp = nullptr;
-                if (NCDFGetAttr(m_gid, varid, "coordinates", &pszTemp) ==
-                    CE_None)
-                    aosTokens = NCDFTokenizeCoordinatesAttribute(pszTemp);
-                CPLFree(pszTemp);
+                std::string osTmp;
+                if (NCDFGetAttr(m_gid, varid, "coordinates", osTmp) == CE_None)
+                    aosTokens = NCDFTokenizeCoordinatesAttribute(osTmp.c_str());
             }
             if (!bBounds)
             {
-                char *pszTemp = nullptr;
-                if (NCDFGetAttr(m_gid, varid, "bounds", &pszTemp) == CE_None &&
-                    pszTemp != nullptr && !EQUAL(pszTemp, ""))
-                    aosTokens.AddString(pszTemp);
-                CPLFree(pszTemp);
+                std::string osTmp;
+                if (NCDFGetAttr(m_gid, varid, "bounds", osTmp) == CE_None &&
+                    !osTmp.empty())
+                    aosTokens.AddString(osTmp);
             }
             for (const char *pszToken : aosTokens)
                 ignoreList.insert(pszToken);
@@ -1472,16 +1470,11 @@ netCDFGroup::GetMDArrayNames(CSLConstList papszOptions) const
 
         if (!bTime)
         {
-            char *pszTemp = nullptr;
-            bool bSkip = false;
-            if (NCDFGetAttr(m_gid, varid, "standard_name", &pszTemp) == CE_None)
+            std::string osTmp;
+            if (NCDFGetAttr(m_gid, varid, "standard_name", osTmp) == CE_None)
             {
-                bSkip = pszTemp && strcmp(pszTemp, "time") == 0;
-            }
-            CPLFree(pszTemp);
-            if (bSkip)
-            {
-                continue;
+                if (osTmp == "time")
+                    continue;
             }
         }
 
@@ -2499,16 +2492,15 @@ static bool BuildDataType(int gid, int varid, const int nVarTypeIn,
     {
         if (nVarType == NC_BYTE)
         {
-            char *pszTemp = nullptr;
+            std::string osTmp;
             bool bSignedData = true;
             if (varid >= 0 &&
-                NCDFGetAttr(gid, varid, "_Unsigned", &pszTemp) == CE_None)
+                NCDFGetAttr(gid, varid, "_Unsigned", osTmp) == CE_None)
             {
-                if (EQUAL(pszTemp, "true"))
+                if (cpl::equals_ci(osTmp, "true"))
                     bSignedData = false;
-                else if (EQUAL(pszTemp, "false"))
+                else if (cpl::equals_ci(osTmp, "false"))
                     bSignedData = true;
-                CPLFree(pszTemp);
             }
             if (!bSignedData)
             {
@@ -2530,16 +2522,15 @@ static bool BuildDataType(int gid, int varid, const int nVarTypeIn,
         else if (nVarType == NC_SHORT)
         {
             bPerfectDataTypeMatch = true;
-            char *pszTemp = nullptr;
+            std::string osTmp;
             bool bSignedData = true;
             if (varid >= 0 &&
-                NCDFGetAttr(gid, varid, "_Unsigned", &pszTemp) == CE_None)
+                NCDFGetAttr(gid, varid, "_Unsigned", osTmp) == CE_None)
             {
-                if (EQUAL(pszTemp, "true"))
+                if (cpl::equals_ci(osTmp, "true"))
                     bSignedData = false;
-                else if (EQUAL(pszTemp, "false"))
+                else if (cpl::equals_ci(osTmp, "false"))
                     bSignedData = true;
-                CPLFree(pszTemp);
             }
             if (!bSignedData)
             {
@@ -2812,14 +2803,14 @@ bool netCDFVariable::SetSpatialRef(const OGRSpatialReference *poSRS)
             const char *pszStandardName = nullptr;
             const char *pszLongName = nullptr;
             if (poDim->GetType() == GDAL_DIM_TYPE_HORIZONTAL_X ||
-                EQUAL(poDim->GetName().c_str(), CF_PROJ_X_VAR_NAME))
+                cpl::equals_ci(poDim->GetName(), CF_PROJ_X_VAR_NAME))
             {
                 pszStandardName = CF_PROJ_X_COORD;
                 pszLongName = CF_PROJ_X_COORD_LONG_NAME;
                 bWriteX = true;
             }
             else if (poDim->GetType() == GDAL_DIM_TYPE_HORIZONTAL_Y ||
-                     EQUAL(poDim->GetName().c_str(), CF_PROJ_Y_VAR_NAME))
+                     cpl::equals_ci(poDim->GetName(), CF_PROJ_Y_VAR_NAME))
             {
                 pszStandardName = CF_PROJ_Y_COORD;
                 pszLongName = CF_PROJ_Y_COORD_LONG_NAME;
@@ -2857,7 +2848,7 @@ bool netCDFVariable::SetSpatialRef(const OGRSpatialReference *poSRS)
             const char *pszLongName = nullptr;
             const char *pszUnits = "";
             if (poDim->GetType() == GDAL_DIM_TYPE_HORIZONTAL_X ||
-                EQUAL(poDim->GetName().c_str(), CF_LONGITUDE_VAR_NAME))
+                cpl::equals_ci(poDim->GetName(), CF_LONGITUDE_VAR_NAME))
             {
                 pszStandardName = CF_LONGITUDE_STD_NAME;
                 pszLongName = CF_LONGITUDE_LNG_NAME;
@@ -2865,7 +2856,7 @@ bool netCDFVariable::SetSpatialRef(const OGRSpatialReference *poSRS)
                 bWriteX = true;
             }
             else if (poDim->GetType() == GDAL_DIM_TYPE_HORIZONTAL_Y ||
-                     EQUAL(poDim->GetName().c_str(), CF_LATITUDE_VAR_NAME))
+                     cpl::equals_ci(poDim->GetName(), CF_LATITUDE_VAR_NAME))
             {
                 pszStandardName = CF_LATITUDE_STD_NAME;
                 pszLongName = CF_LATITUDE_LNG_NAME;
@@ -5132,7 +5123,7 @@ GDALDataset *netCDFDataset::OpenMultiDim(GDALOpenInfo *poOpenInfo)
     poSharedResources->m_bFileToDestroyAtClosing = bFileToDestroyAtClosing;
 #endif
 
-    if (STARTS_WITH(osFilenameForNCOpen, "/vsimem/") &&
+    if (cpl::starts_with(osFilenameForNCOpen, "/vsimem/") &&
         poOpenInfo->eAccess == GA_ReadOnly)
     {
         vsi_l_offset nLength = 0;
@@ -5260,11 +5251,10 @@ netCDFDataset::CreateMultiDimensional(const char *pszFilename,
     poDS->osFilename = pszFilename;
 
     // process options.
-    poDS->papszCreationOptions = CSLDuplicate(papszOptions);
+    poDS->aosCreationOptions = CSLDuplicate(papszOptions);
     if (CSLFetchNameValue(papszOptions, "FORMAT") == nullptr)
     {
-        poDS->papszCreationOptions =
-            CSLSetNameValue(poDS->papszCreationOptions, "FORMAT", "NC4");
+        poDS->aosCreationOptions.SetNameValue("FORMAT", "NC4");
     }
     poDS->ProcessCreationOptions();
 

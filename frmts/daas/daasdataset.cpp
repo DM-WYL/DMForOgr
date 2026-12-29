@@ -243,7 +243,7 @@ GDALDAASDataset::GDALDAASDataset(GDALDAASDataset *poParentDS, int iOvrLevel)
     InstantiateBands();
 
     SetMetadata(m_poParentDS->GetMetadata());
-    SetMetadata(m_poParentDS->GetMetadata("RPC"), "RPC");
+    SetMetadata(m_poParentDS->GetMetadata(GDAL_MDD_RPC), GDAL_MDD_RPC);
 }
 
 /************************************************************************/
@@ -289,7 +289,8 @@ void GDALDAASDataset::InstantiateBands()
     if (nBands > 1)
     {
         // Hint for users of the driver
-        GDALDataset::SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+        GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                     GDAL_MDD_IMAGE_STRUCTURE);
     }
 }
 
@@ -818,9 +819,9 @@ bool GDALDAASDataset::GetImageMetadata()
     }
 
 #ifndef REMOVE_THAT_LEGACY_CODE
-    if (!STARTS_WITH_CI(m_osGetMetadataURL, "https://192.168.") &&
-        !STARTS_WITH_CI(m_osGetMetadataURL, "http://192.168.") &&
-        STARTS_WITH_CI(m_osGetBufferURL, "http://192.168."))
+    if (!cpl::starts_with_ci(m_osGetMetadataURL, "https://192.168.") &&
+        !cpl::starts_with_ci(m_osGetMetadataURL, "http://192.168.") &&
+        cpl::starts_with_ci(m_osGetBufferURL, "http://192.168."))
     {
         size_t nPosDaas = m_osGetMetadataURL.find("/daas/");
         size_t nPosImages = m_osGetMetadataURL.find("/images/");
@@ -944,10 +945,10 @@ bool GDALDAASDataset::GetImageMetadata()
                    &iMonth, &iDay, &iHours, &iMin, &iSec);
         if (r == 6)
         {
-            SetMetadataItem(MD_NAME_ACQDATETIME,
+            SetMetadataItem(GDALMD_ACQUISITIONDATETIME,
                             CPLSPrintf("%04d-%02d-%02d %02d:%02d:%02d", iYear,
                                        iMonth, iDay, iHours, iMin, iSec),
-                            MD_DOMAIN_IMAGERY);
+                            GDAL_MDD_IMAGERY);
         }
     }
 
@@ -956,16 +957,16 @@ bool GDALDAASDataset::GetImageMetadata()
         GetDouble(oProperties, "cloudCover", false, bIgnoredError);
     if (!bIgnoredError)
     {
-        SetMetadataItem(MD_NAME_CLOUDCOVER, CPLSPrintf("%.2f", dfCloudCover),
-                        MD_DOMAIN_IMAGERY);
+        SetMetadataItem(GDALMD_CLOUDCOVER, CPLSPrintf("%.2f", dfCloudCover),
+                        GDAL_MDD_IMAGERY);
     }
 
     CPLString osSatellite(
         GetString(oProperties, "satellite", false, bIgnoredError));
     if (!osSatellite.empty())
     {
-        SetMetadataItem(MD_NAME_SATELLITE, osSatellite.c_str(),
-                        MD_DOMAIN_IMAGERY);
+        SetMetadataItem(GDALMD_SATELLITEID, osSatellite.c_str(),
+                        GDAL_MDD_IMAGERY);
     }
 
     return !bError;
@@ -1097,7 +1098,7 @@ void GDALDAASDataset::ReadRPCs(const CPLJSONObject &oProperties)
                 for (int j = 0; j < 20; j++)
                 {
                     if (j > 0)
-                        osVal += " ";
+                        osVal += ' ';
                     osVal += CPLSPrintf("%.17g", oRPCArray[j].ToDouble());
                 }
                 aoRPC.SetNameValue(asRPCArrayValues[i].pszGDALName,
@@ -1111,7 +1112,7 @@ void GDALDAASDataset::ReadRPCs(const CPLJSONObject &oProperties)
         }
         if (!bRPCError)
         {
-            SetMetadata(aoRPC.List(), "RPC");
+            SetMetadata(aoRPC.List(), GDAL_MDD_RPC);
         }
     }
 }
@@ -1142,8 +1143,8 @@ bool GDALDAASDataset::SetupServerSideReprojection(const char *pszTargetSRS)
 
     // Check that we can find the EPSG code as we will need to
     // provide as a urn to getBuffer
-    const char *pszAuthorityCode = oSRS.GetAuthorityCode(nullptr);
-    const char *pszAuthorityName = oSRS.GetAuthorityName(nullptr);
+    const char *pszAuthorityCode = oSRS.GetAuthorityCode();
+    const char *pszAuthorityName = oSRS.GetAuthorityName();
     if (pszAuthorityName == nullptr || !EQUAL(pszAuthorityName, "EPSG") ||
         pszAuthorityCode == nullptr)
     {
@@ -1184,6 +1185,15 @@ bool GDALDAASDataset::SetupServerSideReprojection(const char *pszTargetSRS)
     }
 
     GDALDestroyGenImgProjTransformer(hTransformArg);
+
+    if (nXSize <= 0 || nYSize <= 0)
+    {
+        CPLError(CE_Failure, CPLE_AppDefined,
+                 "Computed size in specified TARGET_SRS is %d x %d", nXSize,
+                 nYSize);
+        CSLDestroy(papszTO);
+        return false;
+    }
 
     m_bRequestInGeoreferencedCoordinates = true;
     m_osSRSType = "epsg";
@@ -1369,14 +1379,15 @@ GDALDAASRasterBand::GDALDAASRasterBand(GDALDAASDataset *poDSIn, int nBandIn,
 
     for (size_t i = 0; i < CPL_ARRAYSIZE(asColorInterpretations); ++i)
     {
-        if (EQUAL(oBandDesc.osColorInterp, asColorInterpretations[i].pszName))
+        if (cpl::equals_ci(oBandDesc.osColorInterp,
+                           asColorInterpretations[i].pszName))
         {
             m_eColorInterp = asColorInterpretations[i].eColorInterp;
             break;
         }
     }
     if (!oBandDesc.osColorInterp.empty() &&
-        !EQUAL(oBandDesc.osColorInterp, "UNDEFINED") &&
+        !cpl::equals_ci(oBandDesc.osColorInterp, "UNDEFINED") &&
         m_eColorInterp != GCI_Undefined)
     {
         SetMetadataItem("COLOR_INTERPRETATION", oBandDesc.osColorInterp);
@@ -1386,8 +1397,9 @@ GDALDAASRasterBand::GDALDAASRasterBand(GDALDAASDataset *poDSIn, int nBandIn,
         poDSIn->m_nActualBitDepth != 16 && poDSIn->m_nActualBitDepth != 32 &&
         poDSIn->m_nActualBitDepth != 64)
     {
-        SetMetadataItem("NBITS", CPLSPrintf("%d", poDSIn->m_nActualBitDepth),
-                        "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_NBITS,
+                        CPLSPrintf("%d", poDSIn->m_nActualBitDepth),
+                        GDAL_MDD_IMAGE_STRUCTURE);
     }
 }
 
@@ -1869,7 +1881,7 @@ GDALDAASRasterBand::PrefetchBlocks(int nXOff, int nYOff, int nXSize, int nYSize,
                 GDALRasterBlock *poBlock = nullptr;
                 GDALDAASRasterBand *poIterBand;
                 if (iBand > 0 && iBand <= poGDS->GetRasterCount())
-                    poIterBand = reinterpret_cast<GDALDAASRasterBand *>(
+                    poIterBand = cpl::down_cast<GDALDAASRasterBand *>(
                         poGDS->GetRasterBand(iBand));
                 else
                     poIterBand = poGDS->m_poMaskBand;
@@ -2216,7 +2228,7 @@ CPLErr GDALDAASRasterBand::GetBlocks(int nBlockXOff, int nBlockYOff,
                     }
                     else
                     {
-                        poIterBand = reinterpret_cast<GDALDAASRasterBand *>(
+                        poIterBand = cpl::down_cast<GDALDAASRasterBand *>(
                             poGDS->GetRasterBand(iBand));
                     }
 
@@ -2291,7 +2303,7 @@ CPLErr GDALDAASRasterBand::GetBlocks(int nBlockXOff, int nBlockYOff,
             {
                 iMetadataPart = i;
             }
-            else if (EQUAL(pszContentType, osDataContentType))
+            else if (cpl::equals_ci(pszContentType, osDataContentType))
             {
                 iDataPart = i;
             }
@@ -2415,7 +2427,7 @@ CPLErr GDALDAASRasterBand::GetBlocks(int nBlockXOff, int nBlockYOff,
         if (!poTileDS)
         {
             CPLError(CE_Failure, CPLE_AppDefined, "Cannot decode image");
-            VSIUnlink(osTmpMemFile);
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpMemFile));
             CPLHTTPDestroyResult(psResult);
             return CE_Failure;
         }
@@ -2457,6 +2469,7 @@ CPLErr GDALDAASRasterBand::GetBlocks(int nBlockXOff, int nBlockYOff,
         return CE_Failure;
     }
 
+    // cppcheck-suppress knownConditionTrueFalse
     for (int iYBlock = 0; eErr == CE_None && iYBlock < nYBlocks; iYBlock++)
     {
         int nBlockActualYSize = std::min(
@@ -2478,7 +2491,7 @@ CPLErr GDALDAASRasterBand::GetBlocks(int nBlockXOff, int nBlockYOff,
                 }
                 else
                 {
-                    poIterBand = reinterpret_cast<GDALDAASRasterBand *>(
+                    poIterBand = cpl::down_cast<GDALDAASRasterBand *>(
                         poGDS->GetRasterBand(iBand));
                 }
 
@@ -2518,8 +2531,6 @@ CPLErr GDALDAASRasterBand::GetBlocks(int nBlockXOff, int nBlockYOff,
 
                 if (poBlock)
                     poBlock->DropLock();
-                if (eErr != CE_None)
-                    break;
             }
         }
     }

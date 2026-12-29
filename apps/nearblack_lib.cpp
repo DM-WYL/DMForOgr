@@ -282,7 +282,7 @@ GDALDatasetH CPL_DLL GDALNearblack(const char *pszDest, GDALDatasetH hDstDS,
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "-color args must have the same number of values as "
-                 "the non alpha input band count.\n");
+                 "the non alpha input band count.");
         if (bCloseOutDSOnError)
             GDALClose(hDstDS);
         return nullptr;
@@ -879,7 +879,7 @@ GDALNearblackOptionsGetParser(GDALNearblackOptions *psOptions,
         .choices("floodfill", "twopasses")
         .metavar("floodfill|twopasses")
         .action([psOptions](const std::string &s)
-                { psOptions->bFloodFill = EQUAL(s.c_str(), "floodfill"); })
+                { psOptions->bFloodFill = cpl::equals_ci(s, "floodfill"); })
         .help(_("Selects the algorithm to apply."));
 
     if (psOptionsForBinary)

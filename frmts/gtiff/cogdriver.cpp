@@ -12,9 +12,11 @@
 
 #include "cpl_port.h"
 
+#include "gdalalgorithm.h"
 #include "gdal_proxy.h"
 #include "gdal_priv.h"
 #include "gdal_frmts.h"
+#include "gdalpython.h"
 #include "gtiff.h"
 #include "gtiffdataset.h"
 #include "gt_overview.h"
@@ -31,6 +33,8 @@
 #include <vector>
 
 static bool gbHasLZW = false;
+
+using namespace GDALPy;
 
 /************************************************************************/
 /*                         HasZSTDCompression()                         */
@@ -71,7 +75,7 @@ static CPLString GetTmpFilename(const char *pszFilename, const char *pszExt)
         osTmpFilename = pszFilename;
     osTmpFilename += '.';
     osTmpFilename += pszExt;
-    VSIUnlink(osTmpFilename);
+    CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename));
     return osTmpFilename;
 }
 
@@ -127,10 +131,10 @@ static bool COGGetTargetSRS(const char *const *papszOptions,
     osTargetSRS = CSLFetchNameValueDef(papszOptions, "TARGET_SRS", "");
     CPLString osTilingScheme(
         CSLFetchNameValueDef(papszOptions, "TILING_SCHEME", "CUSTOM"));
-    if (EQUAL(osTargetSRS, "") && EQUAL(osTilingScheme, "CUSTOM"))
+    if (osTargetSRS.empty() && cpl::equals_ci(osTilingScheme, "CUSTOM"))
         return false;
 
-    if (!EQUAL(osTilingScheme, "CUSTOM"))
+    if (!cpl::equals_ci(osTilingScheme, "CUSTOM"))
     {
         poTM = gdal::TileMatrixSet::parse(osTilingScheme);
         if (poTM == nullptr)
@@ -167,8 +171,8 @@ static bool COGGetTargetSRS(const char *const *papszOptions,
         oTargetSRS.SetFromUserInput(
             osTargetSRS,
             OGRSpatialReference::SET_FROM_USER_INPUT_LIMITATIONS_get());
-        const char *pszAuthCode = oTargetSRS.GetAuthorityCode(nullptr);
-        const char *pszAuthName = oTargetSRS.GetAuthorityName(nullptr);
+        const char *pszAuthCode = oTargetSRS.GetAuthorityCode();
+        const char *pszAuthName = oTargetSRS.GetAuthorityName();
         if (pszAuthName && pszAuthCode)
         {
             osTargetSRS = pszAuthName;
@@ -218,7 +222,7 @@ static bool COGGetWarpingCharacteristics(
     oTargetSRS.SetFromUserInput(
         osTargetSRS,
         OGRSpatialReference::SET_FROM_USER_INPUT_LIMITATIONS_get());
-    const char *pszAuthCode = oTargetSRS.GetAuthorityCode(nullptr);
+    const char *pszAuthCode = oTargetSRS.GetAuthorityCode();
     const int nEPSGCode = pszAuthCode ? atoi(pszAuthCode) : 0;
 
     // Hack to compensate for GDALSuggestedWarpOutput2() failure (or not
@@ -731,15 +735,15 @@ GDALCOGCreator::~GDALCOGCreator()
         {
             CPLString osProjectedDSName(m_poReprojectedDS->GetDescription());
             m_poReprojectedDS.reset();
-            VSIUnlink(osProjectedDSName);
+            VSIUnlinkOrEmit(osProjectedDSName, CE_Failure);
         }
         if (!m_osTmpOverviewFilename.empty())
         {
-            VSIUnlink(m_osTmpOverviewFilename);
+            VSIUnlinkOrEmit(m_osTmpOverviewFilename, CE_Failure);
         }
         if (!m_osTmpMskOverviewFilename.empty())
         {
-            VSIUnlink(m_osTmpMskOverviewFilename);
+            VSIUnlinkOrEmit(m_osTmpMskOverviewFilename, CE_Failure);
         }
     }
 }
@@ -767,8 +771,8 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
         papszOptions, "COMPRESS", gbHasLZW ? "LZW" : "NONE");
 
     const char *pszInterleave =
-        CSLFetchNameValueDef(papszOptions, "INTERLEAVE", "PIXEL");
-    if (EQUAL(osCompress, "WEBP"))
+        CSLFetchNameValueDef(papszOptions, GDALMD_INTERLEAVE, "PIXEL");
+    if (cpl::equals_ci(osCompress, "WEBP"))
     {
         if (!EQUAL(pszInterleave, "PIXEL"))
         {
@@ -838,8 +842,8 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
         const auto poSrcSRS = poCurDS->GetSpatialRef();
         if (poSrcSRS)
         {
-            const char *pszAuthName = poSrcSRS->GetAuthorityName(nullptr);
-            const char *pszAuthCode = poSrcSRS->GetAuthorityCode(nullptr);
+            const char *pszAuthName = poSrcSRS->GetAuthorityName();
+            const char *pszAuthCode = poSrcSRS->GetAuthorityCode();
             if (pszAuthName && pszAuthCode)
             {
                 osSrcSRS = pszAuthName;
@@ -862,12 +866,17 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
             dfSrcMinY = srcGT[3] + nSrcYSize * srcGT[5];
         }
 
+        const auto IsCloseEnough = [](double a, double b)
+        {
+            constexpr double EPSILON = 1e-10;
+            return std::fabs(a - b) <= EPSILON ||
+                   std::fabs(a - b) <= EPSILON * std::fabs(a);
+        };
         if (nTargetXSize == nSrcXSize && nTargetYSize == nSrcYSize &&
-            osTargetSRS == osSrcSRS &&
-            fabs(dfSrcMinX - dfTargetMinX) < 1e-10 * fabs(dfSrcMinX) &&
-            fabs(dfSrcMinY - dfTargetMinY) < 1e-10 * fabs(dfSrcMinY) &&
-            fabs(dfSrcMaxX - dfTargetMaxX) < 1e-10 * fabs(dfSrcMaxX) &&
-            fabs(dfSrcMaxY - dfTargetMaxY) < 1e-10 * fabs(dfSrcMaxY))
+            osTargetSRS == osSrcSRS && IsCloseEnough(dfSrcMinX, dfTargetMinX) &&
+            IsCloseEnough(dfSrcMinY, dfTargetMinY) &&
+            IsCloseEnough(dfSrcMaxX, dfTargetMaxX) &&
+            IsCloseEnough(dfSrcMaxY, dfTargetMaxY))
         {
             CPLDebug("COG",
                      "Skipping reprojection step: "
@@ -892,7 +901,7 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
         }
     }
 
-    if (EQUAL(osCompress, "JPEG") && EQUAL(pszInterleave, "PIXEL") &&
+    if (cpl::equals_ci(osCompress, "JPEG") && EQUAL(pszInterleave, "PIXEL") &&
         (poCurDS->GetRasterCount() == 2 || poCurDS->GetRasterCount() == 4) &&
         poCurDS->GetRasterBand(poCurDS->GetRasterCount())
                 ->GetColorInterpretation() == GCI_AlphaBand)
@@ -976,7 +985,7 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
         {
             poCurDS->GetRasterBand(i)->ComputeStatistics(
                 /*bApproxOK=*/FALSE, nullptr, nullptr, nullptr, nullptr,
-                nullptr, nullptr);
+                nullptr, nullptr, nullptr);
         }
     }
     else if (bRemoveStats && bWrkHasStatistics)
@@ -1008,7 +1017,8 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
     CPLString osOverviews =
         CSLFetchNameValueDef(papszOptions, "OVERVIEWS", "AUTO");
     const bool bUseExistingOrNone =
-        EQUAL(osOverviews, "FORCE_USE_EXISTING") || EQUAL(osOverviews, "NONE");
+        cpl::equals_ci(osOverviews, "FORCE_USE_EXISTING") ||
+        cpl::equals_ci(osOverviews, "NONE");
 
     const int nOverviewCount =
         atoi(CSLFetchNameValueDef(papszOptions, "OVERVIEW_COUNT", "-1"));
@@ -1017,13 +1027,13 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
         !bUseExistingOrNone && bHasMask &&
         (nXSize > nOvrThresholdSize || nYSize > nOvrThresholdSize ||
          nOverviewCount > 0) &&
-        (EQUAL(osOverviews, "IGNORE_EXISTING") ||
+        (cpl::equals_ci(osOverviews, "IGNORE_EXISTING") ||
          poFirstBand->GetMaskBand()->GetOverviewCount() == 0);
     const bool bGenerateOvr =
         !bUseExistingOrNone &&
         (nXSize > nOvrThresholdSize || nYSize > nOvrThresholdSize ||
          nOverviewCount > 0) &&
-        (EQUAL(osOverviews, "IGNORE_EXISTING") ||
+        (cpl::equals_ci(osOverviews, "IGNORE_EXISTING") ||
          poFirstBand->GetOverviewCount() == 0);
 
     std::vector<std::pair<int, int>> asOverviewDims;
@@ -1174,7 +1184,7 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
 
         if (nBands > 1)
         {
-            aosOverviewOptions.SetNameValue("INTERLEAVE", "PIXEL");
+            aosOverviewOptions.SetNameValue(GDALMD_INTERLEAVE, "PIXEL");
         }
         if (!m_osTmpMskOverviewFilename.empty())
         {
@@ -1218,35 +1228,37 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
     }
 
     const char *pszQuality = CSLFetchNameValue(papszOptions, "QUALITY");
-    if (EQUAL(osCompress, "JPEG"))
+    if (cpl::equals_ci(osCompress, "JPEG"))
     {
         aosOptions.SetNameValue("JPEG_QUALITY", pszQuality);
         if (nBands == 3 && EQUAL(pszInterleave, "PIXEL"))
             aosOptions.SetNameValue("PHOTOMETRIC", "YCBCR");
     }
-    else if (EQUAL(osCompress, "WEBP"))
+    else if (cpl::equals_ci(osCompress, "WEBP"))
     {
         if (pszQuality && atoi(pszQuality) == 100)
             aosOptions.SetNameValue("WEBP_LOSSLESS", "YES");
         aosOptions.SetNameValue("WEBP_LEVEL", pszQuality);
     }
-    else if (EQUAL(osCompress, "DEFLATE") || EQUAL(osCompress, "LERC_DEFLATE"))
+    else if (cpl::equals_ci(osCompress, "DEFLATE") ||
+             cpl::equals_ci(osCompress, "LERC_DEFLATE"))
     {
         aosOptions.SetNameValue("ZLEVEL",
                                 CSLFetchNameValue(papszOptions, "LEVEL"));
     }
-    else if (EQUAL(osCompress, "ZSTD") || EQUAL(osCompress, "LERC_ZSTD"))
+    else if (cpl::equals_ci(osCompress, "ZSTD") ||
+             cpl::equals_ci(osCompress, "LERC_ZSTD"))
     {
         aosOptions.SetNameValue("ZSTD_LEVEL",
                                 CSLFetchNameValue(papszOptions, "LEVEL"));
     }
-    else if (EQUAL(osCompress, "LZMA"))
+    else if (cpl::equals_ci(osCompress, "LZMA"))
     {
         aosOptions.SetNameValue("LZMA_PRESET",
                                 CSLFetchNameValue(papszOptions, "LEVEL"));
     }
 
-    if (STARTS_WITH_CI(osCompress, "LERC"))
+    if (cpl::starts_with_ci(osCompress, "LERC"))
     {
         aosOptions.SetNameValue("MAX_Z_ERROR",
                                 CSLFetchNameValue(papszOptions, "MAX_Z_ERROR"));
@@ -1255,7 +1267,7 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
             CSLFetchNameValue(papszOptions, "MAX_Z_ERROR_OVERVIEW"));
     }
 
-    if (STARTS_WITH_CI(osCompress, "JXL"))
+    if (cpl::starts_with_ci(osCompress, "JXL"))
     {
         for (const char *pszKey : {"JXL_LOSSLESS", "JXL_EFFORT", "JXL_DISTANCE",
                                    "JXL_ALPHA_DISTANCE"})
@@ -1266,6 +1278,14 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
         }
     }
 
+    if (cpl::equals_ci(osCompress, "JPEG2000"))
+    {
+        constexpr const char *pszKey = "JPEG2000_RATIO";
+        const char *pszValue = CSLFetchNameValue(papszOptions, pszKey);
+        if (pszValue)
+            aosOptions.SetNameValue(pszKey, pszValue);
+    }
+
     aosOptions.SetNameValue("BIGTIFF",
                             CSLFetchNameValue(papszOptions, "BIGTIFF"));
     aosOptions.SetNameValue("NUM_THREADS",
@@ -1274,9 +1294,10 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
                             CSLFetchNameValue(papszOptions, "GEOTIFF_VERSION"));
     aosOptions.SetNameValue("SPARSE_OK",
                             CSLFetchNameValue(papszOptions, "SPARSE_OK"));
-    aosOptions.SetNameValue("NBITS", CSLFetchNameValue(papszOptions, "NBITS"));
+    aosOptions.SetNameValue(GDALMD_NBITS,
+                            CSLFetchNameValue(papszOptions, GDALMD_NBITS));
 
-    if (EQUAL(osOverviews, "NONE"))
+    if (cpl::equals_ci(osOverviews, "NONE"))
     {
         aosOptions.SetNameValue("@OVERVIEW_DATASET", "");
     }
@@ -1378,12 +1399,12 @@ GDALCOGCreator::Create(const char *pszFilename, GDALDataset *const poSrcDS,
 
     if (EQUAL(pszInterleave, "TILE"))
     {
-        aosOptions.SetNameValue("INTERLEAVE", "BAND");
+        aosOptions.SetNameValue(GDALMD_INTERLEAVE, "BAND");
         aosOptions.SetNameValue("@TILE_INTERLEAVE", "YES");
     }
     else
     {
-        aosOptions.SetNameValue("INTERLEAVE", pszInterleave);
+        aosOptions.SetNameValue(GDALMD_INTERLEAVE, pszInterleave);
     }
 
     aosOptions.SetNameValue("@FLUSHCACHE", "YES");
@@ -1416,6 +1437,45 @@ static GDALDataset *COGCreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
 }
 
 /************************************************************************/
+/*                          COGProxyRasterBand                          */
+/************************************************************************/
+
+class COGProxyRasterBand final : public GDALProxyRasterBand
+{
+  public:
+    explicit COGProxyRasterBand(GDALRasterBand *poUnderlyingRasterBand)
+        : m_poUnderlyingBand(poUnderlyingRasterBand)
+    {
+        eDataType = poUnderlyingRasterBand->GetRasterDataType();
+        poUnderlyingRasterBand->GetBlockSize(&nBlockXSize, &nBlockYSize);
+    }
+
+    const char *GetDescription() const override
+    {
+        return m_poUnderlyingBand->GetDescription();
+    }
+
+    void SetDescription(const char *pszDescription) override
+    {
+        m_poUnderlyingBand->SetDescription(pszDescription);
+    }
+
+  protected:
+    GDALRasterBand *RefUnderlyingRasterBand(bool /*bForceOpen*/) const override;
+
+  private:
+    GDALRasterBand *m_poUnderlyingBand = nullptr;
+
+    CPL_DISALLOW_COPY_ASSIGN(COGProxyRasterBand)
+};
+
+GDALRasterBand *
+COGProxyRasterBand::RefUnderlyingRasterBand(bool /*bForceOpen*/) const
+{
+    return m_poUnderlyingBand;
+}
+
+/************************************************************************/
 /*                           COGProxyDataset                            */
 /************************************************************************/
 
@@ -1431,11 +1491,10 @@ class COGProxyDataset final : public GDALProxyDataset
         eAccess = GA_Update;
         nRasterXSize = m_poGTiffTmpDS->GetRasterXSize();
         nRasterYSize = m_poGTiffTmpDS->GetRasterYSize();
-        nBands = m_poGTiffTmpDS->GetRasterCount();
-        papoBands = static_cast<GDALRasterBand **>(
-            CPLMalloc(sizeof(GDALRasterBand *) * nBands));
-        for (int i = 0; i < nBands; ++i)
-            papoBands[i] = m_poGTiffTmpDS->GetRasterBand(i + 1);
+        const int l_nBands = m_poGTiffTmpDS->GetRasterCount();
+        for (int i = 0; i < l_nBands; ++i)
+            SetBand(i + 1, std::make_unique<COGProxyRasterBand>(
+                               m_poGTiffTmpDS->GetRasterBand(i + 1)));
     }
 
     ~COGProxyDataset() override;
@@ -1448,7 +1507,7 @@ class COGProxyDataset final : public GDALProxyDataset
         return true;
     }
 
-    GDALDriver *GetDriver() override
+    GDALDriver *GetDriver() const override
     {
         return m_poCOGDriver;
     }
@@ -1501,10 +1560,6 @@ CPLErr COGProxyDataset::Close(GDALProgressFunc pfnProgress, void *pProgressData)
         eErr = GDAL::Combine(eErr, m_poGTiffTmpDS->Close());
         m_poGTiffTmpDS.reset();
 
-        CPLFree(papoBands);
-        papoBands = nullptr;
-        nBands = 0;
-
         eErr = GDAL::Combine(eErr, GDALDataset::Close());
     }
     return eErr;
@@ -1528,6 +1583,9 @@ static GDALDataset *COGCreate(const char *pszFilename, int nXSize, int nYSize,
     aosOptions.SetNameValue("BLOCKXSIZE", pszBlockSize);
     aosOptions.SetNameValue("BLOCKYSIZE", pszBlockSize);
 
+    // doesn't hurt on the temporary file even if final file doesn't need it
+    aosOptions.SetNameValue("BIGTIFF", "YES");
+
     bool bHasLZW = false;
     bool bHasDEFLATE = false;
     bool bHasLZMA = false;
@@ -1535,9 +1593,11 @@ static GDALDataset *COGCreate(const char *pszFilename, int nXSize, int nYSize,
     bool bHasJPEG = false;
     bool bHasWebP = false;
     bool bHasLERC = false;
-    CPL_IGNORE_RET_VAL(GTiffGetCompressValues(bHasLZW, bHasDEFLATE, bHasLZMA,
-                                              bHasZSTD, bHasJPEG, bHasWebP,
-                                              bHasLERC, true /* bForCOG */));
+    bool bHasJPEG2000 = false;
+    bool bHasJXL = false;
+    CPL_IGNORE_RET_VAL(GTiffGetCompressValues(
+        bHasLZW, bHasDEFLATE, bHasLZMA, bHasZSTD, bHasJPEG, bHasWebP, bHasLERC,
+        bHasJPEG2000, bHasJXL, true /* bForCOG */));
     aosOptions.SetNameValue("COMPRESS", bHasZSTD ? "ZSTD" : "LZW");
 
     auto poGTiffTmpDS = std::unique_ptr<GDALDataset>(GTiffDataset::Create(
@@ -1567,6 +1627,8 @@ class GDALCOGDriver final : public GDALDriver
     bool bHasJPEG = false;
     bool bHasWebP = false;
     bool bHasLERC = false;
+    bool bHasJPEG2000 = false;
+    bool bHasJXL = false;
     std::string osCompressValues{};
 
     void InitializeCreationOptionList();
@@ -1591,9 +1653,9 @@ GDALCOGDriver::GDALCOGDriver()
     // released libtiff versions where there was a bug (now fixed) in
     // TIFFGetConfiguredCODECs(), this wouldn't work properly if the LERC codec
     // had been registered in between
-    osCompressValues = GTiffGetCompressValues(bHasLZW, bHasDEFLATE, bHasLZMA,
-                                              bHasZSTD, bHasJPEG, bHasWebP,
-                                              bHasLERC, true /* bForCOG */);
+    osCompressValues = GTiffGetCompressValues(
+        bHasLZW, bHasDEFLATE, bHasLZMA, bHasZSTD, bHasJPEG, bHasWebP, bHasLERC,
+        bHasJPEG2000, bHasJXL, true /* bForCOG */);
     gbHasLZW = bHasLZW;
 }
 
@@ -1681,24 +1743,37 @@ void GDALCOGDriver::InitializeCreationOptionList()
             "description='Maximum error for LERC compression in overviews' "
             "default='0'/>";
     }
-#ifdef HAVE_JXL
-    osOptions +=
-        ""
-        "   <Option name='JXL_LOSSLESS' type='boolean' description='Whether "
-        "JPEGXL compression should be lossless' default='YES'/>"
-        "   <Option name='JXL_EFFORT' type='int' description='Level of effort "
-        "1(fast)-9(slow)' min='1' max='9' default='5'/>"
-        "   <Option name='JXL_DISTANCE' type='float' description='Distance "
-        "level for lossy compression (0=mathematically lossless, 1.0=visually "
-        "lossless, usual range [0.5,3])' default='1.0' min='0.01' max='25.0'/>";
-#ifdef HAVE_JxlEncoderSetExtraChannelDistance
-    osOptions += "   <Option name='JXL_ALPHA_DISTANCE' type='float' "
-                 "description='Distance level for alpha channel "
-                 "(-1=same as non-alpha channels, "
-                 "0=mathematically lossless, 1.0=visually lossless, "
-                 "usual range [0.5,3])' default='-1' min='-1' max='25.0'/>";
+    if (bHasJXL)
+    {
+        osOptions +=
+            ""
+            "   <Option name='JXL_LOSSLESS' type='boolean' "
+            "description='Whether "
+            "JPEGXL compression should be lossless' default='YES'/>"
+            "   <Option name='JXL_EFFORT' type='int' "
+            "description='Level of effort "
+            "1(fast)-9(slow)' min='1' max='9' default='5'/>"
+            "   <Option name='JXL_DISTANCE' type='float' description='Distance "
+            "level for lossy compression (0=mathematically lossless, "
+            "1.0=visually "
+            "lossless, usual range [0.5,3])' default='1.0' min='0.01' "
+            "max='25.0'/>";
+#if !defined(INTERNAL_LIBTIFF) ||                                              \
+    defined(HAVE_JxlEncoderSetExtraChannelDistance)
+        osOptions += ""
+                     "   <Option name='JXL_ALPHA_DISTANCE' type='float' "
+                     "description='Distance level for alpha channel "
+                     "(-1=same as non-alpha channels, "
+                     "0=mathematically lossless, 1.0=visually lossless, "
+                     "usual range [0.5,3])' default='-1' min='-1' max='25.0'/>";
 #endif
-#endif
+    }
+    if (bHasJPEG2000)
+    {
+        osOptions += "   <Option name='JPEG2000_RATIO' type='float' "
+                     "description='Compression ratio (0=lossless)' min='0' "
+                     "default='0'/>";
+    }
     osOptions +=
         "   <Option name='NUM_THREADS' type='string' "
         "description='Number of worker threads for compression. "
@@ -1801,6 +1876,155 @@ void GDALCOGDriver::InitializeCreationOptionList()
     SetMetadataItem(GDAL_DMD_CREATIONOPTIONLIST, osOptions.c_str());
 }
 
+/************************************************************************/
+/*                         COGValidateAlgorithm                         */
+/************************************************************************/
+
+#ifndef _
+#define _(x) x
+#endif
+
+class COGValidateAlgorithm final : public GDALAlgorithm
+{
+  public:
+    COGValidateAlgorithm()
+        : GDALAlgorithm("validate",
+                        "Validate if a TIFF file is a Cloud Optimized GeoTIFF",
+                        "/programs/gdal_driver_cog_validate.html")
+    {
+        constexpr int type = GDAL_OF_RASTER;
+        auto &arg = AddArg("dataset", 0, _("COG dataset"), &m_dataset, type)
+                        .AddAlias("input")
+                        .SetPositional()
+                        .SetRequired();
+        SetAutoCompleteFunctionForFilename(arg, type);
+
+        AddArg("full-check", 0, _("Whether to perform full check"),
+               &m_fullCheck)
+            .SetChoices("auto", "yes", "no")
+            .SetDefault(m_fullCheck);
+
+        AddOutputStringArg(&m_output);
+        AddProgressArg();
+    }
+
+  protected:
+    bool RunImpl(GDALProgressFunc, void *) override;
+
+  private:
+    GDALArgDatasetValue m_dataset{};
+    std::string m_output{};
+    std::string m_fullCheck{"auto"};
+};
+
+/************************************************************************/
+/*                              RunImpl()                               */
+/************************************************************************/
+
+bool COGValidateAlgorithm::RunImpl(GDALProgressFunc, void *)
+{
+    auto poDS = m_dataset.GetDatasetRef();
+    CPLAssert(poDS);
+    auto poDriver = poDS->GetDriver();
+    if (!poDriver || !EQUAL(poDriver->GetDescription(), "GTIFF"))
+    {
+        ReportError(CE_Failure, CPLE_AppDefined, "%s is not a TIFF file",
+                    m_dataset.GetName().c_str());
+        return false;
+    }
+
+    if (!GDALPythonInitialize())
+        return false;
+
+    GIL_Holder oHolder(false);
+
+    const CPLString osModuleName(CPLSPrintf("cog_validate_module_%p", this));
+    PyObject *poCompiledString = Py_CompileString(
+        "from osgeo_utils.samples.validate_cloud_optimized_geotiff import "
+        "main, get_output_string\n",
+        osModuleName, Py_file_input);
+    if (poCompiledString == nullptr || PyErr_Occurred())
+    {
+        CPLError(CE_Failure, CPLE_AppDefined, "Couldn't compile code:\n%s",
+                 GetPyExceptionString().c_str());
+        return false;
+    }
+    PyObject *poModule =
+        PyImport_ExecCodeModule(osModuleName, poCompiledString);
+    Py_DecRef(poCompiledString);
+
+    if (poModule == nullptr || PyErr_Occurred())
+    {
+        CPLError(CE_Failure, CPLE_AppDefined, "%s",
+                 GetPyExceptionString().c_str());
+        return false;
+    }
+
+    PyObject *poMain = PyObject_GetAttrString(poModule, "main");
+    CPLAssert(poMain);
+    PyObject *poGetOutput =
+        PyObject_GetAttrString(poModule, "get_output_string");
+    CPLAssert(poGetOutput);
+
+    Py_DecRef(poModule);
+
+    PyObject *pyArgv = PyTuple_New(3);
+    PyTuple_SetItem(pyArgv, 0, PyUnicode_FromString("dummy"));
+    PyTuple_SetItem(pyArgv, 1,
+                    PyUnicode_FromString(m_dataset.GetName().c_str()));
+    PyTuple_SetItem(
+        pyArgv, 2,
+        PyUnicode_FromString(("--full-check=" + m_fullCheck).c_str()));
+    PyObject *pyKwargs = PyDict_New();
+    PyDict_SetItemString(pyKwargs, "argv", pyArgv);
+    PyDict_SetItemString(pyKwargs, "output_in_string", PyBool_FromLong(true));
+    PyObject *pyArgs = PyTuple_New(0);
+    PyObject *pRetValue = PyObject_Call(poMain, pyArgs, pyKwargs);
+    const auto nRetValue = pRetValue ? PyLong_AsLong(pRetValue) : -1;
+    Py_DecRef(pyArgs);
+    Py_DecRef(pyKwargs);
+    Py_DecRef(pRetValue);
+
+    if (!m_quiet || nRetValue)
+    {
+        pyArgs = PyTuple_New(0);
+        pyKwargs = PyDict_New();
+        PyObject *poMsg = PyObject_Call(poGetOutput, pyArgs, pyKwargs);
+        Py_DecRef(pyArgs);
+        Py_DecRef(pyKwargs);
+        if (poMsg)
+            m_output = GetString(poMsg);
+        Py_DecRef(poMsg);
+    }
+
+    Py_DecRef(poMain);
+    Py_DecRef(poGetOutput);
+
+    if (nRetValue && !IsCalledFromCommandLine())
+    {
+        ReportError(CE_Failure, CPLE_AppDefined, "%s", m_output.c_str());
+    }
+
+    return nRetValue == 0;
+}
+
+/************************************************************************/
+/*                   COGDriverInstantiateAlgorithm()                    */
+/************************************************************************/
+
+static GDALAlgorithm *
+COGDriverInstantiateAlgorithm(const std::vector<std::string> &aosPath)
+{
+    if (aosPath.size() == 1 && aosPath[0] == "validate")
+    {
+        return std::make_unique<COGValidateAlgorithm>().release();
+    }
+    else
+    {
+        return nullptr;
+    }
+}
+
 void GDALRegister_COG()
 
 {
@@ -1832,6 +2056,9 @@ void GDALRegister_COG()
 
     poDriver->pfnCreateCopy = COGCreateCopy;
     poDriver->pfnCreate = COGCreate;
+
+    poDriver->pfnInstantiateAlgorithm = COGDriverInstantiateAlgorithm;
+    poDriver->DeclareAlgorithm({"validate"});
 
     GetGDALDriverManager()->RegisterDriver(poDriver);
 }

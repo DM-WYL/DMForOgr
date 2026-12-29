@@ -52,9 +52,9 @@ bool OGRMiraMonDataSource::Open(const char *pszFilename, VSILFILE *fp,
     {
         const std::string osExtension =
             CPLGetExtensionSafe(m_osRootName.c_str());
-        if (!EQUAL(osExtension.c_str(), "pol") &&
-            !EQUAL(osExtension.c_str(), "arc") &&
-            !EQUAL(osExtension.c_str(), "pnt"))
+        if (!cpl::equals_ci(osExtension, "pol") &&
+            !cpl::equals_ci(osExtension, "arc") &&
+            !cpl::equals_ci(osExtension, "pnt"))
         {
             CPLStrlcpy(m_MMMap.pszMapName,
                        CPLFormFilenameSafe(
@@ -157,8 +157,9 @@ OGRMiraMonDataSource::ICreateLayer(const char *pszLayerName,
     /* -------------------------------------------------------------------- */
     const std::string osExtension = CPLGetExtensionSafe(m_osRootName.c_str());
     std::string osFullMMLayerName;
-    if (EQUAL(osExtension.c_str(), "pol") ||
-        EQUAL(osExtension.c_str(), "arc") || EQUAL(osExtension.c_str(), "pnt"))
+    if (cpl::equals_ci(osExtension, "pol") ||
+        cpl::equals_ci(osExtension, "arc") ||
+        cpl::equals_ci(osExtension, "pnt"))
     {
         osFullMMLayerName = CPLResetExtensionSafe(m_osRootName.c_str(), "");
         if (!osFullMMLayerName.empty())
@@ -167,7 +168,7 @@ OGRMiraMonDataSource::ICreateLayer(const char *pszLayerName,
         // Checking that the folder where to write exists
         const std::string osDestFolder =
             CPLGetDirnameSafe(osFullMMLayerName.c_str());
-        if (!STARTS_WITH(osDestFolder.c_str(), "/vsimem"))
+        if (!cpl::starts_with(osDestFolder, "/vsimem"))
         {
             VSIStatBufL sStat;
             if (VSIStatL(osDestFolder.c_str(), &sStat) != 0 ||
@@ -181,14 +182,24 @@ OGRMiraMonDataSource::ICreateLayer(const char *pszLayerName,
     }
     else
     {
+        const std::string osFilename =
+            CPLLaunderForFilenameSafe(pszLayerName, nullptr);
+        if (osFilename != pszLayerName)
+        {
+            CPLError(
+                CE_Warning, CPLE_AppDefined,
+                "Layer name '%s' laundered as '%s' for filename compatibility",
+                pszLayerName, osFilename.c_str());
+        }
+
         osFullMMLayerName =
-            CPLFormFilenameSafe(m_osRootName.c_str(), pszLayerName, "");
+            CPLFormFilenameSafe(m_osRootName.c_str(), osFilename.c_str(), "");
 
         /* -------------------------------------------------------------------- */
         /*      Let's create the folder if it's not already created.            */
         /*      (only the las level of the folder)                              */
         /* -------------------------------------------------------------------- */
-        if (!STARTS_WITH(m_osRootName.c_str(), "/vsimem"))
+        if (!cpl::starts_with(m_osRootName, "/vsimem"))
         {
             VSIStatBufL sStat;
             if (VSIStatL(m_osRootName.c_str(), &sStat) != 0 ||
@@ -220,7 +231,7 @@ OGRMiraMonDataSource::ICreateLayer(const char *pszLayerName,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRMiraMonDataSource::TestCapability(const char *pszCap) const
+bool OGRMiraMonDataSource::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, ODsCCreateLayer))

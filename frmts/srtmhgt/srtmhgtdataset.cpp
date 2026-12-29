@@ -289,7 +289,7 @@ int SRTMHGTDataset::Identify(GDALOpenInfo *poOpenInfo)
     {
         CPLString osNewName("/vsizip/");
         osNewName += poOpenInfo->pszFilename;
-        osNewName += "/";
+        osNewName += '/';
         osNewName += CPLString(fileName).substr(0, 7);
         osNewName += ".hgt";
         GDALOpenInfo oOpenInfo(osNewName, GA_ReadOnly);
@@ -301,7 +301,7 @@ int SRTMHGTDataset::Identify(GDALOpenInfo *poOpenInfo)
     {
         CPLString osNewName("/vsizip/");
         osNewName += poOpenInfo->pszFilename;
-        osNewName += "/";
+        osNewName += '/';
         osNewName += CPLString(fileName).substr(0, 7);
         osNewName += ".raw";
         GDALOpenInfo oOpenInfo(osNewName, GA_ReadOnly);
@@ -364,7 +364,7 @@ GDALPamDataset *SRTMHGTDataset::OpenPAM(GDALOpenInfo *poOpenInfo)
     {
         CPLString osFilename("/vsizip/");
         osFilename += poOpenInfo->pszFilename;
-        osFilename += "/";
+        osFilename += '/';
         osFilename += CPLString(fileName).substr(0, 7);
         osFilename += ".hgt";
         GDALOpenInfo oOpenInfo(osFilename, poOpenInfo->eAccess);
@@ -382,7 +382,7 @@ GDALPamDataset *SRTMHGTDataset::OpenPAM(GDALOpenInfo *poOpenInfo)
     {
         CPLString osFilename("/vsizip/");
         osFilename += poOpenInfo->pszFilename;
-        osFilename += "/";
+        osFilename += '/';
         osFilename += CPLString(fileName).substr(0, 7);
         osFilename += ".raw";
         GDALOpenInfo oOpenInfo(osFilename, poOpenInfo->eAccess);
@@ -524,15 +524,15 @@ GDALDataset *SRTMHGTDataset::CreateCopy(const char *pszFilename,
     const int nBands = poSrcDS->GetRasterCount();
     if (nBands == 0)
     {
-        CPLError(
-            CE_Failure, CPLE_NotSupported,
-            "SRTMHGT driver does not support source dataset with zero band.\n");
+        CPLError(CE_Failure, CPLE_NotSupported,
+                 "SRTMHGT driver does not support source dataset with zero "
+                 "bands.");
         return nullptr;
     }
     else if (nBands != 1)
     {
         CPLError((bStrict) ? CE_Failure : CE_Warning, CPLE_NotSupported,
-                 "SRTMHGT driver only uses the first band of the dataset.\n");
+                 "SRTMHGT driver only uses the first band of the dataset.");
         if (bStrict)
             return nullptr;
     }

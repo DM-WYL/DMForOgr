@@ -81,7 +81,7 @@ def reopen_sqlite_db(ds, update=False, **kwargs):
     if update:
         flags |= gdal.OF_UPDATE
 
-    return gdal.OpenEx(ds_loc, flags, **kwargs)
+    return gdal.Open(ds_loc, flags, **kwargs)
 
 
 ###############################################################################
@@ -816,6 +816,76 @@ def test_ogr_sqlite_15bis(sqlite_test_db):
 
 
 ###############################################################################
+# Test FORMAT=SPATIALITE with 3D/M/ZM geometries when SpatiaLite is not loaded
+# (m_bSpatialite2D=true)
+
+
+@gdaltest.enable_exceptions()
+@pytest.mark.parametrize("compress_geom", [False, True])
+def test_ogr_sqlite_spatialite_2d_measured(tmp_vsimem, compress_geom):
+    wkts = [
+        "POINT Z (1 2 3)",
+        "POINT M (1 2 3)",
+        "POINT ZM (1 2 3 4)",
+        "LINESTRING M EMPTY",
+        "LINESTRING Z (1 2 3,4 5 6)",
+        "LINESTRING M (1 2 3,4 5 6)",
+        "LINESTRING M (1 2 3,4 5 6,7 8 9)",
+        "LINESTRING ZM (1 2 3 4,5 6 7 8,9 10 11 12)",
+        "POLYGON M EMPTY",
+        "POLYGON M ((0 0 1,1 0 2,1 1 3,0 1 4,0 0 1),"
+        "(0.25 0.25 5,0.25 0.75 6,0.75 0.75 7,0.75 0.25 8,0.25 0.25 5))",
+        "POLYGON ZM ((0 0 1 10,1 0 2 20,1 1 3 30,0 1 4 40,0 0 1 10))",
+        "MULTIPOINT M ((1 2 3),(4 5 6))",
+        "MULTILINESTRING M ((1 2 3,4 5 6),(7 8 9,10 11 12))",
+        "MULTILINESTRING ZM ((1 2 3 4,5 6 7 8),(9 10 11 12,13 14 15 16))",
+        "MULTIPOLYGON M (((0 0 1,1 0 2,1 1 3,0 1 4,0 0 1)))",
+        "MULTIPOLYGON ZM (((0 0 1 10,1 0 2 20,1 1 3 30,0 1 4 40,0 0 1 10)))",
+        "GEOMETRYCOLLECTION M (POINT M (1 2 3),LINESTRING M (1 2 3,4 5 6),"
+        "POLYGON M ((0 0 1,1 0 2,1 1 3,0 1 4,0 0 1)))",
+        "GEOMETRYCOLLECTION ZM (POINT ZM (1 2 3 4),LINESTRING ZM (1 2 3 4,5 6 7 8))",
+        "CIRCULARSTRING M (0 0 1,1 1 2,2 0 3)",
+    ]
+    typed_update_wkt = "LINESTRING M (2 2 3,3 3 4,4 4 5)"
+
+    db_path = tmp_vsimem / "spatialite_2d.sqlite"
+    lco = ["FORMAT=SPATIALITE"]
+    if compress_geom:
+        lco.append("COMPRESS_GEOM=YES")
+
+    with gdal.config_option("SPATIALITE_LOAD", "NO"):
+        with gdal.GetDriverByName("SQLite").CreateVector(db_path) as ds:
+            lyr = ds.CreateLayer("geomspatialite", options=lco)
+            for wkt in wkts:
+                feat = ogr.Feature(lyr.GetLayerDefn())
+                feat.SetGeometry(ogr.CreateGeometryFromWkt(wkt))
+                lyr.CreateFeature(feat)
+
+            typed_lyr = ds.CreateLayer(
+                "typed_linestring_m", geom_type=ogr.wkbLineStringM, options=lco
+            )
+            feat = ogr.Feature(typed_lyr.GetLayerDefn())
+            feat.SetGeometry(ogr.CreateGeometryFromWkt("LINESTRING M (0 0 1,1 1 2)"))
+            typed_lyr.CreateFeature(feat)
+            feat.SetGeometry(ogr.CreateGeometryFromWkt(typed_update_wkt))
+            typed_lyr.SetFeature(feat)
+
+    with gdal.OpenEx(db_path) as ds:
+        lyr = ds.GetLayerByName("geomspatialite")
+        for wkt in wkts:
+            expected = ogr.CreateGeometryFromWkt(wkt).GetLinearGeometry()
+            expected.FlattenTo2D()
+            feat = lyr.GetNextFeature()
+            assert feat.GetGeometryRef().ExportToIsoWkt() == expected.ExportToIsoWkt()
+
+        expected_typed = ogr.CreateGeometryFromWkt(typed_update_wkt)
+        expected_typed.FlattenTo2D()
+        typed_lyr = ds.GetLayerByName("typed_linestring_m")
+        feat = typed_lyr.GetNextFeature()
+        assert feat.GetGeometryRef().ExportToIsoWkt() == expected_typed.ExportToIsoWkt()
+
+
+###############################################################################
 # Test reading geometries in FGF (FDO Geometry Format) binary representation.
 
 
@@ -1203,14 +1273,14 @@ def test_ogr_sqlite_24(tmp_path):
 
 
 def get_sqlite_version():
-    ds = ogr.Open(":memory:")
-    sql_lyr = ds.ExecuteSQL("SELECT sqlite_version()")
-    feat = sql_lyr.GetNextFeature()
-    sqlite_version = feat.GetFieldAsString(0)
-    print("SQLite version : %s" % sqlite_version)
-    feat = None
-    ds.ReleaseResultSet(sql_lyr)
-    return sqlite_version
+    with gdaltest.disable_exceptions():
+        ds = ogr.Open(":memory:")
+    if ds is None:
+        return (0, 0, 0)
+    with ds.ExecuteSQL("SELECT sqlite_version()") as sql_lyr:
+        f = sql_lyr.GetNextFeature()
+        version = f.GetField(0)
+    return tuple([int(x) for x in version.split(".")[0:3]])
 
 
 ###############################################################################
@@ -2777,7 +2847,7 @@ def test_ogr_spatialite_point_sql_check_srs(sqlite_test_db):
     lyr.CreateFeature(feat)
     with sqlite_test_db.ExecuteSQL("SELECT * FROM point") as sql_lyr:
         assert sql_lyr.GetLayerDefn().GetGeomFieldCount() == 1
-        assert sql_lyr.GetSpatialRef().GetAuthorityCode(None) == "4326"
+        assert sql_lyr.GetSpatialRef().GetAuthorityCode() == "4326"
 
 
 ###############################################################################
@@ -2920,6 +2990,13 @@ def test_ogr_sqlite_39(sqlite_test_db):
     ):
         f.DumpReadable()
         pytest.fail()
+
+    f = lyr.GetFeature(10)
+    assert f.GetFID() == 10
+    assert f.GetField("str") == "first string"
+    assert f.GetField("str2") == "second string"
+    assert f.GetField("myfid") == 10
+
     f = None
 
 
@@ -3107,14 +3184,6 @@ def test_ogr_sqlite_42(sqlite_test_db):
 
 def test_ogr_sqlite_43():
 
-    # Only available since sqlite 3.8.0
-    version = get_sqlite_version().split(".")
-    if not (
-        len(version) >= 3
-        and int(version[0]) * 10000 + int(version[1]) * 100 + int(version[2]) >= 30800
-    ):
-        pytest.skip()
-
     ds = ogr.Open("file:foo?mode=memory&cache=shared")
     assert ds is not None
 
@@ -3172,14 +3241,6 @@ def test_ogr_sqlite_44(tmp_vsimem):
 
 
 def test_ogr_sqlite_45(tmp_path):
-
-    # Only available since sqlite 3.7.0
-    version = get_sqlite_version().split(".")
-    if not (
-        len(version) >= 3
-        and int(version[0]) * 10000 + int(version[1]) * 100 + int(version[2]) >= 30700
-    ):
-        pytest.skip()
 
     ds = ogr.GetDriverByName("SQLite").CreateDataSource(tmp_path / "ogr_sqlite_45.db")
     sql_lyr = ds.ExecuteSQL("PRAGMA journal_mode = WAL")
@@ -3366,7 +3427,7 @@ def test_ogr_sqlite_unique(tmp_vsimem):
 
 def test_ogr_sqlite_prelude_statements(require_spatialite):
 
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         "data/sqlite/poly_spatialite.sqlite",
         open_options=[
             "PRELUDE_STATEMENTS=ATTACH DATABASE 'data/sqlite/poly_spatialite.sqlite' AS other"
@@ -3556,7 +3617,7 @@ def test_ogr_sqlite_relationships(tmp_vsimem):
     ds = None
 
     # test with no relationships
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR | gdal.OF_UPDATE)
     assert ds.GetRelationshipNames() is None
 
     ds.ExecuteSQL(
@@ -3567,7 +3628,7 @@ def test_ogr_sqlite_relationships(tmp_vsimem):
     )
     ds = None
 
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR | gdal.OF_UPDATE)
     assert ds.GetRelationshipNames() == ["test_relation_a_test_relation_b"]
     assert ds.GetRelationship("xxx") is None
     rel = ds.GetRelationship("test_relation_a_test_relation_b")
@@ -3588,7 +3649,7 @@ def test_ogr_sqlite_relationships(tmp_vsimem):
 
     ds = None
 
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR | gdal.OF_UPDATE)
     assert ds.GetRelationshipNames() == [
         "test_relation_a_test_relation_b",
         "test_relation_a_test_relation_c",
@@ -3610,7 +3671,7 @@ def test_ogr_sqlite_relationships(tmp_vsimem):
     )
     ds = None
 
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR | gdal.OF_UPDATE)
     assert ds.GetRelationshipNames() == [
         "test_relation_a_test_relation_b",
         "test_relation_a_test_relation_c",
@@ -3644,7 +3705,7 @@ def test_ogr_sqlite_relationships(tmp_vsimem):
         "CREATE TABLE test_relation_e(trackid INTEGER, trackname TEXT, trackartist INTEGER, FOREIGN KEY(trackartist) REFERENCES test_relation_a(artistid) ON DELETE CASCADE)"
     )
     ds = None
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR | gdal.OF_UPDATE)
     assert ds.GetRelationshipNames() == [
         "test_relation_a_test_relation_b",
         "test_relation_a_test_relation_c",
@@ -3703,7 +3764,7 @@ def test_ogr_sqlite_alter_relations(tmp_vsimem):
     relationship.SetLeftTableFields(["o_pkey"])
     relationship.SetRightTableFields(["dest_pkey"])
 
-    ds = gdal.OpenEx(filename, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    ds = gdal.Open(filename, gdal.OF_VECTOR | gdal.OF_UPDATE)
 
     # no tables yet
     assert not ds.AddRelationship(relationship)
@@ -3799,7 +3860,7 @@ def test_ogr_sqlite_alter_relations(tmp_vsimem):
     assert not ds.AddRelationship(relationship)
 
     # reopen and ensure that existing features remain unmodified in layers
-    ds = gdal.OpenEx(filename, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    ds = gdal.Open(filename, gdal.OF_VECTOR | gdal.OF_UPDATE)
 
     layer_origin = ds.GetLayerByName("origin_table")
     layer_dest = ds.GetLayerByName("dest_table")
@@ -3958,7 +4019,7 @@ def test_ogr_sqlite_ogr_layer_Extent(tmp_vsimem):
     feat = None
     ds.ReleaseResultSet(sql_lyr)
 
-    assert geom_wkt == "POLYGON ((0 1,2 1,2 3,0 3,0 1))"
+    assert geom_wkt == "POLYGON ((0 1,0 3,2 3,2 1,0 1))"
 
 
 @pytest.mark.usefixtures("tpoly")
@@ -3985,6 +4046,11 @@ def test_ogr_sql_sql_first_geom_null(require_spatialite):
         assert sql_lyr.GetGeometryColumn() == "ST_Buffer(geom,0.1)"
     with ds.ExecuteSQL("SELECT ST_Buffer(geom,0.1), * FROM test") as sql_lyr:
         assert sql_lyr.GetGeometryColumn() == "ST_Buffer(geom,0.1)"
+
+    ds = ogr.Open("data/sqlite/first_geometry_null.db")
+    lyr = ds.GetLayer(0)
+    with gdaltest.error_raised(gdal.CE_None):
+        lyr.GetNextFeature()
 
 
 ###############################################################################
@@ -4451,7 +4517,7 @@ def test_ogr_sqlite_schema_override(
         # Check error if expected_field_types is empty
         if not expected_field_types:
             with gdaltest.disable_exceptions():
-                ds = gdal.OpenEx(
+                ds = gdal.Open(
                     sqlite_db,
                     gdal.OF_VECTOR | gdal.OF_READONLY,
                     open_options=open_options,
@@ -4463,7 +4529,7 @@ def test_ogr_sqlite_schema_override(
                 assert ds is None
         else:
 
-            ds = gdal.OpenEx(
+            ds = gdal.Open(
                 sqlite_db,
                 gdal.OF_VECTOR | gdal.OF_READONLY,
                 open_options=open_options,
@@ -4757,3 +4823,118 @@ def test_ogr_sqlite_ST_Hilbert(tmp_vsimem, require_spatialite):
                 "SELECT ST_Hilbert(geometry, NULL) FROM test"
             ) as sql_lyr:
                 pass
+
+
+###############################################################################
+# Check that we detect multiple statements and error out
+
+
+@gdaltest.enable_exceptions()
+@pytest.mark.parametrize(
+    "sql,error_expected",
+    [
+        ("SELECT 1", False),
+        ("SELECT 1 ", False),
+        ("SELECT 1\t", False),
+        ("SELECT 1\n", False),
+        ("SELECT 1\r", False),
+        ("SELECT 1 -- ok SELECT 2", False),
+        ("SELECT 1 -- ok\n-- disabled", False),
+        ("SELECT 1 /* ok SELECT 2 */ ", False),
+        ("SELECT 1 /* ok\nSELECT 2 */", False),
+        # Error cases
+        ("SELECT 1;SELECT 2", True),
+        ("SELECT 1;\nSELECT 2", True),
+        ("SELECT 1; -- \nSELECT 2", True),
+    ],
+)
+def test_ogr_sqlite_detect_multiple_statements(sql, error_expected):
+    ds = ogr.Open(":memory:")
+    if error_expected:
+        with pytest.raises(Exception, match="Multiple statements are not supported"):
+            with ds.ExecuteSQL(sql):
+                pass
+    else:
+        with ds.ExecuteSQL(sql):
+            pass
+
+
+###############################################################################
+
+
+def test_ogr_sqlite_error_msg():
+
+    ds = ogr.Open(":memory:")
+
+    version_3_38_or_later = get_sqlite_version() >= (3, 38, 0)
+    with gdal.quiet_errors():
+        ds.ExecuteSQL("SELECT (1 FROM x)")
+    if version_3_38_or_later:
+        assert (
+            gdal.GetLastErrorMsg()
+            == """In ExecuteSQL(): sqlite3_prepare_v2(): near "FROM": syntax error
+  SELECT (1 FROM x)
+            ^--- error here"""
+        )
+    else:
+        assert (
+            gdal.GetLastErrorMsg()
+            == """In ExecuteSQL(): sqlite3_prepare_v2(): near "FROM": syntax error
+  SELECT (1 FROM x)"""
+        )
+
+
+###############################################################################
+
+
+def test_json_field_convert_issues(tmp_path):
+
+    # Create SQLite database
+    sqlite_db = tmp_path / "test_ogr_sqlite_json_field_convert_issues.db"
+    ds = ogr.GetDriverByName("SQLite").CreateDataSource(str(sqlite_db))
+    lyr = ds.CreateLayer("test")
+    f_def = ogr.FieldDefn("json", ogr.OFTString)
+    f_def.SetSubType(ogr.OFSTJSON)
+    lyr.CreateField(f_def)
+
+    # Insert some data
+    feat = ogr.Feature(lyr.GetLayerDefn())
+    feat.SetField("json", 123.456)
+    lyr.CreateFeature(feat)
+
+    feat = ogr.Feature(lyr.GetLayerDefn())
+    feat.SetField("json", 123)
+    lyr.CreateFeature(feat)
+
+    feat = ogr.Feature(lyr.GetLayerDefn())
+    # Not a valid JSON, convert to string
+    feat.SetField("json", 'sca quot" \n quot" lar')
+    lyr.CreateFeature(feat)
+
+    feat = ogr.Feature(lyr.GetLayerDefn())
+    feat.SetField("json", '{"foo": "bar"}')
+    lyr.CreateFeature(feat)
+
+    feat = ogr.Feature(lyr.GetLayerDefn())
+    feat.SetField("json", '["foo", "bar"]')
+    lyr.CreateFeature(feat)
+
+    ds = None
+
+    ds = ogr.Open(str(sqlite_db), update=1)
+    lyr = ds.GetLayer(0)
+
+    feat = lyr.GetNextFeature()
+    assert json.loads(feat.GetField("json")) == 123.456
+
+    feat = lyr.GetNextFeature()
+    assert json.loads(feat.GetField("json")) == 123
+
+    feat = lyr.GetNextFeature()
+    assert json.loads(feat.GetField("json")) == 'sca quot" \n quot" lar'
+
+    feat = lyr.GetNextFeature()
+    assert json.loads(feat.GetField("json")) == {"foo": "bar"}
+
+    feat = lyr.GetNextFeature()
+    assert json.loads(feat.GetField("json")) == ["foo", "bar"]

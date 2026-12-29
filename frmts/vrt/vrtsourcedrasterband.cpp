@@ -119,6 +119,33 @@ VRTSourcedRasterBand::~VRTSourcedRasterBand()
 }
 
 /************************************************************************/
+/*                     CopyForCloneWithoutSources()                     */
+/************************************************************************/
+
+void VRTSourcedRasterBand::CopyForCloneWithoutSources(
+    const VRTSourcedRasterBand *poSrcBand)
+{
+    CopyCommonInfoFrom(poSrcBand);
+    m_bNoDataValueSet = poSrcBand->m_bNoDataValueSet;
+    m_dfNoDataValue = poSrcBand->m_dfNoDataValue;
+    m_bHideNoDataValue = poSrcBand->m_bHideNoDataValue;
+}
+
+/************************************************************************/
+/*                        CloneWithoutSources()                         */
+/************************************************************************/
+
+std::unique_ptr<VRTSourcedRasterBand>
+VRTSourcedRasterBand::CloneWithoutSources(GDALDataset *poNewDS, int nNewXSize,
+                                          int nNewYSize) const
+{
+    auto poClone = std::make_unique<VRTSourcedRasterBand>(
+        poNewDS, GetBand(), GetRasterDataType(), nNewXSize, nNewYSize);
+    poClone->CopyForCloneWithoutSources(this);
+    return poClone;
+}
+
+/************************************************************************/
 /*                CanIRasterIOBeForwardedToEachSource()                 */
 /************************************************************************/
 
@@ -1472,9 +1499,9 @@ CPLErr VRTSourcedRasterBand::ComputeRasterMinMax(int bApproxOK,
             {
                 CPLErrorStateBackuper oErrorStateBackuper(CPLQuietErrorHandler);
                 CPLErrorReset();
-                eErr =
-                    ComputeStatistics(bApproxOK, &adfMinMax[0], &adfMinMax[1],
-                                      nullptr, nullptr, nullptr, nullptr);
+                eErr = ComputeStatistics(bApproxOK, &adfMinMax[0],
+                                         &adfMinMax[1], nullptr, nullptr,
+                                         nullptr, nullptr, nullptr);
                 if (eErr == CE_Failure)
                 {
                     osLastErrorMsg = CPLGetLastErrorMsg();
@@ -1503,7 +1530,7 @@ CPLErr VRTSourcedRasterBand::ComputeRasterMinMax(int bApproxOK,
         {
             EnablePixelTypeSignedByteWarning(false);
             const char *pszPixelType =
-                GetMetadataItem("PIXELTYPE", "IMAGE_STRUCTURE");
+                GetMetadataItem("PIXELTYPE", GDAL_MDD_IMAGE_STRUCTURE);
             EnablePixelTypeSignedByteWarning(true);
             bSignedByte =
                 pszPixelType != nullptr && EQUAL(pszPixelType, "SIGNEDBYTE");
@@ -1681,7 +1708,8 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
                                                double *pdfMax, double *pdfMean,
                                                double *pdfStdDev,
                                                GDALProgressFunc pfnProgress,
-                                               void *pProgressData)
+                                               void *pProgressData,
+                                               CSLConstList papszOptions)
 
 {
     const std::string osFctId("VRTSourcedRasterBand::ComputeStatistics");
@@ -1698,6 +1726,9 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
         CPLError(CE_Failure, CPLE_AppDefined, "Recursion detected");
         return CE_Failure;
     }
+
+    const bool bSetStatistics =
+        CPLFetchBool(papszOptions, "SET_STATISTICS", true);
 
     /* -------------------------------------------------------------------- */
     /*      If we have overview bands, use them for statistics.             */
@@ -1718,16 +1749,17 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
                 l_poDS->m_apoOverviews.clear();
                 eErr = poBand->GDALRasterBand::ComputeStatistics(
                     TRUE, pdfMin, pdfMax, pdfMean, pdfStdDev, pfnProgress,
-                    pProgressData);
+                    pProgressData, papszOptions);
                 l_poDS->m_apoOverviews = std::move(apoTmpOverviews);
             }
             else
             {
                 eErr = poBand->ComputeStatistics(TRUE, pdfMin, pdfMax, pdfMean,
                                                  pdfStdDev, pfnProgress,
-                                                 pProgressData);
+                                                 pProgressData, papszOptions);
             }
-            if (eErr == CE_None && pdfMin && pdfMax && pdfMean && pdfStdDev)
+            if (eErr == CE_None && pdfMin && pdfMax && pdfMean && pdfStdDev &&
+                bSetStatistics)
             {
                 SetMetadataItem("STATISTICS_APPROXIMATE", "YES");
                 SetMetadataItem(
@@ -1743,10 +1775,10 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
             /*bAllowMaxValAdjustment = */ false))
     {
         Context sContext;
-        sContext.bApproxOK = bApproxOK;
+        sContext.bApproxOK = CPL_TO_BOOL(bApproxOK);
         sContext.dfNoDataValue = m_dfNoDataValue;
         sContext.bNoDataValueSet = m_bNoDataValueSet;
-        sContext.bHideNoDataValue = m_bHideNoDataValue;
+        sContext.bHideNoDataValue = CPL_TO_BOOL(m_bHideNoDataValue);
         sContext.pfnProgress = pfnProgress;
         sContext.pProgressData = pProgressData;
         sContext.nSources = static_cast<int>(m_papoSources.size());
@@ -1762,6 +1794,7 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
             double dfMax = 0;
             double dfMean = 0;
             double dfStdDev = 0;
+            CSLConstList papszOptions = nullptr;
 
             static int CPL_STDCALL ProgressFunc(double dfComplete,
                                                 const char *pszMessage,
@@ -1896,7 +1929,7 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
                         psContext->pfnProgress == GDALDummyProgress
                     ? GDALDummyProgress
                     : Job::ProgressFunc,
-                psJob);
+                psJob, psJob->papszOptions);
             const char *pszValidPercent =
                 poSimpleSourceBand->GetMetadataItem("STATISTICS_VALID_PERCENT");
             psJob->nValidPixels =
@@ -2019,6 +2052,7 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
                 assert(poSimpleSourceBand);
                 asJobs[i].psContext = &sContext;
                 asJobs[i].poRasterBand = poSimpleSourceBand;
+                asJobs[i].papszOptions = papszOptions;
                 if (!poQueue->SubmitJob(JobRunner, &asJobs[i]))
                 {
                     sContext.bFailure = true;
@@ -2049,6 +2083,7 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
                 Job sJob;
                 sJob.psContext = &sContext;
                 sJob.poRasterBand = poSimpleSourceBand;
+                sJob.papszOptions = papszOptions;
                 JobRunner(&sJob);
                 if (sContext.bFailure || sContext.bFallbackToBase)
                     break;
@@ -2068,7 +2103,7 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
                                 "of source raster");
             return GDALRasterBand::ComputeStatistics(
                 bApproxOK, pdfMin, pdfMax, pdfMean, pdfStdDev, pfnProgress,
-                pProgressData);
+                pProgressData, papszOptions);
         }
 
         const uint64_t nTotalPixels =
@@ -2082,7 +2117,13 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
         }
         else if (!m_bNoDataValueSet)
         {
-            sContext.nGlobalValidPixels = nTotalPixels;
+            // Pixels not covered by any source read as 0
+            const uint64_t nUncoveredPixels =
+                nTotalPixels - sContext.nTotalPixelsOfSources;
+            if (nUncoveredPixels > 0)
+            {
+                UpdateStatsWithConstantValue(sContext, 0.0, nUncoveredPixels);
+            }
         }
 
 #ifdef naive_update_not_used
@@ -2113,16 +2154,19 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
 
         if (sContext.nGlobalValidPixels > 0)
         {
-            if (bApproxOK)
+            if (bSetStatistics)
             {
-                SetMetadataItem("STATISTICS_APPROXIMATE", "YES");
+                if (bApproxOK)
+                {
+                    SetMetadataItem("STATISTICS_APPROXIMATE", "YES");
+                }
+                else if (GetMetadataItem("STATISTICS_APPROXIMATE"))
+                {
+                    SetMetadataItem("STATISTICS_APPROXIMATE", nullptr);
+                }
+                SetStatistics(sContext.dfGlobalMin, sContext.dfGlobalMax,
+                              dfGlobalMean, dfGlobalStdDev);
             }
-            else if (GetMetadataItem("STATISTICS_APPROXIMATE"))
-            {
-                SetMetadataItem("STATISTICS_APPROXIMATE", nullptr);
-            }
-            SetStatistics(sContext.dfGlobalMin, sContext.dfGlobalMax,
-                          dfGlobalMean, dfGlobalStdDev);
         }
         else
         {
@@ -2130,7 +2174,8 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
             sContext.dfGlobalMax = 0.0;
         }
 
-        SetValidPercent(nTotalPixels, sContext.nGlobalValidPixels);
+        if (bSetStatistics)
+            SetValidPercent(nTotalPixels, sContext.nGlobalValidPixels);
 
         if (pdfMin)
             *pdfMin = sContext.dfGlobalMin;
@@ -2152,9 +2197,9 @@ CPLErr VRTSourcedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
     }
     else
     {
-        return GDALRasterBand::ComputeStatistics(bApproxOK, pdfMin, pdfMax,
-                                                 pdfMean, pdfStdDev,
-                                                 pfnProgress, pProgressData);
+        return GDALRasterBand::ComputeStatistics(
+            bApproxOK, pdfMin, pdfMax, pdfMean, pdfStdDev, pfnProgress,
+            pProgressData, papszOptions);
     }
 }
 
@@ -2202,10 +2247,30 @@ CPLErr VRTSourcedRasterBand::GetHistogram(double dfMin, double dfMax,
         }
     }
 
-    if (m_papoSources.size() != 1)
+    if (m_papoSources.size() != 1 ||
+        !IsMosaicOfNonOverlappingSimpleSourcesOfFullRasterNoResAndTypeChange(
+            /*bAllowMaxValAdjustment = */ false) ||
+        GetMaskFlags() != GMF_ALL_VALID)
+    {
         return VRTRasterBand::GetHistogram(dfMin, dfMax, nBuckets, panHistogram,
                                            bIncludeOutOfRange, bApproxOK,
                                            pfnProgress, pProgressData);
+    }
+
+    auto poSimpleSource =
+        dynamic_cast<VRTSimpleSource *>(m_papoSources[0].get());
+    if (poSimpleSource)
+    {
+        if (auto poBand = poSimpleSource->GetRasterBand())
+        {
+            if (poBand->GetMaskFlags() != GMF_ALL_VALID)
+            {
+                return VRTRasterBand::GetHistogram(
+                    dfMin, dfMax, nBuckets, panHistogram, bIncludeOutOfRange,
+                    bApproxOK, pfnProgress, pProgressData);
+            }
+        }
+    }
 
     if (pfnProgress == nullptr)
         pfnProgress = GDALDummyProgress;
@@ -2269,9 +2334,10 @@ CPLErr VRTSourcedRasterBand::AddSource(std::unique_ptr<VRTSource> poNewSource)
     {
         VRTSimpleSource *poSS =
             static_cast<VRTSimpleSource *>(poNewSource.get());
-        if (GetMetadataItem("NBITS", "IMAGE_STRUCTURE") != nullptr)
+        if (const char *pszNBits =
+                GetMetadataItem(GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE))
         {
-            int nBits = atoi(GetMetadataItem("NBITS", "IMAGE_STRUCTURE"));
+            const int nBits = atoi(pszNBits);
             if (nBits >= 1 && nBits <= 31)
             {
                 poSS->SetMaxValue(static_cast<int>((1U << nBits) - 1));

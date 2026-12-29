@@ -66,13 +66,12 @@ netCDFLayer::~netCDFLayer()
 
 void netCDFLayer::netCDFWriteAttributesFromConf(
     int cdfid, int varid,
-    const std::vector<netCDFWriterConfigAttribute> &aoAttributes)
+    const std::vector<netCDFWriterConfigAttribute> &aoAttributes) const
 {
-    for (size_t i = 0; i < aoAttributes.size(); i++)
+    for (const auto &oAtt : aoAttributes)
     {
         try
         {
-            const netCDFWriterConfigAttribute &oAtt = aoAttributes[i];
             int status = NC_NOERR;
             if (oAtt.m_osValue.empty())
             {
@@ -83,18 +82,18 @@ void netCDFLayer::netCDFWriteAttributesFromConf(
                 else
                     status = NC_NOERR;
             }
-            else if (EQUAL(oAtt.m_osType, "string"))
+            else if (cpl::equals_ci(oAtt.m_osType, "string"))
             {
                 layerVID.nc_put_vatt_text(varid, oAtt.m_osName, oAtt.m_osValue);
             }
 
-            else if (EQUAL(oAtt.m_osType, "integer"))
+            else if (cpl::equals_ci(oAtt.m_osType, "integer"))
             {
                 int nVal = atoi(oAtt.m_osValue);
                 layerVID.nc_put_vatt_int(varid, oAtt.m_osName, &nVal);
             }
 
-            else if (EQUAL(oAtt.m_osType, "double"))
+            else if (cpl::equals_ci(oAtt.m_osType, "double"))
             {
                 double dfVal = CPLAtof(oAtt.m_osValue);
                 layerVID.nc_put_vatt_double(varid, oAtt.m_osName, &dfVal);
@@ -131,9 +130,8 @@ bool netCDFLayer::Create(CSLConstList papszOptions,
 
     long long newbufsize = 0;
     const char *memorySizeLimitation =
-        CSLFetchNameValueDef(papszOptions, "BUFFER_SIZE", "");
-    std::string memorySizeLimitation_s = std::string(memorySizeLimitation);
-    if (memorySizeLimitation_s != "")
+        CSLFetchNameValueDef(papszOptions, "BUFFER_SIZE", nullptr);
+    if (memorySizeLimitation && memorySizeLimitation[0] != '\0')
     {
         newbufsize = strtoll(memorySizeLimitation, nullptr, 10);
     }
@@ -158,8 +156,8 @@ bool netCDFLayer::Create(CSLConstList papszOptions,
     m_nDefaultWidth = atoi(
         CSLFetchNameValueDef(papszOptions, "STRING_DEFAULT_WIDTH",
                              CPLSPrintf("%d", m_bAutoGrowStrings ? 10 : 80)));
-    m_bWriteGDALTags = CPL_TO_BOOL(
-        CSLFetchBoolean(m_poDS->papszCreationOptions, "WRITE_GDAL_TAGS", TRUE));
+    m_bWriteGDALTags =
+        m_poDS->aosCreationOptions.FetchBool("WRITE_GDAL_TAGS", true);
     m_bUseStringInNC4 =
         CPL_TO_BOOL(CSLFetchBoolean(papszOptions, "USE_STRING_IN_NC4", TRUE));
     m_bNCDumpCompat =
@@ -318,7 +316,7 @@ bool netCDFLayer::Create(CSLConstList papszOptions,
             m_uYVarNoData.dfVal = NC_FILL_DOUBLE;
 
             m_osCoordinatesValue = pszXVarName;
-            m_osCoordinatesValue += " ";
+            m_osCoordinatesValue += ' ';
             m_osCoordinatesValue += pszYVarName;
 
             if (poSRS == nullptr || poSRS->IsGeographic())
@@ -368,7 +366,7 @@ bool netCDFLayer::Create(CSLConstList papszOptions,
                                          strlen("m"), "m");
                 NCDF_ERR(status);
 
-                m_osCoordinatesValue += " ";
+                m_osCoordinatesValue += ' ';
                 m_osCoordinatesValue += pszZVarName;
             }
 
@@ -486,10 +484,10 @@ bool netCDFLayer::Create(CSLConstList papszOptions,
                                           poLayerConfig->m_aoAttributes);
         }
 
-        for (size_t i = 0; i < aoAutoVariables.size(); i++)
+        for (const auto &[osVar, nVarId] : aoAutoVariables)
         {
             const netCDFWriterConfigField *poConfig = nullptr;
-            CPLString osLookup = "__" + aoAutoVariables[i].first;
+            CPLString osLookup = "__" + osVar;
             std::map<CPLString, netCDFWriterConfigField>::const_iterator oIter;
             if (m_poLayerConfig != nullptr &&
                 (oIter = m_poLayerConfig->m_oFields.find(osLookup)) !=
@@ -505,8 +503,7 @@ bool netCDFLayer::Create(CSLConstList papszOptions,
 
             if (poConfig != nullptr)
             {
-                netCDFWriteAttributesFromConf(m_nLayerCDFId,
-                                              aoAutoVariables[i].second,
+                netCDFWriteAttributesFromConf(m_nLayerCDFId, nVarId,
                                               poConfig->m_aoAttributes);
             }
         }
@@ -629,15 +626,14 @@ void netCDFLayer::SetRecordDimID(int nRecordDimID)
 /*                            GetFillValue()                            */
 /************************************************************************/
 
-CPLErr netCDFLayer::GetFillValue(int nVarId, char **ppszValue)
+CPLErr netCDFLayer::GetFillValue(int nVarId, std::string &osValue) const
 {
-    if (NCDFGetAttr(m_nLayerCDFId, nVarId, NCDF_FillValue, ppszValue) ==
-        CE_None)
+    if (NCDFGetAttr(m_nLayerCDFId, nVarId, NCDF_FillValue, osValue) == CE_None)
         return CE_None;
-    return NCDFGetAttr(m_nLayerCDFId, nVarId, "missing_value", ppszValue);
+    return NCDFGetAttr(m_nLayerCDFId, nVarId, "missing_value", osValue);
 }
 
-CPLErr netCDFLayer::GetFillValue(int nVarId, double *pdfValue)
+CPLErr netCDFLayer::GetFillValue(int nVarId, double *pdfValue) const
 {
     if (NCDFGetAttr(m_nLayerCDFId, nVarId, NCDF_FillValue, pdfValue) == CE_None)
         return CE_None;
@@ -724,7 +720,7 @@ void netCDFLayer::SetXYZVars(int nXVarId, int nYVarId, int nZVarId)
 
         szVarName[0] = '\0';
         CPL_IGNORE_RET_VAL(nc_inq_varname(m_nLayerCDFId, m_nYVarID, szVarName));
-        m_osCoordinatesValue += " ";
+        m_osCoordinatesValue += ' ';
         m_osCoordinatesValue += szVarName;
 
         if (m_nZVarID >= 0)
@@ -732,7 +728,7 @@ void netCDFLayer::SetXYZVars(int nXVarId, int nYVarId, int nZVarId)
             szVarName[0] = '\0';
             CPL_IGNORE_RET_VAL(
                 nc_inq_varname(m_nLayerCDFId, m_nZVarID, szVarName));
-            m_osCoordinatesValue += " ";
+            m_osCoordinatesValue += ' ';
             m_osCoordinatesValue += szVarName;
         }
     }
@@ -845,7 +841,7 @@ void netCDFLayer::ResetReading()
 double netCDFLayer::Get1DVarAsDouble(int nVarId, nc_type nVarType,
                                      size_t nIndex,
                                      const NCDFNoDataUnion &noDataVal,
-                                     bool *pbIsNoData)
+                                     bool *pbIsNoData) const
 {
     double dfVal = 0;
     if (nVarType == NC_DOUBLE)
@@ -1975,12 +1971,14 @@ bool netCDFLayer::FillVarFromFeature(OGRFeature *poFeature, int nMainDimId,
     else if (m_poFeatureDefn->GetGeomType() != wkbNone && m_nWKTVarID >= 0 &&
              poGeom != nullptr && m_bLegacyCreateMode)
     {
-        char *pszWKT = nullptr;
-        poGeom->exportToWkt(&pszWKT, wkbVariantIso);
-        int status;
+        OGRWktOptions opts;
+        opts.variant = wkbVariantIso;
+
+        std::string osWKT = poGeom->exportToWkt(opts);
+        int status = NC_NOERR;
         if (m_nWKTNCDFType == NC_STRING)
         {
-            const char *pszWKTConst = pszWKT;
+            const char *pszWKTConst = osWKT.c_str();
             status = nc_put_var1_string(m_nLayerCDFId, m_nWKTVarID, anIndex,
                                         &pszWKTConst);
         }
@@ -1988,7 +1986,7 @@ bool netCDFLayer::FillVarFromFeature(OGRFeature *poFeature, int nMainDimId,
         {
             size_t anCount[2];
             anCount[0] = 1;
-            anCount[1] = strlen(pszWKT);
+            anCount[1] = osWKT.size();
             if (anCount[1] > static_cast<unsigned int>(m_nWKTMaxWidth))
             {
                 if (m_bAutoGrowStrings)
@@ -2005,7 +2003,7 @@ bool netCDFLayer::FillVarFromFeature(OGRFeature *poFeature, int nMainDimId,
                     m_nWKTMaxWidth = static_cast<int>(nNewSize);
 
                     status = nc_put_vara_text(m_nLayerCDFId, m_nWKTVarID,
-                                              anIndex, anCount, pszWKT);
+                                              anIndex, anCount, osWKT.c_str());
                 }
                 else
                 {
@@ -2013,16 +2011,16 @@ bool netCDFLayer::FillVarFromFeature(OGRFeature *poFeature, int nMainDimId,
                              "Cannot write geometry as WKT. Would require %d "
                              "characters but field width is %d",
                              static_cast<int>(anCount[1]), m_nWKTMaxWidth);
-                    status = NC_NOERR;
+                    status =
+                        NC_EEDGE;  // error that would be returned had we called nc_put_var_text
                 }
             }
             else
             {
                 status = nc_put_vara_text(m_nLayerCDFId, m_nWKTVarID, anIndex,
-                                          anCount, pszWKT);
+                                          anCount, osWKT.c_str());
             }
         }
-        CPLFree(pszWKT);
         NCDF_ERR(status);
         if (status != NC_NOERR)
         {
@@ -2109,24 +2107,23 @@ bool netCDFLayer::AddField(int nVarID)
         case NC_BYTE:
         {
             eType = OFTInteger;
-            char *pszValue = nullptr;
-            if (GetFillValue(nVarID, &pszValue) == CE_None)
-                nodata.chVal = static_cast<signed char>(atoi(pszValue));
+            std::string osValue;
+            if (GetFillValue(nVarID, osValue) == CE_None)
+                nodata.chVal = static_cast<signed char>(atoi(osValue.c_str()));
             else
                 nodata.chVal = NC_FILL_BYTE;
-            CPLFree(pszValue);
             break;
         }
 
         case NC_UBYTE:
         {
             eType = OFTInteger;
-            char *pszValue = nullptr;
-            if (GetFillValue(nVarID, &pszValue) == CE_None)
-                nodata.uchVal = static_cast<unsigned char>(atoi(pszValue));
+            std::string osValue;
+            if (GetFillValue(nVarID, osValue) == CE_None)
+                nodata.uchVal =
+                    static_cast<unsigned char>(atoi(osValue.c_str()));
             else
                 nodata.uchVal = NC_FILL_UBYTE;
-            CPLFree(pszValue);
             break;
         }
 
@@ -2156,79 +2153,74 @@ bool netCDFLayer::AddField(int nVarID)
         {
             eType = OFTInteger;
             eSubType = OFSTInt16;
-            char *pszValue = nullptr;
-            if (GetFillValue(nVarID, &pszValue) == CE_None)
-                nodata.sVal = static_cast<short>(atoi(pszValue));
+            std::string osValue;
+            if (GetFillValue(nVarID, osValue) == CE_None)
+                nodata.sVal = static_cast<short>(atoi(osValue.c_str()));
             else
                 nodata.sVal = NC_FILL_SHORT;
-            CPLFree(pszValue);
             break;
         }
 
         case NC_USHORT:
         {
             eType = OFTInteger;
-            char *pszValue = nullptr;
-            if (GetFillValue(nVarID, &pszValue) == CE_None)
-                nodata.usVal = static_cast<unsigned short>(atoi(pszValue));
+            std::string osValue;
+            if (GetFillValue(nVarID, osValue) == CE_None)
+                nodata.usVal =
+                    static_cast<unsigned short>(atoi(osValue.c_str()));
             else
                 nodata.usVal = NC_FILL_USHORT;
-            CPLFree(pszValue);
             break;
         }
 
         case NC_INT:
         {
             eType = OFTInteger;
-            char *pszValue = nullptr;
-            if (GetFillValue(nVarID, &pszValue) == CE_None)
-                nodata.nVal = atoi(pszValue);
+            std::string osValue;
+            if (GetFillValue(nVarID, osValue) == CE_None)
+                nodata.nVal = atoi(osValue.c_str());
             else
                 nodata.nVal = NC_FILL_INT;
-            CPLFree(pszValue);
             break;
         }
 
         case NC_UINT:
         {
             eType = OFTInteger64;
-            char *pszValue = nullptr;
-            if (GetFillValue(nVarID, &pszValue) == CE_None)
+            std::string osValue;
+            if (GetFillValue(nVarID, osValue) == CE_None)
                 nodata.unVal =
-                    static_cast<unsigned int>(CPLAtoGIntBig(pszValue));
+                    static_cast<unsigned int>(CPLAtoGIntBig(osValue.c_str()));
             else
                 nodata.unVal = NC_FILL_UINT;
-            CPLFree(pszValue);
             break;
         }
 
         case NC_INT64:
         {
             eType = OFTInteger64;
-            char *pszValue = nullptr;
-            if (GetFillValue(nVarID, &pszValue) == CE_None)
-                nodata.nVal64 = CPLAtoGIntBig(pszValue);
+            std::string osValue;
+            if (GetFillValue(nVarID, osValue) == CE_None)
+                nodata.nVal64 = CPLAtoGIntBig(osValue.c_str());
             else
                 nodata.nVal64 = NC_FILL_INT64;
-            CPLFree(pszValue);
             break;
         }
 
         case NC_UINT64:
         {
             eType = OFTReal;
-            char *pszValue = nullptr;
-            if (GetFillValue(nVarID, &pszValue) == CE_None)
+            std::string osValue;
+            if (GetFillValue(nVarID, osValue) == CE_None)
             {
                 nodata.unVal64 = 0;
-                for (int i = 0; pszValue[i] != '\0'; i++)
+                for (char c : osValue)
                 {
-                    nodata.unVal64 = nodata.unVal64 * 10 + (pszValue[i] - '0');
+                    nodata.unVal64 = nodata.unVal64 * 10 + (c - '0');
                 }
             }
             else
                 nodata.unVal64 = NC_FILL_UINT64;
-            CPLFree(pszValue);
             break;
         }
 
@@ -2266,32 +2258,32 @@ bool netCDFLayer::AddField(int nVarID)
 
     bool bIsDays = false;
 
-    char *pszValue = nullptr;
-    if (NCDFGetAttr(m_nLayerCDFId, nVarID, "ogr_field_type", &pszValue) ==
+    std::string osValue;
+    if (NCDFGetAttr(m_nLayerCDFId, nVarID, "ogr_field_type", osValue) ==
         CE_None)
     {
         if ((eType == OFTInteger || eType == OFTReal) &&
-            EQUAL(pszValue, "Date"))
+            cpl::equals_ci(osValue, "Date"))
         {
             eType = OFTDate;
             // cppcheck-suppress knownConditionTrueFalse
             bIsDays = (eType == OFTInteger);
         }
         else if ((eType == OFTInteger || eType == OFTReal) &&
-                 EQUAL(pszValue, "DateTime"))
+                 cpl::equals_ci(osValue, "DateTime"))
             eType = OFTDateTime;
-        else if (eType == OFTReal && EQUAL(pszValue, "Integer64"))
+        else if (eType == OFTReal && cpl::equals_ci(osValue, "Integer64"))
             eType = OFTInteger64;
-        else if (eType == OFTInteger && EQUAL(pszValue, "Integer(Boolean)"))
+        else if (eType == OFTInteger &&
+                 cpl::equals_ci(osValue, "Integer(Boolean)"))
             eSubType = OFSTBoolean;
     }
-    CPLFree(pszValue);
 
-    if (NCDFGetAttr(m_nLayerCDFId, nVarID, "units", &pszValue) == CE_None)
+    if (NCDFGetAttr(m_nLayerCDFId, nVarID, "units", osValue) == CE_None)
     {
         if ((eType == OFTInteger || eType == OFTReal || eType == OFTDate) &&
-            (EQUAL(pszValue, "seconds since 1970-1-1 0:0:0") ||
-             EQUAL(pszValue, "seconds since 1970-01-01 00:00:00")))
+            (cpl::equals_ci(osValue, "seconds since 1970-1-1 0:0:0") ||
+             cpl::equals_ci(osValue, "seconds since 1970-01-01 00:00:00")))
         {
             if (eType != OFTDate)
                 eType = OFTDateTime;
@@ -2299,55 +2291,49 @@ bool netCDFLayer::AddField(int nVarID)
         }
         else if ((eType == OFTInteger || eType == OFTReal ||
                   eType == OFTDate) &&
-                 (EQUAL(pszValue, "days since 1970-1-1") ||
-                  EQUAL(pszValue, "days since 1970-01-01")))
+                 (cpl::equals_ci(osValue, "days since 1970-1-1") ||
+                  cpl::equals_ci(osValue, "days since 1970-01-01")))
         {
             eType = OFTDate;
             bIsDays = true;
         }
     }
-    CPLFree(pszValue);
 
-    if (NCDFGetAttr(m_nLayerCDFId, nVarID, "ogr_field_name", &pszValue) ==
+    if (NCDFGetAttr(m_nLayerCDFId, nVarID, "ogr_field_name", osValue) ==
         CE_None)
     {
-        snprintf(szName, sizeof(szName), "%s", pszValue);
+        snprintf(szName, sizeof(szName), "%s", osValue.c_str());
     }
-    CPLFree(pszValue);
 
-    if (NCDFGetAttr(m_nLayerCDFId, nVarID, "ogr_field_width", &pszValue) ==
+    if (NCDFGetAttr(m_nLayerCDFId, nVarID, "ogr_field_width", osValue) ==
         CE_None)
     {
-        nWidth = atoi(pszValue);
+        nWidth = atoi(osValue.c_str());
     }
-    CPLFree(pszValue);
 
     int nPrecision = 0;
-    if (NCDFGetAttr(m_nLayerCDFId, nVarID, "ogr_field_precision", &pszValue) ==
+    if (NCDFGetAttr(m_nLayerCDFId, nVarID, "ogr_field_precision", osValue) ==
         CE_None)
     {
-        nPrecision = atoi(pszValue);
+        nPrecision = atoi(osValue.c_str());
     }
-    CPLFree(pszValue);
 
     OGRFieldDefn oFieldDefn(szName, eType);
     oFieldDefn.SetSubType(eSubType);
     oFieldDefn.SetWidth(nWidth);
     oFieldDefn.SetPrecision(nPrecision);
 
-    if (NCDFGetAttr(m_nLayerCDFId, nVarID, CF_LNG_NAME, &pszValue) == CE_None &&
-        pszValue != std::string("Field ") + szName)
+    if (NCDFGetAttr(m_nLayerCDFId, nVarID, CF_LNG_NAME, osValue) == CE_None &&
+        osValue != std::string("Field ") + szName)
     {
-        oFieldDefn.SetComment(pszValue);
+        oFieldDefn.SetComment(osValue);
     }
-    CPLFree(pszValue);
 
-    if (NCDFGetAttr(m_nLayerCDFId, nVarID, CF_STD_NAME, &pszValue) == CE_None &&
-        strcmp(pszValue, szName) != 0)
+    if (NCDFGetAttr(m_nLayerCDFId, nVarID, CF_STD_NAME, osValue) == CE_None &&
+        osValue != szName)
     {
-        oFieldDefn.SetAlternativeName(pszValue);
+        oFieldDefn.SetAlternativeName(osValue.c_str());
     }
-    CPLFree(pszValue);
 
     FieldDesc fieldDesc;
     fieldDesc.uNoData = nodata;
@@ -2396,7 +2382,7 @@ OGRErr netCDFLayer::CreateField(const OGRFieldDefn *poFieldDefn,
     }
 
     if (!m_osProfileDimName.empty() &&
-        EQUAL(poFieldDefn->GetNameRef(), m_osProfileDimName) &&
+        cpl::equals_ci(poFieldDefn->GetNameRef(), m_osProfileDimName) &&
         poFieldDefn->GetType() == OFTInteger)
     {
         FieldDesc fieldDesc;
@@ -2498,6 +2484,7 @@ OGRErr netCDFLayer::CreateField(const OGRFieldDefn *poFieldDefn,
             CPLError(CE_Failure, CPLE_AppDefined,
                      "Dimension '%s' does not exist",
                      poConfig->m_osMainDim.c_str());
+            return OGRERR_FAILURE;
         }
     }
 
@@ -2654,7 +2641,7 @@ OGRErr netCDFLayer::CreateField(const OGRFieldDefn *poFieldDefn,
         fieldDesc.bIsDays = (eType == OFTDate);
         m_aoFieldDesc.push_back(fieldDesc);
 
-        // If we have an alternative name that is compatible of the
+        // If we have an alternative name that is compatible with the
         // standard_name attribute, then put it in it.
         // http://cfconventions.org/Data/cf-standard-names/docs/guidelines.html:
         // "Standard names consist of lower-letters, digits and underscores,
@@ -2790,7 +2777,7 @@ GIntBig netCDFLayer::GetFeatureCount(int bForce)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int netCDFLayer::TestCapability(const char *pszCap) const
+bool netCDFLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCSequentialWrite))
         return m_poDS->GetAccess() == GA_Update;

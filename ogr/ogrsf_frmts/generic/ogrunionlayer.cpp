@@ -316,7 +316,7 @@ const OGRFeatureDefn *OGRUnionLayer::GetLayerDefn() const
                     *(apoGeomFields[0].get())));
         }
 
-        int nDstFieldCount = 0;
+        int nDstFieldCount = poFeatureDefn->GetFieldCount();
         std::map<std::string, int> oMapDstFieldNameToIdx;
 
         for (auto &oLayer : m_apoSrcLayers)
@@ -1272,7 +1272,7 @@ OGRErr OGRUnionLayer::SetAttributeFilter(const char *pszAttributeFilterIn)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRUnionLayer::TestCapability(const char *pszCap) const
+bool OGRUnionLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCFastFeatureCount))
     {

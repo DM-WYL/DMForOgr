@@ -307,7 +307,7 @@ class OGRArrowLayer CPL_NON_FINAL
         ++m_nFeatureIdx;
     }
 
-    void SanityCheckOfSetBatch() const;
+    bool SanityCheckOfSetBatch() const;
 
     OGRLayer *GetLayer() override
     {
@@ -343,7 +343,7 @@ class OGRArrowLayer CPL_NON_FINAL
     OGRErr ISetSpatialFilter(int iGeomField,
                              const OGRGeometry *poGeom) override;
 
-    int TestCapability(const char *pszCap) const override;
+    bool TestCapability(const char *pszCap) const override;
 
     bool GetArrowStream(struct ArrowArrayStream *out_stream,
                         CSLConstList papszOptions = nullptr) override;
@@ -448,7 +448,7 @@ class OGRArrowWriterLayer CPL_NON_FINAL : public OGRLayer
     // Constraint: if not empty, m_apoFieldsBBOX.size() == m_poFeatureDefn->GetGeomFieldCount()
     std::vector<std::shared_ptr<arrow::Field>> m_apoFieldsBBOX{};
 
-    //! Array builers for bounding box of geometry columns.
+    //! Array builders for bounding box of geometry columns.
     // m_apoBuildersBBOXStruct is for the top-level field of type struct.
     // m_apoBuildersBBOX{XMin|YMin|XMax|YMax} are for the floating-point values
     // Constraint: if not empty, m_apoBuildersBBOX{Struct|XMin|YMin|XMax|YMax}.size() == m_poFeatureDefn->GetGeomFieldCount()
@@ -465,7 +465,9 @@ class OGRArrowWriterLayer CPL_NON_FINAL : public OGRLayer
     int64_t m_nRowGroupSize = 64 * 1024;
     arrow::Compression::type m_eCompression = arrow::Compression::UNCOMPRESSED;
 
+    bool m_bInCreateFieldFromArrowSchema = false;
     std::vector<std::shared_ptr<arrow::Field>> m_apoFieldsFromArrowSchema{};
+    std::vector<std::unique_ptr<OGRFieldDefn>> m_apoFieldDefnsFromArrowSchema{};
     std::vector<std::shared_ptr<arrow::ArrayBuilder>> m_apoBuilders{};
 
     std::vector<uint8_t> m_abyBuffer{};
@@ -515,6 +517,12 @@ class OGRArrowWriterLayer CPL_NON_FINAL : public OGRLayer
     bool WriteArrays(std::function<bool(const std::shared_ptr<arrow::Field> &,
                                         const std::shared_ptr<arrow::Array> &)>
                          postProcessArray);
+
+    virtual bool MustFixupWKBGeometryBeforeWriting(const GByte * /* pabyWkb */,
+                                                   size_t /* nLen */) const
+    {
+        return false;
+    }
 
     virtual void FixupWKBGeometryBeforeWriting(GByte * /*pabyWKB*/,
                                                size_t /*nLen*/)
@@ -569,7 +577,7 @@ class OGRArrowWriterLayer CPL_NON_FINAL : public OGRLayer
         return nullptr;
     }
 
-    int TestCapability(const char *pszCap) const override;
+    bool TestCapability(const char *pszCap) const override;
     OGRErr CreateField(const OGRFieldDefn *poField,
                        int bApproxOK = TRUE) override;
     OGRErr CreateGeomField(const OGRGeomFieldDefn *poField,

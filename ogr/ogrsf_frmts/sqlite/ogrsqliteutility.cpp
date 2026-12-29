@@ -462,7 +462,7 @@ std::set<std::string> SQLGetUniqueFieldUCConstraints(
                         GetNextToken(tableDefinition, pos, true);
                     if (osToken.empty() || osToken == ",")
                         break;
-                    if (EQUAL(osToken.c_str(), "UNIQUE"))
+                    if (cpl::equals_ci(osToken, "UNIQUE"))
                     {
                         uniqueFieldsUC.insert(CPLString(osColName).toupper());
                     }
@@ -494,7 +494,7 @@ std::set<std::string> SQLGetUniqueFieldUCConstraints(
                         break;
                     }
 
-                    if (EQUAL(osConstraintType.c_str(), "UNIQUE"))
+                    if (cpl::equals_ci(osConstraintType, "UNIQUE"))
                     {
                         std::string osToken =
                             GetNextToken(tableDefinition, pos, true);
@@ -613,7 +613,7 @@ std::set<std::string> SQLGetUniqueFieldUCConstraints(
         {
             if (row.osType == "index" &&
                 CPLString(row.osTableName).toupper() == upperTableName &&
-                STARTS_WITH_CI(row.osSQL.c_str(), "CREATE UNIQUE INDEX"))
+                cpl::starts_with_ci(row.osSQL, "CREATE UNIQUE INDEX"))
             {
                 std::string indexDefinition = row.osSQL;
                 ProcessIndexDefinition(indexDefinition);
@@ -991,16 +991,15 @@ bool SQLCheckLineIsSafe(const char *pszLine)
 
     // Reject a few words tat might have security implications
     // Basically we just want to allow CREATE TABLE and INSERT INTO
-    if (osLine.ifind("ATTACH") != std::string::npos ||
-        osLine.ifind("DETACH") != std::string::npos ||
-        osLine.ifind("PRAGMA") != std::string::npos ||
-        osLine.ifind("SELECT") != std::string::npos ||
-        osLine.ifind("UPDATE") != std::string::npos ||
-        osLine.ifind("REPLACE") != std::string::npos ||
-        osLine.ifind("DELETE") != std::string::npos ||
-        osLine.ifind("DROP") != std::string::npos ||
-        osLine.ifind("ALTER") != std::string::npos ||
-        osLine.ifind("VIRTUAL") != std::string::npos)
+    if (cpl::contains_ci(osLine, "ATTACH") ||
+        cpl::contains_ci(osLine, "DETACH") ||
+        cpl::contains_ci(osLine, "PRAGMA") ||
+        cpl::contains_ci(osLine, "SELECT") ||
+        cpl::contains_ci(osLine, "UPDATE") ||
+        cpl::contains_ci(osLine, "REPLACE") ||
+        cpl::contains_ci(osLine, "DELETE") ||
+        cpl::contains_ci(osLine, "DROP") || cpl::contains_ci(osLine, "ALTER") ||
+        cpl::contains_ci(osLine, "VIRTUAL"))
     {
         bool bOK = false;
         // Accept creation of spatial index
@@ -1024,7 +1023,7 @@ bool SQLCheckLineIsSafe(const char *pszLine)
         // Accept INSERT INTO rtree_poly_geom SELECT fid, ST_MinX(geom),
         // ST_MaxX(geom), ST_MinY(geom), ST_MaxY(geom) FROM poly;
         else if (STARTS_WITH_CI(pszLine, "INSERT INTO rtree_") &&
-                 CPLString(pszLine).ifind("SELECT") != std::string::npos)
+                 cpl::contains_ci(pszLine, "SELECT"))
         {
             const CPLStringList aosTokens(
                 CSLTokenizeString2(pszLine, " (),,", 0));
@@ -1060,4 +1059,91 @@ int SQLPrepareWithError(sqlite3 *db, const char *sql, int nByte,
                  sql, sqlite3_errmsg(db));
     }
     return ret;
+}
+
+/** Returns true if pszTail (has set by sqlite3_prepare_v2) has still
+ * remaining non-blank / non-comment content.
+ */
+bool SQLHasRemainingContent(const char *pszTail)
+{
+    bool bInCComment = false;
+    bool bInSingleLineComment = false;
+    for (; *pszTail; ++pszTail)
+    {
+        const char c = *pszTail;
+        const char cNext = pszTail[1];
+        if (c == ' ' || c == '\t')
+        {
+            continue;
+        }
+        else if (c == '\n' || c == '\r')
+        {
+            bInSingleLineComment = false;
+        }
+        else if (c == '-' && cNext == '-')
+        {
+            bInSingleLineComment = true;
+        }
+        else if (c == '/' && cNext == '*')
+        {
+            bInCComment = true;
+        }
+        else if (bInCComment && c == '*' && cNext == '/')
+        {
+            bInCComment = false;
+        }
+        else if (!bInCComment && !bInSingleLineComment)
+        {
+            CPLError(CE_Failure, CPLE_NotSupported,
+                     "Multiple statements are not supported");
+            return true;
+        }
+    }
+    return false;
+}
+
+/************************************************************************/
+/*                   SQLFormatErrorMsgFailedPrepare()                   */
+/************************************************************************/
+
+std::string SQLFormatErrorMsgFailedPrepare(sqlite3 *hDB,
+                                           const char *pszErrMsgIntro,
+                                           const char *pszSQL)
+{
+    std::string osErrorMsg(pszErrMsgIntro);
+    osErrorMsg += sqlite3_errmsg(hDB);
+    osErrorMsg += "\n  ";
+    osErrorMsg += pszSQL;
+#if SQLITE_VERSION_NUMBER >= 3038000L
+    const int nOffset = sqlite3_error_offset(hDB);
+    if (nOffset >= 0 && static_cast<size_t>(nOffset) <= strlen(pszSQL))
+    {
+        osErrorMsg += "\n  ";
+        osErrorMsg.append(nOffset, ' ');
+        osErrorMsg += "^--- error here";
+    }
+#endif
+    return osErrorMsg;
+}
+
+/************************************************************************/
+/*                       SQLGetSQLite3DataType()                        */
+/************************************************************************/
+
+const char *SQLGetSQLite3DataType(int nSQLite3DataType)
+{
+    switch (nSQLite3DataType)
+    {
+        case SQLITE_NULL:
+            return "NULL";
+        case SQLITE_TEXT:
+            return "TEXT";
+        case SQLITE_INTEGER:
+            return "INTEGER";
+        case SQLITE_FLOAT:
+            return "FLOAT";
+        case SQLITE_BLOB:
+            return "BLOB";
+    }
+    return "(unknown)";
 }

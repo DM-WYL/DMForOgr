@@ -604,7 +604,7 @@ TEST_F(test_gdal_algorithm, GDALAlgorithmArg_Set)
                                     &val);
         EXPECT_TRUE(arg.Set(("@" + osTmpFilename).c_str()));
         EXPECT_STREQ(val.c_str(), "value");
-        VSIUnlink(osTmpFilename.c_str());
+        CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));  // in-mem
     }
     {
         std::string val;
@@ -653,6 +653,7 @@ TEST_F(test_gdal_algorithm, GDALAlgorithmArg_Set)
     {
         GDALArgDatasetValue val;
         auto decl = GDALAlgorithmArgDecl("", 0, "", GAAT_DATASET);
+        decl.SetIsOutput();
         decl.SetDatasetInputFlags(GADV_NAME);
         decl.SetDatasetOutputFlags(GADV_OBJECT);
         auto arg = GDALAlgorithmArg(decl, &val);
@@ -706,7 +707,7 @@ TEST_F(test_gdal_algorithm, GDALAlgorithmArg_Set)
             arg.Set(static_cast<GDALDataset *>(nullptr));
             EXPECT_TRUE(
                 strstr(CPLGetLastErrorMsg(),
-                       "A dataset cannot be set as an input argument of"));
+                       "Dataset '' must be provided by name, not as object"));
             EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
         }
     }
@@ -729,9 +730,9 @@ TEST_F(test_gdal_algorithm, GDALAlgorithmArg_Set)
 
                 Run();
 
-                EXPECT_TRUE(
-                    strstr(CPLGetLastErrorMsg(),
-                           "A dataset cannot be set as an input argument of"));
+                EXPECT_TRUE(strstr(
+                    CPLGetLastErrorMsg(),
+                    "Dataset '' must be provided by name, not as object"));
                 EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
             }
         };
@@ -1974,7 +1975,7 @@ TEST_F(test_gdal_algorithm, input_update)
 
             alg.Finalize();
 
-            VSIUnlink(osTmpFilename.c_str());
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));  // in-mem
         }
     }
 }
@@ -2023,7 +2024,7 @@ TEST_F(test_gdal_algorithm, same_input_output_dataset_sqlite)
 
             alg.Finalize();
 
-            VSIUnlink(osTmpFilename.c_str());
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));  // in-mem
         }
     }
 }
@@ -2494,7 +2495,7 @@ TEST_F(test_gdal_algorithm, vector_input)
 
             alg.Finalize();
 
-            VSIUnlink(osTmpFilename.c_str());
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));  // in-mem
         }
     }
 }
@@ -2833,6 +2834,15 @@ TEST_F(test_gdal_algorithm, unlimited_input_single_output)
         MyAlgorithm alg;
         EXPECT_TRUE(
             alg.ParseCommandLineArguments({"input1", "input2", "my_output"}));
+        auto expected = std::vector<std::string>{"input1", "input2"};
+        EXPECT_EQ(alg.m_input_values, expected);
+        EXPECT_STREQ(alg.m_output_value.c_str(), "my_output");
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments(
+            {"-i", "input1", "input2", "-o", "my_output"}));
         auto expected = std::vector<std::string>{"input1", "input2"};
         EXPECT_EQ(alg.m_input_values, expected);
         EXPECT_STREQ(alg.m_output_value.c_str(), "my_output");
@@ -3518,6 +3528,147 @@ TEST_F(test_gdal_algorithm, mutually_exclusive)
     }
 }
 
+TEST_F(test_gdal_algorithm, mutually_dependent)
+{
+    class MyAlgorithm : public MyAlgorithmWithDummyRun
+    {
+      public:
+        bool m_flag1 = false;
+        bool m_flag2 = false;
+        bool m_flag3 = false;
+
+        MyAlgorithm()
+        {
+            AddArg("flag1", 0, "", &m_flag1)
+                .SetMutualDependencyGroup("my_group");
+            AddArg("flag2", 0, "", &m_flag2)
+                .SetMutualDependencyGroup("my_group");
+            AddArg("flag3", 0, "", &m_flag3)
+                .SetMutualDependencyGroup("my_group");
+        }
+    };
+
+    {
+        MyAlgorithm alg;
+        alg.GetUsageForCLI(false);
+        EXPECT_TRUE(alg.ParseCommandLineArguments({}));
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(
+            alg.ParseCommandLineArguments({"--flag1", "--flag2", "--flag3"}));
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        CPLErrorReset();
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--flag1"}));
+        EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "test: Argument(s) 'flag1' require(s) that the following "
+                     "argument(s) are also specified: flag2, flag3.");
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        CPLErrorReset();
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--flag2"}));
+        EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "test: Argument(s) 'flag2' require(s) that the following "
+                     "argument(s) are also specified: flag1, flag3.");
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        CPLErrorReset();
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--flag3"}));
+        EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "test: Argument(s) 'flag3' require(s) that the following "
+                     "argument(s) are also specified: flag1, flag2.");
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        CPLErrorReset();
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--flag1", "--flag2"}));
+        EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        CPLErrorReset();
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--flag2", "--flag3"}));
+        EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        CPLErrorReset();
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--flag1", "--flag3"}));
+        EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
+    }
+}
+
+// Test dependencies
+TEST_F(test_gdal_algorithm, direct_dependencies)
+{
+    class MyAlgorithm : public MyAlgorithmWithDummyRun
+    {
+      public:
+        bool m_flag1 = false;
+        bool m_flag2 = false;
+
+        MyAlgorithm()
+        {
+            AddArg("flag1", 0, "", &m_flag1)
+                .AddDirectDependency(AddArg("flag2", 0, "", &m_flag2));
+        }
+    };
+
+    {
+        MyAlgorithm alg;
+        EXPECT_EQ(alg.GetArgDependencies("flag1"),
+                  std::vector<std::string>{"flag2"});
+        EXPECT_EQ(alg.GetArgDependencies("flag2"), std::vector<std::string>{});
+    }
+
+    {
+        MyAlgorithm alg;
+        alg.GetUsageForCLI(false);
+        EXPECT_TRUE(alg.ParseCommandLineArguments({}));
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"--flag2"}));
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        CPLErrorReset();
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--flag1"}));
+        EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "test: Argument 'flag1' depends on argument 'flag2' that "
+                     "has not been specified.");
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"--flag1", "--flag2"}));
+    }
+}
+
 TEST_F(test_gdal_algorithm, invalid_input_format)
 {
     class MyAlgorithm : public MyAlgorithmWithDummyRun
@@ -3548,6 +3699,44 @@ TEST_F(test_gdal_algorithm, invalid_input_format)
         CPLErrorReset();
         EXPECT_FALSE(alg.ParseCommandLineArguments({"--if=GTIFF"}));
         EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
+    }
+}
+
+TEST_F(test_gdal_algorithm, input_format_alternative_capabilities)
+{
+    class MyAlgorithm : public MyAlgorithmWithDummyRun
+    {
+      public:
+        std::vector<std::string> m_if{};
+
+        MyAlgorithm()
+        {
+            AddInputFormatsArg(&m_if).AddMetadataItem(
+                GAAMDI_REQUIRED_CAPABILITIES,
+                {GDAL_DCAP_VECTOR "|" GDAL_DCAP_MULTIDIM_RASTER});
+        }
+    };
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"--if=ESRI Shapefile"}));
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"--if=VRT"}));
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oErrorHandler(CPLQuietErrorHandler);
+        CPLErrorReset();
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--if=GTIFF"}));
+        EXPECT_EQ(CPLGetLastErrorType(), CE_Failure);
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "test: Invalid value for argument 'input-format'. "
+                     "Driver 'GTIFF' does not expose the required "
+                     "'DCAP_VECTOR or DCAP_MULTIDIM_RASTER' capability.");
     }
 }
 
@@ -4075,6 +4264,13 @@ TEST_F(test_gdal_algorithm, subalgorithms)
         EXPECT_TRUE(alg.ValidateArguments());
         EXPECT_TRUE(alg.Run());
         EXPECT_TRUE(hasRun);
+        {
+            CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+            EXPECT_FALSE(alg.Run());
+            EXPECT_STREQ(
+                CPLGetLastErrorMsg(),
+                "subalg: Run() can be called only once per algorithm instance");
+        }
         EXPECT_TRUE(alg.Finalize());
         alg.GetUsageForCLI(false);
     }
@@ -4270,7 +4466,8 @@ TEST_F(test_gdal_algorithm, algorithm_c_api)
                 .SetDefault(std::vector<double>{1.5, 2.5});
             AddArg("intlist", 0, "intlist", &m_intlist)
                 .SetDefault(std::vector<int>{1, 2});
-            AddArg("dataset", 0, "dataset", &m_dsValue);
+            AddArg("dataset", 0, "dataset", &m_dsValue)
+                .SetAvailableInPipelineStep(false);
         }
 
         bool
@@ -4437,6 +4634,7 @@ TEST_F(test_gdal_algorithm, algorithm_c_api)
             CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
             EXPECT_EQ(GDALAlgorithmArgGetDefaultAsBoolean(hArg), false);
         }
+        EXPECT_TRUE(GDALAlgorithmArgIsAvailableInPipelineStep(hArg));
         {
             size_t nCount = 0;
             const double *ret =
@@ -4464,6 +4662,7 @@ TEST_F(test_gdal_algorithm, algorithm_c_api)
         EXPECT_EQ(GDALAlgorithmArgGetDatasetInputFlags(hArg),
                   GADV_NAME | GADV_OBJECT);
         EXPECT_EQ(GDALAlgorithmArgGetDatasetOutputFlags(hArg), GADV_OBJECT);
+        EXPECT_FALSE(GDALAlgorithmArgIsAvailableInPipelineStep(hArg));
         GDALArgDatasetValueH hVal = GDALArgDatasetValueCreate();
         GDALArgDatasetValueSetName(hVal, "foo");
 
@@ -4547,7 +4746,7 @@ TEST_F(test_gdal_algorithm, DispatcherGetUsageForCLI)
                 std::vector<std::string>{osTmpFilename.c_str()}));
             info->GetUsageForCLI(false);
 
-            VSIUnlink(osTmpFilename.c_str());
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));  // in-mem
         }
     }
 }
@@ -4974,6 +5173,330 @@ TEST_F(test_gdal_algorithm, AddOverwriteLayerArg_without_update)
         EXPECT_STREQ(CPLGetLastErrorMsg(),
                      "test: --update argument must exist for "
                      "--overwrite-layer, even if hidden");
+    }
+}
+
+TEST_F(test_gdal_algorithm, duplicate_values)
+{
+    class MyAlgorithm : public MyAlgorithmWithDummyRun
+    {
+      public:
+        std::vector<std::string> m_strListDuplicatesAllowed{};
+        std::vector<std::string> m_strList{};
+        std::vector<int> m_intList{};
+        std::vector<double> m_doubleList{};
+        std::vector<GDALArgDatasetValue> m_datasetList{};
+
+        MyAlgorithm()
+        {
+            AddArg("strListDuplicatesAllowed", 0, "strListDuplicatesAllowed",
+                   &m_strListDuplicatesAllowed);
+            AddArg("strList", 0, "strList", &m_strList)
+                .SetDuplicateValuesAllowed(false);
+            AddArg("intList", 0, "intList", &m_intList)
+                .SetDuplicateValuesAllowed(false);
+            AddArg("doubleList", 0, "doubleList", &m_doubleList)
+                .SetDuplicateValuesAllowed(false);
+            AddArg("datasetListNoAutoOpen", 0, "datasetList", &m_datasetList)
+                .SetAutoOpenDataset(false)
+                .SetDuplicateValuesAllowed(false);
+            AddArg("datasetListAutoOpen", 0, "datasetList", &m_datasetList)
+                .SetDuplicateValuesAllowed(false);
+        }
+    };
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments(
+            {"--strListDuplicatesAllowed=foo,bar,foo"}));
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"--strList=foo,bar"}));
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--strList=foo,bar,foo"}));
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "'strList' must be a list of unique values.");
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"--intList=2,1"}));
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--intList=1,2,1"}));
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "'intList' must be a list of unique values.");
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"--doubleList=2,nan,1"}));
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        EXPECT_FALSE(
+            alg.ParseCommandLineArguments({"--doubleList=nan,2,nan,1"}));
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "'doubleList' must be a list of unique values.");
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        EXPECT_FALSE(alg.ParseCommandLineArguments({"--doubleList=1,2,1"}));
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "'doubleList' must be a list of unique values.");
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(
+            alg.ParseCommandLineArguments({"--datasetListNoAutoOpen=foo,bar"}));
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        EXPECT_FALSE(alg.ParseCommandLineArguments(
+            {"--datasetListNoAutoOpen=foo,bar,foo"}));
+        EXPECT_STREQ(
+            CPLGetLastErrorMsg(),
+            "'datasetListNoAutoOpen' must be a list of unique values.");
+    }
+
+    {
+        auto poDS1 = std::unique_ptr<GDALDataset>(
+            GetGDALDriverManager()->GetDriverByName("MEM")->Create(
+                "", 1, 1, 1, GDT_Byte, nullptr));
+        auto poDS2 = std::unique_ptr<GDALDataset>(
+            GetGDALDriverManager()->GetDriverByName("MEM")->Create(
+                "", 1, 1, 1, GDT_Byte, nullptr));
+        std::vector<GDALArgDatasetValue> values;
+        values.emplace_back(poDS1.get());
+        values.emplace_back(poDS2.get());
+        MyAlgorithm alg;
+        alg.GetArg("datasetListAutoOpen")->Set(std::move(values));
+        EXPECT_TRUE(alg.ValidateArguments());
+    }
+
+    {
+        auto poDS1 = std::unique_ptr<GDALDataset>(
+            GetGDALDriverManager()->GetDriverByName("MEM")->Create(
+                "", 1, 1, 1, GDT_Byte, nullptr));
+        std::vector<GDALArgDatasetValue> values;
+        values.emplace_back(poDS1.get());
+        values.emplace_back(poDS1.get());
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        alg.GetArg("datasetListAutoOpen")->Set(std::move(values));
+        EXPECT_FALSE(alg.ValidateArguments());
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "'datasetListAutoOpen' must be a list of unique values.");
+    }
+
+    {
+        auto poDS1 = std::unique_ptr<GDALDataset>(
+            GDALDataset::Open(GCORE_DATA_DIR "byte.tif"));
+        auto poDS2 = std::unique_ptr<GDALDataset>(
+            GDALDataset::Open(GCORE_DATA_DIR "uint16.tif"));
+        std::vector<GDALArgDatasetValue> values;
+        values.emplace_back(poDS1.get());
+        values.emplace_back(poDS2.get());
+        MyAlgorithm alg;
+        alg.GetArg("datasetListAutoOpen")->Set(std::move(values));
+        EXPECT_TRUE(alg.ValidateArguments());
+    }
+
+    {
+        auto poDS1 = std::unique_ptr<GDALDataset>(
+            GDALDataset::Open(GCORE_DATA_DIR "byte.tif"));
+        auto poDS2 = std::unique_ptr<GDALDataset>(
+            GDALDataset::Open(GCORE_DATA_DIR "byte.tif"));
+        std::vector<GDALArgDatasetValue> values;
+        values.emplace_back(poDS1.get());
+        values.emplace_back(poDS2.get());
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        alg.GetArg("datasetListAutoOpen")->Set(std::move(values));
+        EXPECT_FALSE(alg.ValidateArguments());
+        EXPECT_STREQ(CPLGetLastErrorMsg(),
+                     "'datasetListAutoOpen' must be a list of unique values.");
+    }
+}
+
+TEST_F(test_gdal_algorithm, list_single_valued_dataset_followed_by_positional)
+{
+    // Scenario of https://github.com/OSGeo/gdal/issues/14358
+
+    class MyAlgorithm : public MyAlgorithmWithDummyRun
+    {
+      public:
+        std::vector<GDALArgDatasetValue> m_inputDataset{};
+        GDALArgDatasetValue m_outputDataset{};
+
+        MyAlgorithm()
+        {
+            AddInputDatasetArg(&m_inputDataset, GDAL_OF_RASTER, true)
+                .SetMaxCount(1)
+                .SetAutoOpenDataset(false);
+            AddOutputDatasetArg(&m_outputDataset, GDAL_OF_RASTER, true)
+                .SetDatasetInputFlags(GADV_NAME | GADV_OBJECT);
+        }
+    };
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments(
+            {"--input", "/vsimem/in.tif", "/vsimem/out.tif"}));
+        EXPECT_EQ(alg.m_inputDataset.size(), 1U);
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments(
+            {"--input=/vsimem/in.tif", "/vsimem/out.tif"}));
+        EXPECT_EQ(alg.m_inputDataset.size(), 1U);
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments(
+            {"/vsimem/in.tif", "/vsimem/out.tif"}));
+        EXPECT_EQ(alg.m_inputDataset.size(), 1U);
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments(
+            {"--input", "/vsimem/in.tif", "--output", "/vsimem/out.tif"}));
+        EXPECT_EQ(alg.m_inputDataset.size(), 1U);
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        EXPECT_FALSE(alg.ParseCommandLineArguments(
+            {"--input", "/vsimem/in.tif", "--input", "not_expected.tif",
+             "/vsimem/out.tif"}));
+        EXPECT_EQ(alg.m_inputDataset.size(), 1U);
+    }
+
+    {
+        MyAlgorithm alg;
+        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+        EXPECT_FALSE(
+            alg.ParseCommandLineArguments({"--input", "/vsimem/in.tif"}));
+        EXPECT_EQ(alg.m_inputDataset.size(), 1U);
+    }
+}
+
+TEST_F(test_gdal_algorithm, list_single_valued_str_followed_by_positional)
+{
+    // Scenario of https://github.com/OSGeo/gdal/issues/14358
+
+    class MyAlgorithm : public MyAlgorithmWithDummyRun
+    {
+      public:
+        std::vector<std::string> m_a{};
+        int m_b{};
+
+        MyAlgorithm()
+        {
+            AddArg("a", 0, "a", &m_a)
+                .SetPositional()
+                .SetRequired()
+                .SetMaxCount(1);
+            AddArg("b", 0, "b", &m_b).SetPositional().SetRequired();
+        }
+    };
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"--a", "str", "1"}));
+        EXPECT_EQ(alg.m_a.size(), 1U);
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"str", "1"}));
+        EXPECT_EQ(alg.m_a.size(), 1U);
+    }
+}
+
+TEST_F(test_gdal_algorithm, list_single_valued_int_followed_by_positional)
+{
+    // Scenario of https://github.com/OSGeo/gdal/issues/14358
+
+    class MyAlgorithm : public MyAlgorithmWithDummyRun
+    {
+      public:
+        std::vector<int> m_a{};
+        int m_b{};
+
+        MyAlgorithm()
+        {
+            AddArg("a", 0, "a", &m_a)
+                .SetPositional()
+                .SetRequired()
+                .SetMaxCount(1);
+            AddArg("b", 0, "b", &m_b).SetPositional().SetRequired();
+        }
+    };
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"--a", "2", "1"}));
+        EXPECT_EQ(alg.m_a.size(), 1U);
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"2", "1"}));
+        EXPECT_EQ(alg.m_a.size(), 1U);
+    }
+}
+
+TEST_F(test_gdal_algorithm, list_single_valued_real_followed_by_positional)
+{
+    // Scenario of https://github.com/OSGeo/gdal/issues/14358
+
+    class MyAlgorithm : public MyAlgorithmWithDummyRun
+    {
+      public:
+        std::vector<double> m_a{};
+        int m_b{};
+
+        MyAlgorithm()
+        {
+            AddArg("a", 0, "a", &m_a)
+                .SetPositional()
+                .SetRequired()
+                .SetMaxCount(1);
+            AddArg("b", 0, "b", &m_b).SetPositional().SetRequired();
+        }
+    };
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"--a", "2.5", "1"}));
+        EXPECT_EQ(alg.m_a.size(), 1U);
+    }
+
+    {
+        MyAlgorithm alg;
+        EXPECT_TRUE(alg.ParseCommandLineArguments({"2.5", "1"}));
+        EXPECT_EQ(alg.m_a.size(), 1U);
     }
 }
 

@@ -1,5 +1,7 @@
 .. _gdal_raster_reproject:
 
+.. program:: gdal_raster_reproject
+
 ================================================================================
 ``gdal raster reproject``
 ================================================================================
@@ -82,33 +84,15 @@ Program-Specific Options
 
     .. include:: options/srs_def_gdalwarp.rst
 
-    This must not be confused with :option:`--dst-crs` which is the target SRS of the output
+    This must not be confused with :option:`--output-crs` which is the target SRS of the output
     dataset. :option:`--bbox-crs` is a convenience e.g. when knowing the output coordinates in a
     geodetic long/lat SRS, but still wanting a result in a projected coordinate system.
-
-.. option:: -d, --dst-crs <SRC-CRS>
-
-    Set source spatial reference. If not specified the SRS found in the input
-    dataset will be used.
-
-    .. include:: options/srs_def_gdalwarp.rst
-
-.. option:: --dst-nodata <DSTNODATA>
-
-    Set nodata values for output bands (different values can be supplied for each band).
-    If more than one value is supplied all values should be quoted to keep them together
-    as a single operating system argument.  New files will be initialized to this
-    value and if possible the nodata value will be recorded in the output
-    file. Use a value of ``None`` to ensure that nodata is not defined.
-    If this argument is not used then nodata values will be copied from the source dataset.
-    Note that a number of output formats, including GeoTIFF, do not support
-    different per-band nodata values, but a single one for all bands.
 
 .. option:: --like <DATASET>
 
     Name of GDAL input dataset that serves as a template for default values of
     options :option:`--size`, :option:`--resolution`
-    :option:`--dst-crs` and :option:`--bbox`
+    :option:`--output-crs` and :option:`--bbox`
     Note that the pixel values will *not* be copied, and that spatial registration of the
     template dataset through mechanisms such as GCP, RPC or geolocation array is
     ignored.
@@ -127,7 +111,60 @@ Program-Specific Options
     Number of jobs to run at once.
     Default: number of CPUs detected.
 
-.. include:: gdal_options/warp_resampling.rst
+.. option:: --input-crs, -s <INPUT-CRS>
+
+    Set input spatial reference. If not specified the SRS found in the input
+    dataset will be used.
+
+    .. include:: options/srs_def_gdalwarp.rst
+
+.. option:: --input-nodata <NODATA>
+
+    Set nodata masking values for input bands (different values can be supplied
+    for each band). If more than one value is supplied all values should be quoted
+    to keep them together as a single operating system argument.
+    Masked values will not be used in interpolation (details given in :ref:`gdalwarp_nodata`)
+
+    Use a value of ``None`` to ignore intrinsic nodata settings on the source dataset.
+
+    When this option is set to a non-``None`` value, it causes the ``UNIFIED_SRC_NODATA``
+    warping option (see :cpp:member:`GDALWarpOptions::papszWarpOptions`) to be
+    set to ``YES``, if it is not explicitly set.
+
+    If ``--input-nodata`` is not explicitly set, but the source dataset has nodata values,
+    they will be taken into account, with ``UNIFIED_SRC_NODATA`` at ``PARTIAL``
+    by default.
+
+.. option:: --output-crs, -d, <OUTPUT-CRS>
+
+    Set output spatial reference. If not specified the SRS found in the input
+    dataset will be used.
+
+    .. include:: options/srs_def_gdalwarp.rst
+
+.. option:: --output-nodata <NODATA>
+
+    Set nodata values for output bands (different values can be supplied for each band).
+    If more than one value is supplied all values should be quoted to keep them together
+    as a single operating system argument.  New files will be initialized to this
+    value and if possible the nodata value will be recorded in the output
+    file. Use a value of ``None`` to ensure that nodata is not defined.
+    If this argument is not used then nodata values will be copied from the source dataset.
+    Note that a number of output formats, including GeoTIFF, do not support
+    different per-band nodata values, but a single one for all bands.
+
+.. option:: -r, --resampling <RESAMPLING>
+
+    .. include:: gdal_options/warp_resampling.rst
+
+    .. note::
+
+        When downsampling is performed (use of :option:`--resolution` or :option:`--size`), existing
+        overviews (either internal/implicit or external ones) on the source image
+        will be used by default by selecting the closest overview to the desired output
+        resolution.
+        The resampling method used to create those overviews is generally not the one you
+        specify through the :option:`-r` option.
 
 .. option:: --resolution <xres>,<yres>
 
@@ -149,30 +186,6 @@ Program-Specific Options
     the other dimension will be guessed from the computed resolution.
 
     Mutually exclusive with :option:`--resolution`.
-
-.. option:: -s, --src-crs <SRC-CRS>
-
-    Set source spatial reference. If not specified the SRS found in the input
-    dataset will be used.
-
-    .. include:: options/srs_def_gdalwarp.rst
-
-.. option:: --src-nodata <SRCNODATA>
-
-    Set nodata masking values for input bands (different values can be supplied
-    for each band). If more than one value is supplied all values should be quoted
-    to keep them together as a single operating system argument.
-    Masked values will not be used in interpolation (details given in :ref:`gdalwarp_nodata`)
-
-    Use a value of ``None`` to ignore intrinsic nodata settings on the source dataset.
-
-    When this option is set to a non-``None`` value, it causes the ``UNIFIED_SRC_NODATA``
-    warping option (see :cpp:member:`GDALWarpOptions::papszWarpOptions`) to be
-    set to ``YES``, if it is not explicitly set.
-
-    If ``--src-nodata`` is not explicitly set, but the source dataset has nodata values,
-    they will be taken into account, with ``UNIFIED_SRC_NODATA`` at ``PARTIAL``
-    by default.
 
 .. option:: --target-aligned-pixels
 
@@ -213,6 +226,7 @@ Standard Options
 
     .. include:: gdal_options/overwrite.rst
 
+    .. include:: gdal_options/quiet.rst
 
 Nodata / source validity mask handling
 --------------------------------------
@@ -220,7 +234,7 @@ Nodata / source validity mask handling
 Invalid values in source pixels, either identified through a nodata value
 metadata set on the source band, a mask band, an alpha band (for an alpha band,
 a value of 0 means invalid. Other values are used for blending values) or the use of
-:option:`--src-nodata` will not be used in interpolation.
+:option:`--input-nodata` will not be used in interpolation.
 The details of how it is taken into account depends on the resampling kernel:
 
 - for nearest resampling, for each target pixel, the coordinate of its center
@@ -319,6 +333,11 @@ below one for downsampling, and above one for upsampling.
 
 .. include:: gdal_cli_include/gdalg_raster_compatible.rst
 
+.. Return status code
+.. ------------------
+
+.. include:: return_code.rst
+
 Examples
 --------
 
@@ -327,4 +346,17 @@ Examples
 
    .. code-block:: bash
 
-        $ gdal raster reproject --dst-crs=EPSG:32632 in.tif out.tif --overwrite
+        $ gdal raster reproject --output-crs=EPSG:32632 in.tif out.tif --overwrite
+
+.. example::
+   :title: Converting a raster that uses an embedded CRS without a known identifier
+
+   In this example, the input file has an embedded CRS defined in WKT2 but without an associated identifier,
+   and it will be reprojected to the known `ESRI:54052 <https://spatialreference.org/ref/esri/54052/>`__ CRS identifier.
+
+   Using ``"PROFILE=BASELINE"`` creates a :term:`PAM` file that stores the CRS using the ``ESRI:54052`` identifier,
+   instead of embedding CRS information in GeoTIFF metadata tags. See :ref:`GTiff <raster.gtiff>` ``PROFILE``.
+
+   .. code-block:: bash
+
+        $ gdal raster reproject --creation-option "PROFILE=BASELINE" --output-crs=ESRI:54052 input.tif output.tif --overwrite

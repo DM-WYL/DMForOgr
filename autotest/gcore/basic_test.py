@@ -53,12 +53,10 @@ def test_basic_test_1():
 
 
 def test_basic_test_invalid_open_flag():
-    with pytest.raises(Exception, match="invalid value for GDALAccess"):
+    with pytest.raises(Exception, match="not a uint64 value"):
         gdal.Open("data/byte.tif", "invalid")
 
     assert gdal.OF_RASTER not in (gdal.GA_ReadOnly, gdal.GA_Update)
-    with pytest.raises(Exception, match="invalid value for GDALAccess"):
-        gdal.Open("data/byte.tif", gdal.OF_RASTER)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Incorrect platform")
@@ -66,7 +64,8 @@ def test_basic_test_strace_non_existing_file():
 
     python_exe = sys.executable
     cmd = 'strace -f %s -c "from osgeo import gdal; ' % python_exe + (
-        "gdal.DontUseExceptions(); gdal.OpenEx('non_existing_ds', gdal.OF_RASTER)" ' " '
+        "gdal.DontUseExceptions(); gdal.Open('non_existing_ds', gdal.OF_RASTER | gdal.OF_SILENT_ERROR)"
+        ' " '
     )
     try:
         _, err = gdaltest.runexternal_out_and_err(cmd, encoding="UTF-8")
@@ -176,11 +175,11 @@ def test_hint_s3():
         gdal.Open("s3://bucket/object")
 
     with pytest.raises(Exception):
-        gdal.Open("/vsis3/i_do_not_exist/at_all")
+        gdal.Open("/vsis3/i_do_not_exist/at_all.tif")
     assert "may help it to be recognized" not in gdal.GetLastErrorMsg()
 
     with pytest.raises(Exception):
-        gdal.Open("/vsis3_streaming/i_do_not_exist/at_all")
+        gdal.Open("/vsis3_streaming/i_do_not_exist/at_all.tif")
     assert "may help it to be recognized" not in gdal.GetLastErrorMsg()
 
 
@@ -194,11 +193,11 @@ def test_hint_gs():
         gdal.Open("gs://bucket/object")
 
     with pytest.raises(Exception):
-        gdal.Open("/vsigs/i_do_not_exist/at_all")
+        gdal.Open("/vsigs/i_do_not_exist/at_all.tif")
     assert "may help it to be recognized" not in gdal.GetLastErrorMsg()
 
     with pytest.raises(Exception):
-        gdal.Open("/vsigs_streaming/i_do_not_exist/at_all")
+        gdal.Open("/vsigs_streaming/i_do_not_exist/at_all.tif")
     assert "may help it to be recognized" not in gdal.GetLastErrorMsg()
 
 
@@ -212,11 +211,11 @@ def test_hint_az():
         gdal.Open("az://bucket/object")
 
     with pytest.raises(Exception):
-        gdal.Open("/vsiaz/i_do_not_exist/at_all")
+        gdal.Open("/vsiaz/i_do_not_exist/at_all.tif")
     assert "may help it to be recognized" not in gdal.GetLastErrorMsg()
 
     with pytest.raises(Exception):
-        gdal.Open("/vsiaz_streaming/i_do_not_exist/at_all")
+        gdal.Open("/vsiaz_streaming/i_do_not_exist/at_all.tif")
     assert "may help it to be recognized" not in gdal.GetLastErrorMsg()
 
 
@@ -263,7 +262,7 @@ def basic_test_7_internal():
 # Test gdal.VersionInfo('RELEASE_DATE') and gdal.VersionInfo('LICENSE')
 
 
-def test_basic_test_8():
+def test_basic_test_8(tmp_path):
 
     ret = gdal.VersionInfo("RELEASE_DATE")
     assert len(ret) == 8
@@ -283,13 +282,13 @@ def test_basic_test_8():
     if "USE_ONLY_EMBEDDED_RESOURCE_FILES=YES" not in gdal.VersionInfo("BUILD_INFO"):
         # Use a subprocess to avoid the cached license text
         env = os.environ.copy()
-        env["GDAL_DATA"] = "tmp"
-        with open("tmp/LICENSE.TXT", "wt") as f:
+        env["GDAL_DATA"] = str(tmp_path)
+        with open(tmp_path / "LICENSE.TXT", "wt") as f:
             f.write("fake_license")
         license_text = subprocess.check_output(
             [sys.executable, "basic_test_subprocess.py"], env=env
         ).decode("utf-8")
-        os.unlink("tmp/LICENSE.TXT")
+        os.unlink(tmp_path / "LICENSE.TXT")
         assert license_text.startswith("fake_license")
 
 
@@ -355,83 +354,84 @@ def test_basic_test_10():
 
 
 ###############################################################################
-# Test gdal.OpenEx()
+# Test gdal.Open() / gdal.OpenEx()
 
 
-def test_basic_test_11():
+@pytest.mark.parametrize("method", [gdal.Open, gdal.OpenEx])
+def test_basic_test_11(method):
 
-    ds = gdal.OpenEx("data/byte.tif")
+    ds = method("data/byte.tif")
     assert ds is not None
 
-    ds = gdal.OpenEx("data/byte.tif", gdal.OF_RASTER)
+    ds = method("data/byte.tif", gdal.OF_RASTER)
     assert ds is not None
 
-    ds = gdal.OpenEx("data/byte.tif", gdal.OF_VECTOR)
+    ds = method("data/byte.tif", gdal.OF_VECTOR)
     assert ds is None
 
-    ds = gdal.OpenEx("data/byte.tif", gdal.OF_RASTER | gdal.OF_VECTOR)
+    ds = method("data/byte.tif", gdal.OF_RASTER | gdal.OF_VECTOR)
     assert ds is not None
 
-    ds = gdal.OpenEx("data/byte.tif", gdal.OF_ALL)
+    ds = method("data/byte.tif", gdal.OF_ALL)
     assert ds is not None
 
-    ds = gdal.OpenEx("data/byte.tif", gdal.OF_UPDATE)
+    ds = method("data/byte.tif", gdal.OF_UPDATE)
     assert ds is not None
 
-    ds = gdal.OpenEx(
+    ds = method(
         "data/byte.tif",
         gdal.OF_RASTER | gdal.OF_VECTOR | gdal.OF_UPDATE | gdal.OF_VERBOSE_ERROR,
     )
     assert ds is not None
 
-    ds = gdal.OpenEx("data/byte.tif", allowed_drivers=[])
+    ds = method("data/byte.tif", allowed_drivers=[])
     assert ds is not None
 
-    ds = gdal.OpenEx("data/byte.tif", allowed_drivers=["GTiff"])
+    ds = method("data/byte.tif", allowed_drivers=["GTiff"])
     assert ds is not None
 
-    ds = gdal.OpenEx("data/byte.tif", allowed_drivers=["PNG"])
+    ds = method("data/byte.tif", allowed_drivers=["PNG"])
     assert ds is None
 
     with gdal.quiet_errors():
-        ds = gdal.OpenEx("data/byte.tif", open_options=["FOO"])
+        ds = method("data/byte.tif", open_options=["FOO"])
     assert ds is not None
 
-    ar_ds = [gdal.OpenEx("data/byte.tif", gdal.OF_SHARED) for _ in range(1024)]
+    ar_ds = [method("data/byte.tif", gdal.OF_SHARED) for _ in range(1024)]
     assert ar_ds[1023] is not None
     ar_ds = None
 
-    ds = gdal.OpenEx("../ogr/data/poly.shp", gdal.OF_RASTER)
+    ds = method("../ogr/data/poly.shp", gdal.OF_RASTER)
     assert ds is None
 
-    ds = gdal.OpenEx("../ogr/data/poly.shp", gdal.OF_VECTOR)
+    ds = method("../ogr/data/poly.shp", gdal.OF_VECTOR)
     assert ds is not None
     assert ds.GetLayerCount() == 1
     assert ds.GetLayer(0) is not None
     ds.GetLayer(0).GetMetadata()
 
-    ds = gdal.OpenEx("../ogr/data/poly.shp", allowed_drivers=["ESRI Shapefile"])
+    ds = method("../ogr/data/poly.shp", allowed_drivers=["ESRI Shapefile"])
     assert ds is not None
 
-    ds = gdal.OpenEx("../ogr/data/poly.shp", gdal.OF_RASTER | gdal.OF_VECTOR)
+    ds = method("../ogr/data/poly.shp", gdal.OF_RASTER | gdal.OF_VECTOR)
     assert ds is not None
 
-    ds = gdal.OpenEx("non existing")
+    ds = method("non existing", gdal.OF_SILENT_ERROR)
     assert ds is None and gdal.GetLastErrorMsg() == ""
 
     with gdal.quiet_errors():
-        ds = gdal.OpenEx("non existing", gdal.OF_VERBOSE_ERROR)
+        ds = method("non existing", gdal.OF_VERBOSE_ERROR)
     assert ds is None and gdal.GetLastErrorMsg() != ""
 
     with gdal.ExceptionMgr(useExceptions=True):
         assert gdal.GetUseExceptions()
         with pytest.raises(Exception):
-            gdal.OpenEx("non existing")
+            method("non existing")
 
     try:
         with gdal.ExceptionMgr(useExceptions=True):
             try:
-                gdal.OpenEx("non existing")
+                method("non existing")
             except Exception:
                 pass
     except Exception:
@@ -439,10 +439,10 @@ def test_basic_test_11():
 
     with gdal.ExceptionMgr(useExceptions=True):
         try:
-            gdal.OpenEx("non existing")
+            method("non existing")
         except Exception:
             pass
-        gdal.Open("data/byte.tif")
+        method("data/byte.tif")
 
 
 ###############################################################################
@@ -637,13 +637,13 @@ def test_basic_test_15():
 def test_basic_test_16():
 
     gdal.ErrorReset()
-    gdal.OpenEx("data/byte.tif", open_options=["@UNRECOGNIZED=FOO"])
+    gdal.Open("data/byte.tif", open_options=["@UNRECOGNIZED=FOO"])
     assert gdal.GetLastErrorMsg() == ""
 
     gdal.ErrorReset()
     gdal.Translate("/vsimem/temp.tif", "data/byte.tif", options="-co BLOCKYSIZE=10")
     with gdal.quiet_errors():
-        gdal.OpenEx(
+        gdal.Open(
             "/vsimem/temp.tif", gdal.OF_UPDATE, open_options=["@NUM_THREADS=INVALID"]
         )
     gdal.Unlink("/vsimem/temp.tif")
@@ -654,7 +654,7 @@ def test_basic_dict_open_options():
 
     ds1 = gdal.Open("data/byte.tif")
 
-    ds2 = gdal.OpenEx("data/byte.tif", open_options={"GEOREF_SOURCES": "TABFILE"})
+    ds2 = gdal.Open("data/byte.tif", open_options={"GEOREF_SOURCES": "TABFILE"})
 
     assert ds1.GetGeoTransform() != ds2.GetGeoTransform()
 
@@ -846,10 +846,8 @@ def test_gdal_EscapeString():
     assert gdal.EscapeString("a\rb", gdal.CPLES_CSV) == '"a\rb"'
 
 
+@pytest.mark.require_32bit()
 def test_gdal_EscapeString_errors():
-
-    if sys.maxsize > 2**32:
-        pytest.skip("Test not available on 64 bit")
 
     try:
         # Allocation will be < 4 GB, but will fail being > 2 GB
@@ -990,7 +988,7 @@ def test_band_use_after_dataset_close_2():
 
 
 def test_layer_use_after_dataset_close_1():
-    with gdal.OpenEx("../ogr/data/poly.shp") as ds:
+    with gdal.Open("../ogr/data/poly.shp") as ds:
         lyr = ds.GetLayer(0)
 
     # Make sure ds.__exit__() has invalidated "lyr" so we don't crash here
@@ -999,7 +997,7 @@ def test_layer_use_after_dataset_close_1():
 
 
 def test_layer_use_after_dataset_close_2():
-    ds = gdal.OpenEx("../ogr/data/poly.shp")
+    ds = gdal.Open("../ogr/data/poly.shp")
     lyr = ds.GetLayerByName("poly")
 
     del ds
@@ -1029,6 +1027,60 @@ def test_ovr_band_use_after_dataset_close():
 
     with pytest.raises(Exception):
         ovr.Checksum()
+
+
+def test_sample_ovr_band_use_after_dataset_close():
+    with gdal.Open("data/byte_with_ovr.tif") as ds:
+        ovr = ds.GetRasterBand(1).GetSampleOverview(0)
+
+    # Make sure ds.__exit__() invalidation has propagated to sample overviews
+
+    with pytest.raises(
+        Exception,
+        match=r"in method 'Band_Checksum', argument 1 of type 'GDALRasterBandShadow \*'",
+    ):
+        ovr.Checksum()
+
+
+@pytest.mark.require_driver("HFA")
+def test_rat_use_after_dataset_close():
+    with gdal.Open("data/rat.img") as ds:
+        rat = ds.GetRasterBand(1).GetDefaultRAT()
+
+    # Make sure ds.__exit__() invalidation has propagated to the RAT
+
+    with pytest.raises(
+        Exception,
+        match=r"in method 'RasterAttributeTable_GetRowCount', argument 1 of type 'GDALRasterAttributeTableShadow \*'",
+    ):
+        rat.GetRowCount()
+
+
+@pytest.mark.require_driver("BMP")
+def test_color_table_use_after_dataset_close():
+    with gdal.Open("data/8bit_pal.bmp") as ds:
+        ct = ds.GetRasterBand(1).GetRasterColorTable()
+
+    # Make sure ds.__exit__() invalidation has propagated to the color table
+
+    with pytest.raises(
+        Exception,
+        match=r"in method 'ColorTable_GetCount', argument 1 of type 'GDALColorTableShadow \*'",
+    ):
+        ct.GetCount()
+
+
+def test_band_dataset_use_after_dataset_close():
+    with gdal.Open("data/byte.tif") as ds:
+        band_ds = ds.GetRasterBand(1).GetDataset()
+
+    # Make sure ds.__exit__() invalidation has propagated to Band.GetDataset()
+
+    with pytest.raises(
+        Exception,
+        match=r"in method 'Dataset_RasterXSize_get', argument 1 of type 'GDALDatasetShadow \*'",
+    ):
+        assert band_ds.RasterXSize
 
 
 @pytest.mark.slow()
@@ -1102,6 +1154,7 @@ def test_ComputeMinMaxLocation():
         and ret.maxX == 2
         and ret.maxY == 18
     )
+    assert ret == (74, 255, 9, 17, 2, 18)
 
 
 @pytest.mark.parametrize(
@@ -1163,6 +1216,17 @@ def test_basic_test_create_copy_band():
 
     out_ds = mem_driver.CreateCopy("", src_ds.GetRasterBand(1))
     assert out_ds.GetRasterBand(1).Checksum() == 1
+
+
+def test_basic_test_create_copy_band_of_multiband_dataset():
+    mem_driver = gdal.GetDriverByName("MEM")
+    src_ds = mem_driver.Create("", 1, 1, 3)
+    for i in range(3):
+        src_ds.GetRasterBand(i + 1).Fill(i + 1)
+
+    out_ds = mem_driver.CreateCopy("", src_ds.GetRasterBand(2))
+    assert out_ds.RasterCount == 1
+    assert out_ds.GetRasterBand(1).Checksum() == 2
 
 
 def test_basic_window_type():
@@ -1299,7 +1363,7 @@ def test_basic_GetDataTypeByName():
 def test_basic_exclude_driver_at_open_time():
 
     if gdal.GetDriverByName("LIBERTIFF"):
-        ds = gdal.OpenEx(
+        ds = gdal.Open(
             "data/gtiff/non_square_pixels.tif",
             gdal.OF_RASTER,
             allowed_drivers=["-GTiff", "-idonotexist"],
@@ -1307,7 +1371,7 @@ def test_basic_exclude_driver_at_open_time():
         assert ds.GetDriver().GetDescription() == "LIBERTIFF"
 
     with pytest.raises(Exception, match="not recognized"):
-        gdal.OpenEx(
+        gdal.Open(
             "data/gtiff/non_square_pixels.tif",
             gdal.OF_RASTER | gdal.OF_VERBOSE_ERROR,
             allowed_drivers=["-GTiff", "-LIBERTIFF"],
@@ -1319,7 +1383,7 @@ def test_basic_config_option_GDAL_CACHEMAX():
 
     with pytest.raises(
         Exception,
-        match="Setting GDAL_CACHEMAX has process-wide visibility, and is thus incompatible of the thread_local=True argument of gdal.config_option",
+        match="Setting GDAL_CACHEMAX has process-wide visibility, and is thus incompatible with the thread_local=True argument of gdal.config_option",
     ):
         with gdal.config_option("GDAL_CACHEMAX", 1):
             pass
@@ -1331,7 +1395,19 @@ def test_basic_config_option_GDAL_CACHEMAX():
 
     with pytest.raises(
         Exception,
-        match="Setting GDAL_CACHEMAX has process-wide visibility, and is thus incompatible of the thread_local=True argument of gdal.config_options",
+        match="Setting GDAL_CACHEMAX has process-wide visibility, and is thus incompatible with the thread_local=True argument of gdal.config_options",
     ):
         with gdal.config_options({"GDAL_CACHEMAX": 1}):
             pass
+
+
+@gdaltest.enable_exceptions()
+def test_basic_config_option_null_override():
+
+    os.putenv("MY_ENV_VAR_GDAL_TEST", "123")
+
+    with gdal.config_option("MY_ENV_VAR_GDAL_TEST", None):
+        assert gdal.GetConfigOption("MY_ENV_VAR_GDAL_TEST") is None
+
+    with gdal.config_option("MY_ENV_VAR_GDAL_TEST", None, thread_local=False):
+        assert gdal.GetConfigOption("MY_ENV_VAR_GDAL_TEST") is None

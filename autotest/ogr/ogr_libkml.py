@@ -439,12 +439,16 @@ def test_ogr_libkml_write_kmz_use_doc_off(tmp_vsimem):
 
 
 def test_ogr_libkml_write_kmz_simulate_cloud(tmp_vsimem):
-    with gdal.config_option("CPL_VSIL_USE_TEMP_FILE_FOR_RANDOM_WRITE", "FORCED"):
+    with gdal.config_options(
+        {"CPL_VSIL_USE_TEMP_FILE_FOR_RANDOM_WRITE": "FORCED", "CPL_TMPDIR": tmp_vsimem}
+    ):
         ogr_libkml_write(tmp_vsimem / "test_ogr_libkml_write_kmz_simulate_cloud.kmz")
 
     ogr_libkml_check_write(tmp_vsimem / "test_ogr_libkml_write_kmz_simulate_cloud.kmz")
 
-    with gdal.config_option("CPL_VSIL_USE_TEMP_FILE_FOR_RANDOM_WRITE", "FORCED"):
+    with gdal.config_options(
+        {"CPL_VSIL_USE_TEMP_FILE_FOR_RANDOM_WRITE": "FORCED", "CPL_TMPDIR": tmp_vsimem}
+    ):
         with pytest.raises(Exception):
             ogr_libkml_write("/i_do/not/exist.kmz")
 
@@ -1871,7 +1875,7 @@ def test_ogr_libkml_write_folder(tmp_vsimem):
 
 
 ###############################################################################
-# Test writing datasource and layer container propreties
+# Test writing datasource and layer container properties
 
 
 def test_ogr_libkml_write_container_properties(tmp_vsimem):
@@ -2144,7 +2148,7 @@ def test_ogr_libkml_gx_track_without_when():
 
 
 ###############################################################################
-# Test writing a layer name stating with a underscore
+# Test writing a layer name starting with a underscore
 
 
 def test_ogr_libkml_write_layer_name_underscore(tmp_vsimem):
@@ -2290,19 +2294,19 @@ def test_ogr_libkml_update_delete_existing_kml(tmp_vsimem, custom_id):
         f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (3 4)"))
         lyr.CreateFeature(f)
 
-    with gdal.OpenEx(filename, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+    with gdal.Open(filename, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
         lyr = ds.GetLayer(0)
         assert lyr.TestCapability(ogr.OLCRandomWrite) == 1
         assert lyr.TestCapability(ogr.OLCDeleteFeature) == 1
         with pytest.raises(Exception, match="Non existing feature"):
             lyr.DeleteFeature(0)
 
-    with gdal.OpenEx(filename, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+    with gdal.Open(filename, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
         lyr = ds.GetLayer(0)
         with pytest.raises(Exception, match="Non existing feature"):
             lyr.DeleteFeature(3)
 
-    with gdal.OpenEx(filename, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+    with gdal.Open(filename, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
         lyr = ds.GetLayer(0)
         lyr.DeleteFeature(1)
         assert lyr.GetFeatureCount() == 1
@@ -2315,7 +2319,7 @@ def test_ogr_libkml_update_delete_existing_kml(tmp_vsimem, custom_id):
         f["name"] = "name2_updated"
         lyr.SetFeature(f)
 
-    with gdal.OpenEx(filename, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+    with gdal.Open(filename, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
         lyr = ds.GetLayer(0)
         f = lyr.GetNextFeature()
         if custom_id:
@@ -2334,7 +2338,7 @@ def test_ogr_libkml_update_delete_existing_kml(tmp_vsimem, custom_id):
 
 def ogr_libkml_non_editable():
 
-    with gdal.OpenEx("data/kml/placemark.kml", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+    with gdal.Open("data/kml/placemark.kml", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
         lyr = ds.GetLayer(0)
         assert lyr.TestCapability(ogr.OLCRandomWrite) == 0
         assert lyr.TestCapability(ogr.OLCDeleteFeature) == 0
@@ -2356,7 +2360,7 @@ def test_ogr_libkml_create_field_id_integer(tmp_vsimem):
         f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (1 2)"))
         lyr.CreateFeature(f)
 
-    with gdal.OpenEx(filename, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+    with gdal.Open(filename, gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
         lyr = ds.GetLayer(0)
         f = lyr.GetNextFeature()
         assert f["id"] == "test.1"
@@ -2383,7 +2387,7 @@ def test_ogr_libkml_create_field_bool(tmp_vsimem):
         f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (1 2)"))
         lyr.CreateFeature(f)
 
-    with gdal.OpenEx(filename, gdal.OF_VECTOR) as ds:
+    with gdal.Open(filename, gdal.OF_VECTOR) as ds:
         lyr = ds.GetLayer(0)
         idx = lyr.GetLayerDefn().GetFieldIndex("b")
         fld_defn = lyr.GetLayerDefn().GetFieldDefn(idx)
@@ -2416,3 +2420,33 @@ def test_ogr_libkml_read_simple_field_ID():
     f = lyr.GetNextFeature()
     assert f["id"] == "test.1"
     assert f["ID2"] == 32
+
+
+###############################################################################
+# Test updating existing datasource
+
+
+@pytest.mark.parametrize("filename", ["out_dir", "out.kml", "out.kmz"])
+def test_ogr_libkml_update(tmp_vsimem, filename):
+
+    ds = ogr.GetDriverByName("LIBKML").CreateDataSource(tmp_vsimem / filename)
+    lyr = ds.CreateLayer("test")
+    f = ogr.Feature(lyr.GetLayerDefn())
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (1 2 0)"))
+    lyr.CreateFeature(f)
+    ds = None
+
+    ds = ogr.Open(tmp_vsimem / filename, update=True)
+    lyr = ds.GetLayer(0)
+    f = lyr.GetNextFeature()
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (3 4 0)"))
+    lyr.SetFeature(f)
+    ds = None
+
+    assert gdal.VSIStatL(tmp_vsimem / (filename + ".bak")) is None
+    assert gdal.VSIStatL(tmp_vsimem / (filename + ".tmp")) is None
+
+    ds = ogr.Open(tmp_vsimem / filename)
+    lyr = ds.GetLayer(0)
+    f = lyr.GetNextFeature()
+    assert f.GetGeometryRef().ExportToWkt() == "POINT (3 4 0)"

@@ -78,9 +78,9 @@ VRTDataset::VRTDataset(int nXSize, int nYSize, int nBlockXSize, int nBlockYSize)
 VRTDatasetH CPL_STDCALL VRTCreate(int nXSize, int nYSize)
 
 {
-    auto poDS = new VRTDataset(nXSize, nYSize);
+    auto poDS = std::make_unique<VRTDataset>(nXSize, nYSize);
     poDS->eAccess = GA_Update;
-    return poDS;
+    return poDS.release();
 }
 
 /*! @cond Doxygen_Suppress */
@@ -288,7 +288,7 @@ CPLXMLNode *VRTDataset::SerializeToXML(const char *pszVRTPathIn)
         for (size_t i = 0; i < mapping.size(); ++i)
         {
             if (!osMapping.empty())
-                osMapping += ",";
+                osMapping += ',';
             osMapping += CPLSPrintf("%d", mapping[i]);
         }
         CPLAddXMLAttributeAndValue(psSRSNode, "dataAxisToSRSAxisMapping",
@@ -297,7 +297,7 @@ CPLXMLNode *VRTDataset::SerializeToXML(const char *pszVRTPathIn)
         if (dfCoordinateEpoch > 0)
         {
             std::string osCoordinateEpoch = CPLSPrintf("%f", dfCoordinateEpoch);
-            if (osCoordinateEpoch.find('.') != std::string::npos)
+            if (cpl::contains(osCoordinateEpoch, '.'))
             {
                 while (osCoordinateEpoch.back() == '0')
                     osCoordinateEpoch.pop_back();
@@ -386,7 +386,7 @@ CPLXMLNode *VRTDataset::SerializeToXML(const char *pszVRTPathIn)
         for (int nOvFactor : m_anOverviewFactors)
         {
             if (!osOverviewList.empty())
-                osOverviewList += " ";
+                osOverviewList += ' ';
             osOverviewList += CPLSPrintf("%d", nOvFactor);
         }
         CPLXMLNode *psOverviewList = CPLCreateXMLElementAndValue(
@@ -517,7 +517,7 @@ CPLErr VRTDataset::XMLInit(const CPLXMLNode *psTree, const char *pszVRTPathIn)
     const CPLXMLNode *psSRSNode = CPLGetXMLNode(psTree, "SRS");
     if (psSRSNode)
     {
-        m_poSRS.reset(new OGRSpatialReference());
+        m_poSRS = OGRSpatialReferenceRefCountedPtr::makeInstance();
         m_poSRS->SetFromUserInput(
             CPLGetXMLValue(psSRSNode, nullptr, ""),
             OGRSpatialReference::SET_FROM_USER_INPUT_LIMITATIONS_get());
@@ -569,7 +569,7 @@ CPLErr VRTDataset::XMLInit(const CPLXMLNode *psTree, const char *pszVRTPathIn)
     {
         OGRSpatialReference *poSRS = nullptr;
         GDALDeserializeGCPListFromXML(psGCPList, m_asGCPs, &poSRS);
-        m_poGCP_SRS.reset(poSRS);
+        m_poGCP_SRS.reset(poSRS, /* add_ref = */ false);
     }
 
     /* -------------------------------------------------------------------- */
@@ -719,7 +719,7 @@ CPLErr VRTDataset::SetGCPs(int nGCPCountIn, const GDAL_GCP *pasGCPListIn,
                            const OGRSpatialReference *poGCP_SRS)
 
 {
-    m_poGCP_SRS.reset(poGCP_SRS ? poGCP_SRS->Clone() : nullptr);
+    m_poGCP_SRS = OGRSpatialReferenceRefCountedPtr::makeClone(poGCP_SRS);
     m_asGCPs = gdal::GCP::fromC(pasGCPListIn, nGCPCountIn);
 
     SetNeedsFlush();
@@ -734,7 +734,7 @@ CPLErr VRTDataset::SetGCPs(int nGCPCountIn, const GDAL_GCP *pasGCPListIn,
 CPLErr VRTDataset::SetSpatialRef(const OGRSpatialReference *poSRS)
 
 {
-    m_poSRS.reset(poSRS ? poSRS->Clone() : nullptr);
+    m_poSRS = OGRSpatialReferenceRefCountedPtr::makeClone(poSRS);
 
     SetNeedsFlush();
 
@@ -1061,7 +1061,7 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
         if (!pszKey)
         {
             CPLError(CE_Failure, CPLE_NotSupported,
-                     "Invalid option specification: %s\n"
+                     "Invalid option specification: %s "
                      "must be in the form 'key=value'",
                      pszValue);
             return nullptr;
@@ -1125,8 +1125,30 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
                          "Invalid transpose option: %s", pszValue);
                 return nullptr;
             }
-            int index_x = atoi(aosTransposeIndex[0]);
-            int index_y = atoi(aosTransposeIndex[1]);
+
+            int index_x;
+            if (const auto oVal = cpl::strict_parse<int>(aosTransposeIndex[0]))
+            {
+                index_x = oVal.value();
+            }
+            else
+            {
+                CPLError(CE_Failure, CPLE_AppDefined,
+                         "Invalid transpose index: %s", aosTransposeIndex[0]);
+                return nullptr;
+            }
+
+            int index_y;
+            if (const auto oVal = cpl::strict_parse<int>(aosTransposeIndex[1]))
+            {
+                index_y = oVal.value();
+            }
+            else
+            {
+                CPLError(CE_Failure, CPLE_AppDefined,
+                         "Invalid transpose index: %s", aosTransposeIndex[1]);
+                return nullptr;
+            }
 
             auto poMDimDS = std::unique_ptr<GDALDataset>(
                 GDALDataset::Open(osFilename, GDAL_OF_MULTIDIM_RASTER));
@@ -1173,7 +1195,8 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
                          "'sd'");
                 return nullptr;
             }
-            CSLConstList papszSubdatasets = poSrcDS->GetMetadata("SUBDATASETS");
+            CSLConstList papszSubdatasets =
+                poSrcDS->GetMetadata(GDAL_MDD_SUBDATASETS);
             int nSubdatasets = CSLCount(papszSubdatasets);
 
             if (nSubdatasets > 0)
@@ -1219,7 +1242,7 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
                 if (!bFound)
                 {
                     CPLError(CE_Failure, CPLE_IllegalArg,
-                             "'sd_name' option should be be a valid "
+                             "'sd_name' option should be a valid "
                              "subdataset component name");
                     return nullptr;
                 }
@@ -1242,7 +1265,8 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
                          "'sd_name'");
                 return nullptr;
             }
-            CSLConstList papszSubdatasets = poSrcDS->GetMetadata("SUBDATASETS");
+            CSLConstList papszSubdatasets =
+                poSrcDS->GetMetadata(GDAL_MDD_SUBDATASETS);
             int nSubdatasets = CSLCount(papszSubdatasets);
 
             if (nSubdatasets > 0)
@@ -1299,12 +1323,8 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
                 return nullptr;
             }
 
-            // Convert using CPLStrtod to handle scientific notation (e.g., 1e0)
-            // and detect non-numeric values via endPtr
-            char *pszEnd = nullptr;
-            const double dfBlockXOff = CPLStrtod(aosBlockParams[0], &pszEnd);
-            if (pszEnd == aosBlockParams[0] || *pszEnd != '\0' ||
-                dfBlockXOff < 0 || dfBlockXOff != static_cast<int>(dfBlockXOff))
+            nBlockXOff = cpl::strict_parse<int>(aosBlockParams[0]).value_or(-1);
+            if (nBlockXOff < 0)
             {
                 CPLError(CE_Failure, CPLE_IllegalArg,
                          "Invalid block option: nXBlockOff '%s' is not a valid "
@@ -1313,10 +1333,8 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
                 return nullptr;
             }
 
-            pszEnd = nullptr;
-            const double dfBlockYOff = CPLStrtod(aosBlockParams[1], &pszEnd);
-            if (pszEnd == aosBlockParams[1] || *pszEnd != '\0' ||
-                dfBlockYOff < 0 || dfBlockYOff != static_cast<int>(dfBlockYOff))
+            nBlockYOff = cpl::strict_parse<int>(aosBlockParams[1]).value_or(-1);
+            if (nBlockYOff < 0)
             {
                 CPLError(CE_Failure, CPLE_IllegalArg,
                          "Invalid block option: nYBlockOff '%s' is not a valid "
@@ -1325,8 +1343,6 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
                 return nullptr;
             }
 
-            nBlockXOff = static_cast<int>(dfBlockXOff);
-            nBlockYOff = static_cast<int>(dfBlockYOff);
             bFoundBlock = true;
         }
     }
@@ -1528,9 +1544,20 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
             }
 
             // -scale because scale=true or scale=min,max or scale=min,max,dstmin,dstmax
-            if (aosScaleParams.size() == 1 && CPLTestBool(aosScaleParams[0]))
+            if (aosScaleParams.size() == 1)
             {
-                argv.AddString(CPLSPrintf("-%s", pszKey));
+                const auto oScaleVal =
+                    cpl::strict_parse<bool>(aosScaleParams[0]);
+                if (!oScaleVal)
+                {
+                    CPLError(CE_Failure, CPLE_AppDefined,
+                             "Invalid value of scale: %s", aosScaleParams[0]);
+                    return nullptr;
+                }
+                if (oScaleVal.value())
+                {
+                    argv.AddString(CPLSPrintf("-%s", pszKey));
+                }
             }
             // add remaining params (length 2 or 4)
             if (aosScaleParams.size() > 1)
@@ -1679,7 +1706,14 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
         }
         else if (EQUAL(pszKey, "unscale"))
         {
-            if (CPLTestBool(pszValue))
+            const auto oVal = cpl::strict_parse<bool>(pszValue);
+            if (!oVal.has_value())
+            {
+                CPLError(CE_Failure, CPLE_AppDefined,
+                         "Invalid value for unscale: %s", pszValue);
+                return nullptr;
+            }
+            if (oVal.value())
             {
                 argv.AddString("-unscale");
             }
@@ -1691,21 +1725,42 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
         }
         else if (EQUAL(pszKey, "nogcp"))
         {
-            if (CPLTestBool(pszValue))
+            const auto oVal = cpl::strict_parse<bool>(pszValue);
+            if (!oVal.has_value())
+            {
+                CPLError(CE_Failure, CPLE_AppDefined,
+                         "Invalid value for nogcp: %s", pszValue);
+                return nullptr;
+            }
+            if (oVal.value())
             {
                 argv.AddString("-nogcp");
             }
         }
         else if (EQUAL(pszKey, "epo"))
         {
-            if (CPLTestBool(pszValue))
+            const auto oVal = cpl::strict_parse<bool>(pszValue);
+            if (!oVal.has_value())
+            {
+                CPLError(CE_Failure, CPLE_AppDefined,
+                         "Invalid value for epo: %s", pszValue);
+                return nullptr;
+            }
+            if (oVal.value())
             {
                 argv.AddString("-epo");
             }
         }
         else if (EQUAL(pszKey, "eco"))
         {
-            if (CPLTestBool(pszValue))
+            const auto oVal = cpl::strict_parse<bool>(pszValue);
+            if (!oVal.has_value())
+            {
+                CPLError(CE_Failure, CPLE_AppDefined,
+                         "Invalid value for eco: %s", pszValue);
+                return nullptr;
+            }
+            if (oVal.value())
             {
                 argv.AddString("-eco");
             }
@@ -1730,8 +1785,8 @@ GDALDataset *VRTDataset::OpenVRTProtocol(const char *pszSpec)
     // Situation where we open a http://.jp2 file with the JP2OpenJPEG driver
     // through the HTTP driver, which returns a /vsimem/ file
     const bool bPatchSourceFilename =
-        (STARTS_WITH(osFilename.c_str(), "http://") ||
-         STARTS_WITH(osFilename.c_str(), "https://")) &&
+        (cpl::starts_with(osFilename, "http://") ||
+         cpl::starts_with(osFilename, "https://")) &&
         osFilename != poSrcDS->GetDescription();
 
     poSrcDS.reset();
@@ -2635,8 +2690,7 @@ CPLErr VRTDataset::IRasterIO(GDALRWFlag eRWFlag, int nXOff, int nYOff,
         }
     }
 
-    bool bLocalCompatibleForDatasetIO =
-        CPL_TO_BOOL(CheckCompatibleForDatasetIO());
+    bool bLocalCompatibleForDatasetIO = CheckCompatibleForDatasetIO();
     if (bLocalCompatibleForDatasetIO && eRWFlag == GF_Read &&
         (nBufXSize < nXSize || nBufYSize < nYSize) && m_apoOverviews.empty())
     {
@@ -3012,12 +3066,12 @@ void VRTDataset::BuildVirtualOverviews()
 
     for (int j = 0; j < nOverviews; j++)
     {
-        auto poOvrBand = poFirstBand->GetOverview(j);
-        if (!poOvrBand)
+        auto poSrcOvrBand = poFirstBand->GetOverview(j);
+        if (!poSrcOvrBand)
             return;
-        const double dfXRatio = static_cast<double>(poOvrBand->GetXSize()) /
+        const double dfXRatio = static_cast<double>(poSrcOvrBand->GetXSize()) /
                                 poFirstBand->GetXSize();
-        const double dfYRatio = static_cast<double>(poOvrBand->GetYSize()) /
+        const double dfYRatio = static_cast<double>(poSrcOvrBand->GetYSize()) /
                                 poFirstBand->GetYSize();
         if (dfXRatio >= dfDstToSrcXRatio || dfYRatio >= dfDstToSrcYRatio)
         {
@@ -3055,21 +3109,26 @@ void VRTDataset::BuildVirtualOverviews()
         if (VRTDataset::IsDefaultBlockSize(nBlockYSize, nRasterYSize))
             nBlockYSize = 0;
 
-        VRTDataset *poOvrVDS =
-            new VRTDataset(nOvrXSize, nOvrYSize, nBlockXSize, nBlockYSize);
-        m_apoOverviews.push_back(poOvrVDS);
+        auto poOvrVDS = std::make_unique<VRTDataset>(nOvrXSize, nOvrYSize,
+                                                     nBlockXSize, nBlockYSize);
 
         const auto CreateOverviewBand =
             [&poOvrVDS, nOvrXSize, nOvrYSize, dfXRatio,
              dfYRatio](VRTSourcedRasterBand *poVRTBand)
+            -> std::unique_ptr<VRTSourcedRasterBand>
         {
-            auto poOvrVRTBand = std::make_unique<VRTSourcedRasterBand>(
-                poOvrVDS, poVRTBand->GetBand(), poVRTBand->GetRasterDataType(),
-                nOvrXSize, nOvrYSize);
-            poOvrVRTBand->CopyCommonInfoFrom(poVRTBand);
-            poOvrVRTBand->m_bNoDataValueSet = poVRTBand->m_bNoDataValueSet;
-            poOvrVRTBand->m_dfNoDataValue = poVRTBand->m_dfNoDataValue;
-            poOvrVRTBand->m_bHideNoDataValue = poVRTBand->m_bHideNoDataValue;
+            auto poOvrVRTBand = poVRTBand->CloneWithoutSources(
+                poOvrVDS.get(), nOvrXSize, nOvrYSize);
+            auto &oOvrVRTBand = *poOvrVRTBand;
+            auto &oVRTBand = *poVRTBand;
+            if (typeid(oOvrVRTBand) != typeid(oVRTBand))
+            {
+                CPLError(CE_Failure, CPLE_AppDefined,
+                         "Lack of CloneWithoutSources() implementation for "
+                         "subclass %s of VRTSourcedRasterBand",
+                         typeid(oVRTBand).name());
+                return nullptr;
+            }
 
             VRTSimpleSource *poSrcSource = cpl::down_cast<VRTSimpleSource *>(
                 poVRTBand->m_papoSources[0].get());
@@ -3102,16 +3161,24 @@ void VRTDataset::BuildVirtualOverviews()
         {
             VRTSourcedRasterBand *poSrcBand =
                 cpl::down_cast<VRTSourcedRasterBand *>(GetRasterBand(i + 1));
+            auto poOvrBand = CreateOverviewBand(poSrcBand);
+            if (!poOvrBand)
+                return;
             poOvrVDS->SetBand(poOvrVDS->GetRasterCount() + 1,
-                              CreateOverviewBand(poSrcBand));
+                              std::move(poOvrBand));
         }
 
         if (m_poMaskBand)
         {
             VRTSourcedRasterBand *poSrcBand =
                 cpl::down_cast<VRTSourcedRasterBand *>(m_poMaskBand.get());
-            poOvrVDS->SetMaskBand(CreateOverviewBand(poSrcBand));
+            auto poOvrBand = CreateOverviewBand(poSrcBand);
+            if (!poOvrBand)
+                return;
+            poOvrVDS->SetMaskBand(std::move(poOvrBand));
         }
+
+        m_apoOverviews.push_back(poOvrVDS.release());
     }
 }
 

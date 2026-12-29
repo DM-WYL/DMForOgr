@@ -660,16 +660,17 @@ GetOutputLayerAndUpdateDstDS(const char *pszDest, GDALDatasetH &hDstDS,
             }
         }
 
-        std::unique_ptr<OGRSpatialReference, OGRSpatialReferenceReleaser> poSRS;
+        OGRSpatialReferenceRefCountedPtr poSRS;
         if (psOptions->bOutCSGeoref)
         {
             if (!psOptions->oOutputSRS.IsEmpty())
             {
-                poSRS.reset(psOptions->oOutputSRS.Clone());
+                poSRS = OGRSpatialReferenceRefCountedPtr::makeClone(
+                    psOptions->oOutputSRS);
             }
             else if (auto poSrcSRS = poSrcDS->GetSpatialRef())
             {
-                poSRS.reset(poSrcSRS->Clone());
+                poSRS = OGRSpatialReferenceRefCountedPtr::makeClone(poSrcSRS);
             }
         }
 
@@ -1348,7 +1349,7 @@ GDALDatasetH GDALFootprint(const char *pszDest, GDALDatasetH hDstDS,
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "Input dataset has no raster band.%s",
-                 poSrcDS->GetMetadata("SUBDATASETS")
+                 poSrcDS->GetMetadata(GDAL_MDD_SUBDATASETS)
                      ? " You need to specify one subdataset."
                      : "");
         GDALFootprintOptionsFree(psOptionsToFree);

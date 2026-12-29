@@ -19,6 +19,7 @@
 
 #include "cpl_conv.h"
 #include "cpl_error.h"
+#include "cpl_error_internal.h"
 #include "cpl_http.h"
 #include "cpl_multiproc.h"
 #include "cpl_string.h"
@@ -43,13 +44,15 @@ class OGRESRIFeatureServiceDataset;
 
 class OGRESRIFeatureServiceLayer final : public OGRLayer
 {
-    OGRESRIFeatureServiceDataset *poDS;
-    OGRFeatureDefn *poFeatureDefn;
-    GIntBig nFeaturesRead;
-    GIntBig nFirstFID;
-    GIntBig nLastFID;
-    bool bOtherPage;
-    bool bUseSequentialFID;
+    OGRESRIFeatureServiceDataset *poDS = nullptr;
+    OGRFeatureDefn *poFeatureDefn = nullptr;
+    GIntBig nFeaturesRead = 0;
+    GIntBig nFirstFID = 0;
+    GIntBig nLastFID = 0;
+    bool bOtherPage = false;
+    bool bUseSequentialFID = false;
+
+    CPL_DISALLOW_COPY_ASSIGN(OGRESRIFeatureServiceLayer)
 
   public:
     explicit OGRESRIFeatureServiceLayer(OGRESRIFeatureServiceDataset *poDS);
@@ -61,7 +64,7 @@ class OGRESRIFeatureServiceLayer final : public OGRLayer
     OGRErr IGetExtent(int iGeomField, OGREnvelope *psExtent,
                       bool bForce = true) override;
 
-    int TestCapability(const char *pszCap) const override;
+    bool TestCapability(const char *pszCap) const override;
 
     const OGRFeatureDefn *GetLayerDefn() const override
     {
@@ -122,8 +125,7 @@ const OGRLayer *OGRESRIFeatureServiceDataset::GetLayer(int nLayer) const
 
 OGRESRIFeatureServiceLayer::OGRESRIFeatureServiceLayer(
     OGRESRIFeatureServiceDataset *poDSIn)
-    : poDS(poDSIn), nFeaturesRead(0), nFirstFID(0), nLastFID(0),
-      bOtherPage(false), bUseSequentialFID(false)
+    : poDS(poDSIn)
 {
     OGRFeatureDefn *poSrcFeatDefn = poDS->GetUnderlyingLayer()->GetLayerDefn();
     poFeatureDefn = new OGRFeatureDefn(poSrcFeatDefn->GetName());
@@ -233,7 +235,7 @@ OGRFeature *OGRESRIFeatureServiceLayer::GetNextFeature()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRESRIFeatureServiceLayer::TestCapability(const char *pszCap) const
+bool OGRESRIFeatureServiceLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCFastFeatureCount))
         return m_poAttrQuery == nullptr && m_poFilterGeom == nullptr;
@@ -267,8 +269,8 @@ GIntBig OGRESRIFeatureServiceLayer::GetFeatureCount(int bForce)
         if (pResult != nullptr && pResult->nDataLen != 0 &&
             CPLGetLastErrorNo() == 0 && pResult->nStatus == 0)
         {
-            const char *pszCount =
-                strstr((const char *)pResult->pabyData, "\"count\"");
+            const char *pszCount = strstr(
+                reinterpret_cast<const char *>(pResult->pabyData), "\"count\"");
             if (pszCount)
             {
                 pszCount = strchr(pszCount, ':');
@@ -304,8 +306,8 @@ OGRErr OGRESRIFeatureServiceLayer::IGetExtent(int iGeomField,
     if (pResult != nullptr && pResult->nDataLen != 0 &&
         CPLGetLastErrorNo() == 0 && pResult->nStatus == 0)
     {
-        const char *pszBBox =
-            strstr((const char *)pResult->pabyData, "\"bbox\"");
+        const char *pszBBox = strstr(
+            reinterpret_cast<const char *>(pResult->pabyData), "\"bbox\"");
         if (pszBBox)
         {
             pszBBox = strstr(pszBBox, ":[");
@@ -423,15 +425,53 @@ bool OGRESRIFeatureServiceDataset::LoadPage()
 {
     CPLString osNewURL = CPLURLAddKVP(m_osURL, "resultOffset",
                                       CPLSPrintf(CPL_FRMT_GIB, m_nLastOffset));
-    auto poDS = std::make_unique<OGRGeoJSONDataSource>();
-    GDALOpenInfo oOpenInfo(osNewURL, GA_ReadOnly);
-    if (!poDS->Open(&oOpenInfo, m_nSrcType, m_poCurrent->GetJSonFlavor()) ||
-        poDS->GetLayerCount() == 0)
+
+    // Real HTTP errors are retried by CPLHTTPFetch(). Here we deal with ArcGIS
+    // servers reporting errors in the body of a HTTP 200 response.
+    const CPLStringList aosHTTPOptions(CPLHTTPGetOptionsFromEnv(osNewURL));
+    CPLHTTPRetryContext oRetryContext{CPLHTTPRetryParameters(aosHTTPOptions)};
+
+    while (true)
     {
-        return false;
+        auto poDS = std::make_unique<OGRGeoJSONDataSource>();
+        // Hold errors until we know if that attempt is the last one, as an
+        // error emitted by an attempt that is retried would be turned into an
+        // exception by the Python bindings, even if the retry succeeds.
+        CPLErrorAccumulator oErrorAccumulator;
+        bool bOK;
+        {
+            const auto oContext = oErrorAccumulator.InstallForCurrentScope();
+            GDALOpenInfo oOpenInfo(osNewURL, GA_ReadOnly);
+            bOK = poDS->Open(&oOpenInfo, m_nSrcType,
+                             m_poCurrent->GetJSonFlavor()) &&
+                  poDS->GetLayerCount() != 0;
+        }
+
+        if (bOK)
+        {
+            // Open() may emit errors and reset the error state on success.
+            oErrorAccumulator.ReplayErrors();
+            CPLErrorReset();
+            m_poCurrent = std::move(poDS);
+            return true;
+        }
+
+        // The code is tested against 0, as CanRetry() could accept it,
+        // depending on the value of GDAL_HTTP_RETRY_CODES.
+        const int nCode = poDS->GetServerErrorCode();
+        if (nCode == 0 || !oRetryContext.CanRetry(nCode, nullptr, nullptr))
+        {
+            oErrorAccumulator.ReplayErrors();
+            return false;
+        }
+
+        CPLErrorReset();
+        const double dfDelay = oRetryContext.GetCurrentDelay();
+        CPLError(CE_Warning, CPLE_AppDefined,
+                 "%s (retrying again in %.1f secs)",
+                 poDS->GetServerErrorMsg().c_str(), dfDelay);
+        CPLSleep(dfDelay);
     }
-    m_poCurrent = std::move(poDS);
-    return true;
 }
 
 /************************************************************************/
@@ -549,7 +589,7 @@ GDALDataset *OGRGeoJSONDriverOpenInternal(GDALOpenInfo *poOpenInfo,
         poDS.reset();
     }
 
-    if (poDS != nullptr && poDS->HasOtherPages())
+    if (poDS != nullptr && poDS->GetLayerCount() == 1 && poDS->HasOtherPages())
     {
         const char *pszFilename = poOpenInfo->pszFilename;
         if (STARTS_WITH_CI(pszFilename, "ESRIJSON:"))
@@ -593,22 +633,6 @@ static GDALDataset *OGRGeoJSONDriverCreate(const char *pszName,
     }
 
     return poDS;
-}
-
-/************************************************************************/
-/*                               Delete()                               */
-/************************************************************************/
-
-static CPLErr OGRGeoJSONDriverDelete(const char *pszFilename)
-{
-    if (VSIUnlink(pszFilename) == 0)
-    {
-        return CE_None;
-    }
-
-    CPLDebug("GeoJSON", "Failed to delete \'%s\'", pszFilename);
-
-    return CE_Failure;
 }
 
 /************************************************************************/
@@ -740,7 +764,8 @@ void RegisterOGRGeoJSON()
         "  <Option name='NATIVE_DATA' type='string' "
         "description='FeatureCollection level elements.'/>"
         "  <Option name='NATIVE_MEDIA_TYPE' type='string' description='Format "
-        "of NATIVE_DATA. Must be \"application/vnd.geo+json\", otherwise "
+        "of NATIVE_DATA. Must be \"application/geo+json\" or "
+        "\"application/vnd.geo+json\", otherwise "
         "NATIVE_DATA will be ignored.'/>"
         "  <Option name='RFC7946' type='boolean' description='Whether to use "
         "RFC 7946 standard. Otherwise GeoJSON 2008 initial version will be "
@@ -795,7 +820,6 @@ void RegisterOGRGeoJSON()
     poDriver->pfnOpen = OGRGeoJSONDriverOpen;
     poDriver->pfnIdentify = OGRGeoJSONDriverIdentify;
     poDriver->pfnCreate = OGRGeoJSONDriverCreate;
-    poDriver->pfnDelete = OGRGeoJSONDriverDelete;
     poDriver->pfnUnloadDriver = OGRGeoJSONDriverUnload;
 
     GetGDALDriverManager()->RegisterDriver(poDriver);

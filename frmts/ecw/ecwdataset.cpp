@@ -217,10 +217,10 @@ ECWRasterBand::ECWRasterBand(ECWDataset *poDSIn, int nBandIn, int iOverviewIn,
     if ((poDSIn->psFileInfo->pBands[nBand - 1].nBits % 8) != 0 &&
         !bPromoteTo8Bit)
         GDALPamRasterBand::SetMetadataItem(
-            "NBITS",
+            GDALMD_NBITS,
             CPLString().Printf("%d",
                                poDSIn->psFileInfo->pBands[nBand - 1].nBits),
-            "IMAGE_STRUCTURE");
+            GDAL_MDD_IMAGE_STRUCTURE);
 
     GDALRasterBand::SetDescription(
         poDSIn->psFileInfo->pBands[nBand - 1].szDesc);
@@ -1341,7 +1341,7 @@ CPLErr ECWDataset::SetMetadataItem(const char *pszName, const char *pszValue,
 {
     if (!bIsJPEG2000 && eAccess == GA_Update &&
         (pszDomain == nullptr || EQUAL(pszDomain, "") ||
-         (pszDomain != nullptr && EQUAL(pszDomain, "ECW"))) &&
+         EQUAL(pszDomain, "ECW")) &&
         pszName != nullptr &&
         (strcmp(pszName, "PROJ") == 0 || strcmp(pszName, "DATUM") == 0 ||
          strcmp(pszName, "UNITS") == 0))
@@ -1724,7 +1724,7 @@ CPLErr ECWDataset::AdviseRead(int nXOff, int nYOff, int nXSize, int nYSize,
     }
 
     // We don't setup the reading window right away, in case the actual read
-    // pattern wouldn't be compatible of it. Which might be the case for
+    // pattern wouldn't be compatible with it. Which might be the case for
     // example if AdviseRead() requests a full image, but we don't read by
     // chunks of the full width of one or several lines
     m_nAdviseReadXOff = nXOff;
@@ -2125,10 +2125,10 @@ CPLErr ECWDataset::IRasterIO(GDALRWFlag eRWFlag, int nXOff, int nYOff,
                 poMEMDS->AddMEMBand(hBand);
 
                 const char *pszNBITS = GetRasterBand(i + 1)->GetMetadataItem(
-                    "NBITS", "IMAGE_STRUCTURE");
+                    GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE);
                 if (pszNBITS)
                     poMEMDS->GetRasterBand(i + 1)->SetMetadataItem(
-                        "NBITS", pszNBITS, "IMAGE_STRUCTURE");
+                        GDALMD_NBITS, pszNBITS, GDAL_MDD_IMAGE_STRUCTURE);
             }
 
             GDALRasterIOExtraArg sExtraArgTmp;
@@ -2740,7 +2740,7 @@ GDALDataset *ECWDataset::Open(GDALOpenInfo *poOpenInfo, int bIsJPEG2000)
     /*      From: J2K_SUBFILE:offset,size,filename                           */
     /*      To: /vsisubfile/offset_size,filename                            */
     /* -------------------------------------------------------------------- */
-    if (STARTS_WITH_CI(osFilename, "J2K_SUBFILE:"))
+    if (cpl::starts_with_ci(osFilename, "J2K_SUBFILE:"))
     {
         char **papszTokens =
             CSLTokenizeString2(osFilename.c_str() + 12, ",", 0);
@@ -2768,7 +2768,7 @@ GDALDataset *ECWDataset::Open(GDALOpenInfo *poOpenInfo, int bIsJPEG2000)
     {
 #if ECWSDK_VERSION < 50
         /* Detect what is apparently the ECW v3 file format signature */
-        if (EQUAL(CPLGetExtensionSafe(osFilename).c_str(), "ECW") &&
+        if (cpl::equals_ci(CPLGetExtensionSafe(osFilename), "ECW") &&
             poOpenInfo->nHeaderBytes > 0x30 &&
             STARTS_WITH_CI((const char *)(poOpenInfo->pabyHeader + 0x20),
                            "ecw ECW3"))
@@ -2921,7 +2921,7 @@ GDALDataset *ECWDataset::Open(GDALOpenInfo *poOpenInfo, int bIsJPEG2000)
                         bUINT32_Ok = true;
                     }
                 }
-                VSIUnlink(osTmpFilename.c_str());
+                CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
             }
         }
 
@@ -2992,7 +2992,7 @@ GDALDataset *ECWDataset::Open(GDALOpenInfo *poOpenInfo, int bIsJPEG2000)
             std::string osComments(csComments);
 
             // Strip off boring Kakadu COM content
-            if (STARTS_WITH(osComments.c_str(), "Kakadu-"))
+            if (cpl::starts_with(osComments, "Kakadu-"))
             {
                 const auto nEOLPos = osComments.find('\n');
                 if (nEOLPos == std::string::npos)
@@ -3013,15 +3013,14 @@ GDALDataset *ECWDataset::Open(GDALOpenInfo *poOpenInfo, int bIsJPEG2000)
                         break;
                     }
                     osComments = osComments.substr(nEOLPos + 1);
-                    if (osComments.find(",  ") == std::string::npos)
+                    if (!cpl::contains(osComments, ",  "))
                         break;
                 }
             }
 
             // Strip off boring OpenJPEG COM content
-            if (STARTS_WITH(osComments.c_str(),
-                            "Created by OpenJPEG version ") &&
-                osComments.find('\n') == std::string::npos)
+            if (cpl::starts_with(osComments, "Created by OpenJPEG version ") &&
+                !cpl::contains(osComments, '\n'))
             {
                 osComments.clear();
             }
@@ -3251,8 +3250,7 @@ char **ECWDataset::GetMetadataDomainList()
 const char *ECWDataset::GetMetadataItem(const char *pszName,
                                         const char *pszDomain)
 {
-    if (!bIsJPEG2000 && pszDomain != nullptr && EQUAL(pszDomain, "ECW") &&
-        pszName != nullptr)
+    if (!bIsJPEG2000 && pszDomain != nullptr && EQUAL(pszDomain, "ECW"))
     {
         if (EQUAL(pszName, "PROJ"))
             return m_osProjCode.size() ? m_osProjCode.c_str() : "RAW";

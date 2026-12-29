@@ -330,10 +330,10 @@ bool WCSDataset100::ExtractGridInfo()
     /* -------------------------------------------------------------------- */
     if (!m_oSRS.IsEmpty() && osCRS == "")
     {
-        const char *pszAuth = m_oSRS.GetAuthorityName(nullptr);
+        const char *pszAuth = m_oSRS.GetAuthorityName();
         if (pszAuth != nullptr && EQUAL(pszAuth, "EPSG"))
         {
-            pszAuth = m_oSRS.GetAuthorityCode(nullptr);
+            pszAuth = m_oSRS.GetAuthorityCode();
             if (pszAuth)
             {
                 osCRS = "EPSG:";
@@ -514,8 +514,8 @@ bool WCSDataset100::ExtractGridInfo()
         // we will default to the last - likely the most recent - entry.
 
         if (!aosTimePositions.empty() && osDefaultTime.empty() &&
-            osServiceURL.ifind("time=") == std::string::npos &&
-            osCoverageExtra.ifind("time=") == std::string::npos)
+            !cpl::contains_ci(osServiceURL, "time=") &&
+            !cpl::contains_ci(osCoverageExtra, "time="))
         {
             osDefaultTime = aosTimePositions.back();
             bServiceDirty = true;
@@ -540,7 +540,7 @@ CPLErr WCSDataset100::ParseCapabilities(CPLXMLNode *Capabilities,
     if (strcmp(Capabilities->pszValue, "WCS_Capabilities") != 0)
     {
         CPLError(CE_Failure, CPLE_AppDefined,
-                 "Error in capabilities document.\n");
+                 "Error in capabilities document.");
         return CE_Failure;
     }
 
@@ -645,7 +645,7 @@ CPLErr WCSDataset100::ParseCapabilities(CPLXMLNode *Capabilities,
             {
                 CSLDestroy(metadata);
                 CPLError(CE_Failure, CPLE_AppDefined,
-                         "Error in capabilities document.\n");
+                         "Error in capabilities document.");
                 return CE_Failure;
             }
 
@@ -660,7 +660,7 @@ CPLErr WCSDataset100::ParseCapabilities(CPLXMLNode *Capabilities,
             {
                 CSLDestroy(metadata);
                 CPLError(CE_Failure, CPLE_AppDefined,
-                         "Error in capabilities document.\n");
+                         "Error in capabilities document.");
                 return CE_Failure;
             }
 
@@ -670,7 +670,7 @@ CPLErr WCSDataset100::ParseCapabilities(CPLXMLNode *Capabilities,
             // ParseCoverageCapabilities
         }
     }
-    this->SetMetadata(metadata, "SUBDATASETS");
+    this->SetMetadata(metadata, GDAL_MDD_SUBDATASETS);
     CSLDestroy(metadata);
     return CE_None;
 }

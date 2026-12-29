@@ -25,7 +25,7 @@ from osgeo import gdal, ogr, osr
 
 def test_ogrinfo_lib_1():
 
-    ds = gdal.OpenEx("../ogr/data/poly.shp")
+    ds = gdal.Open("../ogr/data/poly.shp")
 
     ret = gdal.VectorInfo(ds)
     assert "ESRI Shapefile" in ret
@@ -49,7 +49,7 @@ def test_ogrinfo_lib_1_path():
 
 def test_ogrinfo_lib_json():
 
-    ds = gdal.OpenEx("../ogr/data/poly.shp")
+    ds = gdal.Open("../ogr/data/poly.shp", open_options=["PROMOTE_TO_MULTI=NO"])
 
     ret = gdal.VectorInfo(ds, format="json")
     del ret["description"]
@@ -110,13 +110,30 @@ def test_ogrinfo_lib_json():
     assert ret == expected_ret
 
 
+@pytest.mark.parametrize("deserialize", (True, False, None))
+def test_ogrinfo_lib_json_deserialize(deserialize):
+
+    ret = gdal.VectorInfo(
+        "../ogr/data/poly.shp",
+        format="json",
+        **({"deserialize": deserialize} if deserialize is not None else {}),
+    )
+
+    if deserialize is False:
+        assert isinstance(ret, str)
+        ret = json.loads(ret)
+
+    assert isinstance(ret, dict)
+    assert ret["layers"][0]["name"] == "poly"
+
+
 ###############################################################################
 # Test json output with features
 
 
 def test_ogrinfo_lib_json_features():
 
-    ds = gdal.OpenEx("../ogr/data/poly.shp")
+    ds = gdal.Open("../ogr/data/poly.shp", open_options=["PROMOTE_TO_MULTI=NO"])
 
     ret = gdal.VectorInfo(ds, format="json", dumpFeatures=True, limit=1)
     del ret["description"]
@@ -222,7 +239,7 @@ def test_ogrinfo_lib_json_features():
 
 def test_ogrinfo_lib_json_validate():
 
-    ds = gdal.OpenEx("../ogr/data/poly.shp")
+    ds = gdal.Open("../ogr/data/poly.shp")
 
     ret = gdal.VectorInfo(ds, format="json", dumpFeatures=True)
 
@@ -235,7 +252,7 @@ def test_ogrinfo_lib_json_validate():
 
 def test_ogrinfo_lib_json_zm():
 
-    ds = gdal.OpenEx("../ogr/data/shp/testpointzm.shp")
+    ds = gdal.Open("../ogr/data/shp/testpointzm.shp")
 
     ret = gdal.VectorInfo(ds, format="json")
     assert ret["layers"][0]["geometryFields"][0]["type"] == "PointZM"
@@ -248,7 +265,7 @@ def test_ogrinfo_lib_json_zm():
 @pytest.mark.require_driver("OpenFileGDB")
 def test_ogrinfo_lib_relationships():
 
-    ds = gdal.OpenEx("../ogr/data/filegdb/relationships.gdb")
+    ds = gdal.Open("../ogr/data/filegdb/relationships.gdb")
 
     ret = gdal.VectorInfo(ds)
     expected = """Relationship: composite_many_to_many
@@ -275,7 +292,7 @@ def test_ogrinfo_lib_relationships():
 @pytest.mark.require_driver("OpenFileGDB")
 def test_ogrinfo_lib_json_relationships():
 
-    ds = gdal.OpenEx("../ogr/data/filegdb/relationships.gdb")
+    ds = gdal.Open("../ogr/data/filegdb/relationships.gdb")
 
     ret = gdal.VectorInfo(ds, format="json")
     gdaltest.validate_json(ret, "ogrinfo_output.schema.json")
@@ -304,7 +321,7 @@ def test_ogrinfo_lib_json_relationships():
 @pytest.mark.require_driver("GeoJSON")
 def test_ogrinfo_lib_json_OFSTJSON():
 
-    ds = gdal.OpenEx("""{"type":"FeatureCollection","features":[
+    ds = gdal.Open("""{"type":"FeatureCollection","features":[
             { "type": "Feature", "properties": { "prop0": 42 }, "geometry": { "type": "Point", "coordinates": [ 102.0, 0.5 ] } },
             { "type": "Feature", "properties": { "prop0": true }, "geometry": { "type": "Point", "coordinates": [ 102.0, 0.5 ] } },
             { "type": "Feature", "properties": { "prop0": null }, "geometry": { "type": "Point", "coordinates": [ 102.0, 0.5 ] } },
@@ -361,7 +378,7 @@ def test_ogrinfo_lib_json_OFSTJSON():
 @pytest.mark.require_driver("GeoJSON")
 def test_ogrinfo_lib_json_fields_NO():
 
-    ds = gdal.OpenEx("""{"type":"FeatureCollection","features":[
+    ds = gdal.Open("""{"type":"FeatureCollection","features":[
             { "type": "Feature", "properties": { "prop0": 42 }, "geometry": { "type": "Point", "coordinates": [ 102.0, 0.5 ] } }
         ]}""")
 
@@ -383,7 +400,7 @@ def test_ogrinfo_lib_json_fields_NO():
 @pytest.mark.require_driver("GeoJSON")
 def test_ogrinfo_lib_json_geom_NO():
 
-    ds = gdal.OpenEx("""{"type":"FeatureCollection","features":[
+    ds = gdal.Open("""{"type":"FeatureCollection","features":[
             { "type": "Feature", "properties": { "prop0": 42 }, "geometry": { "type": "Point", "coordinates": [ 102.0, 0.5 ] } }
         ]}""")
 
@@ -639,3 +656,71 @@ def test_ogrinfo_lib_coordinate_epoch(epoch):
     crs = j["layers"][0]["geometryFields"][0]["coordinateSystem"]
     assert "coordinateEpoch" in crs
     assert crs["coordinateEpoch"] == float(epoch)
+
+
+#############################################################################
+# Test -schema to export OGR_SCHEMA
+
+
+def test_ogrinfo_lib_schema():
+    ds = gdal.GetDriverByName("MEM").Create("dummy", 0, 0, 0, gdal.GDT_Unknown)
+    lyr = ds.CreateLayer("test")
+    lyr.CreateField(ogr.FieldDefn("field1", ogr.OFTString))
+    floatf = ogr.FieldDefn("field2", ogr.OFTReal)
+    floatf.SetPrecision(2)
+    floatf.SetWidth(5)
+    floatf.SetDefault("3.14")
+    lyr.CreateField(floatf)
+    datef = ogr.FieldDefn("field3", ogr.OFTDate)
+    datef.SetTZFlag(ogr.TZFLAG_UTC)
+    lyr.CreateField(datef)
+
+    lyr2 = ds.CreateLayer("test2")
+    lyr2.CreateField(ogr.FieldDefn("field11", ogr.OFTString))
+    lyr2.CreateField(ogr.FieldDefn("field21", ogr.OFTInteger))
+
+    ret = gdal.VectorInfo(ds, options="-schema")
+    jret = json.loads(ret)
+    layer1 = jret["layers"][0]
+    assert layer1["name"] == "test"
+    assert layer1["fields"] == [
+        {
+            "name": "field1",
+            "type": "String",
+            "nullable": True,
+            "uniqueConstraint": False,
+        },
+        {
+            "name": "field2",
+            "type": "Real",
+            "width": 5,
+            "precision": 2,
+            "nullable": True,
+            "uniqueConstraint": False,
+            "defaultValue": "3.14",
+        },
+        {
+            "name": "field3",
+            "type": "Date",
+            "nullable": True,
+            "uniqueConstraint": False,
+            "timezone": "UTC",
+        },
+    ]
+
+    layer2 = jret["layers"][1]
+    assert layer2["name"] == "test2"
+    assert layer2["fields"] == [
+        {
+            "name": "field11",
+            "type": "String",
+            "nullable": True,
+            "uniqueConstraint": False,
+        },
+        {
+            "name": "field21",
+            "type": "Integer",
+            "nullable": True,
+            "uniqueConstraint": False,
+        },
+    ]

@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: MIT
  ****************************************************************************/
 
+#include "cpl_error_internal.h"
 #include "cpl_enumerate.h"
 #include "cpl_float.h"
 #include "cpl_vsi_virtual.h"
@@ -881,12 +882,14 @@ bool ZarrV3Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
         const std::vector<uint64_t> *panReqBlocksIndices = nullptr;
         size_t nFirstIdx = 0;
         size_t nLastIdxNotIncluded = 0;
+        std::vector<CPLErrorHandlerAccumulatorStruct> *paoErrors = nullptr;
     };
 
     std::vector<JobStruct> asJobStructs;
 
     bool bGlobalStatus = true;
-    int nRemainingThreads = nThreads;
+    int nRemainingThreads = 0;
+    std::vector<CPLErrorHandlerAccumulatorStruct> aoErrors;
     // Check for very highly overflow in below loop
     assert(static_cast<size_t>(nThreads) <
            std::numeric_limits<size_t>::max() / nReqBlocks);
@@ -902,6 +905,7 @@ bool ZarrV3Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
         jobStruct.nFirstIdx = static_cast<size_t>(i * nReqBlocks / nThreads);
         jobStruct.nLastIdxNotIncluded = std::min(
             static_cast<size_t>((i + 1) * nReqBlocks / nThreads), nReqBlocks);
+        jobStruct.paoErrors = &aoErrors;
         asJobStructs.emplace_back(std::move(jobStruct));
     }
 
@@ -928,7 +932,7 @@ bool ZarrV3Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
             {
                 std::lock_guard<std::mutex> oLock(poArray->m_oMutex);
                 if (!(*jobStruct->pbGlobalStatus))
-                    return;
+                    break;
             }
 
             const uint64_t *blockIndices =
@@ -943,14 +947,23 @@ bool ZarrV3Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
             }
 
             bool bIsEmpty = false;
-            bool success = poArray->LoadBlockData(
-                blockIndices,
-                true,  // use mutex
-                poCodecs.get(), abyRawBlockData, abyDecodedBlockData, bIsEmpty);
+            bool success;
+            CPLErrorAccumulator oErrorAccumulator;
+            {
+                auto oAccumulator = oErrorAccumulator.InstallForCurrentScope();
+                CPL_IGNORE_RET_VAL(oAccumulator);
+                success =
+                    poArray->LoadBlockData(blockIndices,
+                                           true,  // use mutex
+                                           poCodecs.get(), abyRawBlockData,
+                                           abyDecodedBlockData, bIsEmpty);
+            }
 
             std::lock_guard<std::mutex> oLock(poArray->m_oMutex);
             if (!success)
             {
+                if (jobStruct->paoErrors->empty())
+                    *jobStruct->paoErrors = oErrorAccumulator.GetErrors();
                 *jobStruct->pbGlobalStatus = false;
                 break;
             }
@@ -979,9 +992,10 @@ bool ZarrV3Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
         {
             std::lock_guard<std::mutex> oLock(m_oMutex);
             bGlobalStatus = false;
-            nRemainingThreads = i;
             break;
         }
+        std::lock_guard<std::mutex> oLock(m_oMutex);
+        ++nRemainingThreads;
     }
 
     // Wait for all jobs to be finished
@@ -993,6 +1007,12 @@ bool ZarrV3Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
                 break;
         }
         wtp->WaitEvent();
+    }
+
+    // Replay errors
+    for (const auto &err : aoErrors)
+    {
+        CPLError(err.type, err.no, "%s", err.msg.c_str());
     }
 
     return bGlobalStatus;
@@ -1364,7 +1384,14 @@ bool ZarrV3Array::FlushSingleShard(const std::string &osFilename,
     {
         VSIStatBufL sStat;
         if (VSIStatL(osFilename.c_str(), &sStat) == 0)
-            VSIUnlink(osFilename.c_str());
+        {
+            if (VSIUnlink(osFilename.c_str()) != 0)
+            {
+                CPLError(CE_Failure, CPLE_AppDefined, "Cannot delete %s",
+                         osFilename.c_str());
+                return false;
+            }
+        }
         return true;
     }
 
@@ -2035,7 +2062,7 @@ static T ParseNoDataComponent(const CPLJSONObject &oObj, bool &bOK)
     else if (oObj.GetType() == CPLJSONObject::Type::String)
     {
         const auto osVal = oObj.ToString();
-        if (STARTS_WITH(osVal.c_str(), "0x"))
+        if (cpl::starts_with(osVal, "0x"))
         {
             if (osVal.size() > 2 + 2 * sizeof(T))
             {
@@ -2092,7 +2119,7 @@ ZarrV3Group::LoadArray(const std::string &osArrayName,
             osName != "storage_transformers" && osName != "attributes")
         {
             CPLError(CE_Warning, CPLE_AppDefined,
-                     "%s array definition contains a unknown member (%s). "
+                     "%s array definition contains an unknown member (%s). "
                      "Interpretation of the array might be wrong.",
                      osZarrayFilename.c_str(), osName.c_str());
         }
@@ -2235,9 +2262,9 @@ ZarrV3Group::LoadArray(const std::string &osArrayName,
             else
             {
                 CPLError(CE_Warning, CPLE_AppDefined,
-                         "Size of _ARRAY_DIMENSIONS[%d] different "
+                         "Size of dimension_names[%d]=%s different "
                          "from the one of shape",
-                         i);
+                         i, osDimName.c_str());
                 return false;
             }
         }
@@ -2266,7 +2293,7 @@ ZarrV3Group::LoadArray(const std::string &osArrayName,
                                   oDoc.GetRoot());
                     }
                 }
-                else
+                else if (!osDirName.empty() && osDirName.back() != '}')
                 {
                     // Recurse to upper level for datasets such as
                     // /vsis3/hrrrzarr/sfc/20210809/20210809_00z_anl.zarr/0.1_sigma_level/HAIL_max_fcst/0.1_sigma_level/HAIL_max_fcst
@@ -2320,6 +2347,32 @@ ZarrV3Group::LoadArray(const std::string &osArrayName,
                 {
                     const auto osDimName = arrayDims[i].ToString();
                     FindDimension(osDimName, aoDims[i], i);
+                    if (aoDims.size() >= 2 && aoDims[i]->GetType().empty() &&
+                        oAttributes["spatial:dimensions"].IsValid())
+                    {
+                        std::string osType;
+                        if (osDimName == "X")
+                        {
+                            osType = GDAL_DIM_TYPE_HORIZONTAL_X;
+                        }
+                        else if (osDimName == "Y")
+                        {
+                            osType = GDAL_DIM_TYPE_HORIZONTAL_Y;
+                        }
+                        if (!osType.empty())
+                        {
+                            auto poDimLocal = std::make_shared<ZarrDimension>(
+                                m_poSharedResource,
+                                std::dynamic_pointer_cast<ZarrGroupBase>(
+                                    m_pSelf.lock()),
+                                GetFullName(), aoDims[i]->GetName(), osType,
+                                aoDims[i]->GetDirection(),
+                                aoDims[i]->GetSize());
+                            poDimLocal->SetXArrayDimension();
+                            m_oMapDimensions[osDimName] = poDimLocal;
+                            aoDims[i] = std::move(poDimLocal);
+                        }
+                    }
                 }
             }
         }
@@ -2406,7 +2459,7 @@ ZarrV3Group::LoadArray(const std::string &osArrayName,
             char **pDstPtr = reinterpret_cast<char **>(&abyNoData[0]);
             memcpy(pDstPtr, &pDstStr, sizeof(pDstStr));
         }
-        else if (STARTS_WITH(osFillValue.c_str(), "0x"))
+        else if (cpl::starts_with(osFillValue, "0x"))
         {
             if (osFillValue.size() > 2 + 2 * oType.GetSize())
             {
@@ -2434,7 +2487,7 @@ ZarrV3Group::LoadArray(const std::string &osArrayName,
                 return nullptr;
             }
         }
-        else if (STARTS_WITH(osFillValue.c_str(), "0b"))
+        else if (cpl::starts_with(osFillValue, "0b"))
         {
             if (osFillValue.size() > 2 + 8 * oType.GetSize())
             {
@@ -2526,15 +2579,11 @@ ZarrV3Group::LoadArray(const std::string &osArrayName,
             GDALCopyWords(&nNoDataValue, GDT_Int64, 0, &abyNoData[0],
                           oType.GetNumericDataType(), 0, 1);
         }
-        else if (oType.GetNumericDataType() == GDT_UInt64 &&
-                 /* we can't really deal with nodata value between */
-                 /* int64::max and uint64::max due to json-c limitations */
-                 dfNoDataValue >= 0)
+        else if (oType.GetNumericDataType() == GDT_UInt64)
         {
-            const int64_t nNoDataValue =
-                static_cast<int64_t>(oFillValue.ToLong());
+            const uint64_t nNoDataValue = oFillValue.ToUInt64();
             abyNoData.resize(oType.GetSize());
-            GDALCopyWords(&nNoDataValue, GDT_Int64, 0, &abyNoData[0],
+            GDALCopyWords(&nNoDataValue, GDT_UInt64, 0, &abyNoData[0],
                           oType.GetNumericDataType(), 0, 1);
         }
         else
@@ -2606,9 +2655,9 @@ ZarrV3Group::LoadArray(const std::string &osArrayName,
     std::vector<GUInt64> anInnerBlockSize = anOuterBlockSize;
     if (oCodecs.Size() > 0)
     {
-        poCodecs = ZarrV3Array::SetupCodecs(oCodecs, anOuterBlockSize,
-                                            anInnerBlockSize,
-                                            aoDtypeElts.back(), abyNoData);
+        poCodecs = ZarrV3Array::SetupCodecs(
+            GetFullName() + "/" + osArrayName, oCodecs, anOuterBlockSize,
+            anInnerBlockSize, aoDtypeElts.back(), abyNoData);
         if (!poCodecs)
         {
             return nullptr;
@@ -2741,7 +2790,8 @@ CPLStringList ZarrV3Array::GetRawBlockInfoInfo() const
             }
             else if (poCodec->GetName() != ZarrV3CodecGZip::NAME &&
                      poCodec->GetName() != ZarrV3CodecBlosc::NAME &&
-                     poCodec->GetName() != ZarrV3CodecZstd::NAME)
+                     poCodec->GetName() != ZarrV3CodecZstd::NAME &&
+                     poCodec->GetName() != ZarrV3CodecNumcodecsZstd::NAME)
             {
                 bHasOtherCodec = true;
             }
@@ -2765,7 +2815,8 @@ CPLStringList ZarrV3Array::GetRawBlockInfoInfo() const
 /************************************************************************/
 
 /* static */ std::unique_ptr<ZarrV3CodecSequence> ZarrV3Array::SetupCodecs(
-    const CPLJSONArray &oCodecs, const std::vector<GUInt64> &anOuterBlockSize,
+    const std::string &osArrayName, const CPLJSONArray &oCodecs,
+    const std::vector<GUInt64> &anOuterBlockSize,
     std::vector<GUInt64> &anInnerBlockSize, DtypeElt &zarrDataType,
     const std::vector<GByte> &abyNoData)
 
@@ -2818,7 +2869,7 @@ CPLStringList ZarrV3Array::GetRawBlockInfoInfo() const
     oInputArrayMetadata.oElt = zarrDataType;
     auto poCodecs = std::make_unique<ZarrV3CodecSequence>(oInputArrayMetadata);
     ZarrArrayMetadata oOutputArrayMetadata;
-    if (!poCodecs->InitFromJson(oCodecs, oOutputArrayMetadata))
+    if (!poCodecs->InitFromJson(osArrayName, oCodecs, oOutputArrayMetadata))
     {
         return nullptr;
     }
@@ -3029,7 +3080,7 @@ void ZarrV3Array::LoadOverviews() const
         {
             poAssetArray = poAssetGroup->OpenMDArray(GetName());
         }
-        else if (osAsset.find('/') == std::string::npos)
+        else if (!cpl::contains(osAsset, '/'))
         {
             poAssetArray = poGroup->OpenMDArray(osAsset);
             if (!poAssetArray)
@@ -3124,7 +3175,7 @@ void ZarrV3Array::LoadOverviews() const
             {
                 poDerivedFromArray = poDerivedFromGroup->OpenMDArray(GetName());
             }
-            else if (osDerivedFrom.find('/') == std::string::npos)
+            else if (!cpl::contains(osDerivedFrom, '/'))
             {
                 poDerivedFromArray = poGroup->OpenMDArray(osDerivedFrom);
                 if (!poDerivedFromArray)
@@ -3473,7 +3524,7 @@ CPLErr ZarrV3Array::BuildOverviews(const char *pszResampling, int nOverviews,
     // Also handles nOverviews==0 ("clear overviews").
     for (const auto &osName : poParentGroup->GetGroupNames())
     {
-        if (STARTS_WITH(osName.c_str(), "ovr_") &&
+        if (cpl::starts_with(osName, "ovr_") &&
             !poParentGroup->DeleteGroup(osName))
         {
             CPLError(CE_Failure, CPLE_AppDefined,
@@ -3729,6 +3780,14 @@ CPLErr ZarrV3Array::BuildOverviews(const char *pszResampling, int nOverviews,
                 aosCreateOptions.SetNameValue("SHARD_CHUNK_SHAPE", nullptr);
         }
 
+        if (const char *pszGeorefConvention =
+                m_aosCreationOptions.FetchNameValue(
+                    "GEOREFERENCING_CONVENTION"))
+        {
+            aosCreateOptions.SetNameValue("GEOREFERENCING_CONVENTION",
+                                          pszGeorefConvention);
+        }
+
         auto poOvrArray = poOvrGroup->CreateMDArray(
             osArrayName, aoOvrDims, GetDataType(), aosCreateOptions.List());
         if (!poOvrArray)
@@ -3740,6 +3799,9 @@ CPLErr ZarrV3Array::BuildOverviews(const char *pszResampling, int nOverviews,
 
         if (pRawNoData)
             poOvrArray->SetRawNoDataValue(pRawNoData);
+
+        if (auto poSRS = GetSpatialRef())
+            poOvrArray->SetSpatialRef(poSRS.get());
 
         // Wrap as classic datasets for GDALRegenerateOverviews.
         // Non-spatial dims become bands automatically.

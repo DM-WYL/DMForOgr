@@ -13,8 +13,9 @@
 
 #include "gtiffoddbitsband.h"
 
+#include <algorithm>
 #include "gdal_priv.h"
-#include "cpl_float.h"  // CPLFloatToHalf()
+#include "cpl_float.h"  // CPLTripleToFloat
 #include "gtiffdataset.h"
 #include "tiffio.h"
 
@@ -60,15 +61,6 @@ CPLErr GTiffOddBitsBand::IWriteBlock(int nBlockXOff, int nBlockYOff,
     {
         // Report as an error if a previously loaded block couldn't be written
         // correctly.
-        return CE_Failure;
-    }
-
-    if (eDataType == GDT_Float32 && m_poGDS->m_nBitsPerSample != 16)
-    {
-        ReportError(
-            CE_Failure, CPLE_NotSupported,
-            "Writing float data with nBitsPerSample = %d is unsupported",
-            m_poGDS->m_nBitsPerSample);
         return CE_Failure;
     }
 
@@ -148,24 +140,6 @@ CPLErr GTiffOddBitsBand::IWriteBlock(int nBlockXOff, int nBlockYOff,
             return CE_None;
         }
 
-        if (eDataType == GDT_Float32 && m_poGDS->m_nBitsPerSample == 16)
-        {
-            for (; iPixel < static_cast<GPtrDiff_t>(nBlockYSize) * nBlockXSize;
-                 iPixel++)
-            {
-                GUInt32 nInWord = static_cast<GUInt32 *>(pImage)[iPixel];
-                bool bClipWarn = m_poGDS->m_bClipWarn;
-                GUInt16 nHalf = CPLFloatToHalf(nInWord, bClipWarn);
-                m_poGDS->m_bClipWarn = bClipWarn;
-                reinterpret_cast<GUInt16 *>(m_poGDS->m_pabyBlockBuf)[iPixel] =
-                    nHalf;
-            }
-
-            m_poGDS->m_bLoadedBlockDirty = true;
-
-            return CE_None;
-        }
-
         // Initialize to zero as we set the buffer with binary or operations.
         if (m_poGDS->m_nBitsPerSample != 24)
             memset(m_poGDS->m_pabyBlockBuf, 0,
@@ -175,14 +149,22 @@ CPLErr GTiffOddBitsBand::IWriteBlock(int nBlockXOff, int nBlockYOff,
         {
             GInt64 iBitOffset = iY * nBitsPerLine;
 
-            if (m_poGDS->m_nBitsPerSample == 12)
+            if (m_poGDS->m_nBitsPerSample == 12 && eDataType == GDT_UInt16)
             {
-                for (int iX = 0; iX < nBlockXSize; ++iX)
+                // 2 pixels -> 3 bytes
+                const GUInt16 *pSrc =
+                    static_cast<const GUInt16 *>(pImage) + iPixel;
+                GByte *pDst = m_poGDS->m_pabyBlockBuf + (iBitOffset >> 3);
+                int iX = 0;
+                const int nFastLimit = nBlockXSize - 1;  // may be <= 0
+                for (; iX < nFastLimit; iX += 2)
                 {
-                    GUInt32 nInWord = static_cast<GUInt16 *>(pImage)[iPixel++];
-                    if (nInWord > nMaxVal)
+                    GUInt32 v0 = pSrc[0];
+                    GUInt32 v1 = pSrc[1];
+                    if ((v0 | v1) > nMaxVal)
                     {
-                        nInWord = nMaxVal;
+                        v0 = std::min(v0, nMaxVal);
+                        v1 = std::min(v1, nMaxVal);
                         if (!m_poGDS->m_bClipWarn)
                         {
                             m_poGDS->m_bClipWarn = true;
@@ -193,27 +175,90 @@ CPLErr GTiffOddBitsBand::IWriteBlock(int nBlockXOff, int nBlockYOff,
                                 m_poGDS->m_nBitsPerSample);
                         }
                     }
-
-                    if ((iBitOffset % 8) == 0)
+                    pDst[0] = static_cast<GByte>(v0 >> 4);
+                    pDst[1] = static_cast<GByte>((v0 << 4) | (v1 >> 8));
+                    pDst[2] = static_cast<GByte>(v1);
+                    pSrc += 2;
+                    pDst += 3;
+                }
+                // odd width
+                if (iX < nBlockXSize)
+                {
+                    GUInt32 v0 = pSrc[0];
+                    if (v0 > nMaxVal)
                     {
-                        m_poGDS->m_pabyBlockBuf[iBitOffset >> 3] =
-                            static_cast<GByte>(nInWord >> 4);
-                        // Let 4 lower bits to zero as they're going to be
-                        // overridden by the next word.
-                        m_poGDS->m_pabyBlockBuf[(iBitOffset >> 3) + 1] =
-                            static_cast<GByte>((nInWord & 0xf) << 4);
+                        v0 = nMaxVal;
+                        if (!m_poGDS->m_bClipWarn)
+                        {
+                            m_poGDS->m_bClipWarn = true;
+                            ReportError(
+                                CE_Warning, CPLE_AppDefined,
+                                "One or more pixels clipped to fit %d bit "
+                                "domain.",
+                                m_poGDS->m_nBitsPerSample);
+                        }
                     }
-                    else
-                    {
-                        // Must or to preserve the 4 upper bits written
-                        // for the previous word.
-                        m_poGDS->m_pabyBlockBuf[iBitOffset >> 3] |=
-                            static_cast<GByte>(nInWord >> 8);
-                        m_poGDS->m_pabyBlockBuf[(iBitOffset >> 3) + 1] =
-                            static_cast<GByte>(nInWord & 0xff);
-                    }
+                    pDst[0] = static_cast<GByte>(v0 >> 4);
+                    pDst[1] = static_cast<GByte>(v0 << 4);
+                }
+                iPixel += nBlockXSize;
+                continue;
+            }
 
-                    iBitOffset += m_poGDS->m_nBitsPerSample;
+            if (m_poGDS->m_nBitsPerSample == 10 && eDataType == GDT_UInt16)
+            {
+                // Optimized 10-bit packing: 4 pixels -> 5 bytes.
+                // Avoids the generic per-bit loop which is ~10x slower.
+                const GUInt16 *pSrc =
+                    static_cast<const GUInt16 *>(pImage) + iPixel;
+                GByte *pDst = m_poGDS->m_pabyBlockBuf + (iBitOffset >> 3);
+                int iX = 0;
+                const int nFastLimit = nBlockXSize - 3;  // may be <= 0
+                for (; iX < nFastLimit; iX += 4)
+                {
+                    GUInt32 v0 = pSrc[0];
+                    GUInt32 v1 = pSrc[1];
+                    GUInt32 v2 = pSrc[2];
+                    GUInt32 v3 = pSrc[3];
+                    if ((v0 | v1 | v2 | v3) > nMaxVal)
+                    {
+                        v0 = std::min(v0, nMaxVal);
+                        v1 = std::min(v1, nMaxVal);
+                        v2 = std::min(v2, nMaxVal);
+                        v3 = std::min(v3, nMaxVal);
+                        if (!m_poGDS->m_bClipWarn)
+                        {
+                            m_poGDS->m_bClipWarn = true;
+                            ReportError(
+                                CE_Warning, CPLE_AppDefined,
+                                "One or more pixels clipped to fit %d bit "
+                                "domain.",
+                                m_poGDS->m_nBitsPerSample);
+                        }
+                    }
+                    pDst[0] = static_cast<GByte>(v0 >> 2);
+                    pDst[1] = static_cast<GByte>((v0 << 6) | (v1 >> 4));
+                    pDst[2] = static_cast<GByte>((v1 << 4) | (v2 >> 6));
+                    pDst[3] = static_cast<GByte>((v2 << 2) | (v3 >> 8));
+                    pDst[4] = static_cast<GByte>(v3);
+                    pSrc += 4;
+                    pDst += 5;
+                }
+                // Handle remaining 1-3 pixels with the generic per-bit path
+                iPixel += iX;
+                iBitOffset += static_cast<GInt64>(iX) * 10;
+                for (; iX < nBlockXSize; ++iX)
+                {
+                    GUInt32 nInWord = static_cast<GUInt16 *>(pImage)[iPixel++];
+                    if (nInWord > nMaxVal)
+                        nInWord = nMaxVal;
+                    for (int iBit = 0; iBit < 10; ++iBit)
+                    {
+                        if (nInWord & (1 << (9 - iBit)))
+                            m_poGDS->m_pabyBlockBuf[iBitOffset >> 3] |=
+                                (0x80 >> (iBitOffset & 7));
+                        ++iBitOffset;
+                    }
                 }
                 continue;
             }
@@ -338,29 +383,6 @@ CPLErr GTiffOddBitsBand::IWriteBlock(int nBlockXOff, int nBlockYOff,
             nBitsPerLine = (nBitsPerLine + 7) & (~7);
 
         GPtrDiff_t iPixel = 0;
-
-        if (eDataType == GDT_Float32 && m_poGDS->m_nBitsPerSample == 16)
-        {
-            for (; iPixel < static_cast<GPtrDiff_t>(nBlockYSize) * nBlockXSize;
-                 iPixel++)
-            {
-                GUInt32 nInWord =
-                    reinterpret_cast<const GUInt32 *>(pabyThisImage)[iPixel];
-                bool bClipWarn = m_poGDS->m_bClipWarn;
-                GUInt16 nHalf = CPLFloatToHalf(nInWord, bClipWarn);
-                m_poGDS->m_bClipWarn = bClipWarn;
-                reinterpret_cast<GUInt16 *>(
-                    m_poGDS->m_pabyBlockBuf)[iPixel * m_poGDS->nBands + iBand] =
-                    nHalf;
-            }
-
-            if (poBlock != nullptr)
-            {
-                poBlock->MarkClean();
-                poBlock->DropLock();
-            }
-            continue;
-        }
 
         for (int iY = 0; iY < nBlockYSize; ++iY)
         {
@@ -577,7 +599,7 @@ CPLErr GTiffOddBitsBand::IReadBlock(int nBlockXOff, int nBlockYOff,
         }
     }
     /* -------------------------------------------------------------------- */
-    /*      Handle the case of 16- and 24-bit floating point data as per    */
+    /*      Handle the case of 24-bit floating point data as per            */
     /*      TIFF Technical Note 3.                                          */
     /* -------------------------------------------------------------------- */
     else if (eDataType == GDT_Float32)
@@ -595,16 +617,7 @@ CPLErr GTiffOddBitsBand::IReadBlock(int nBlockXOff, int nBlockYOff,
 
         const auto nBlockPixels =
             static_cast<GPtrDiff_t>(nBlockXSize) * nBlockYSize;
-        if (m_poGDS->m_nBitsPerSample == 16)
-        {
-            for (GPtrDiff_t i = 0; i < nBlockPixels; ++i)
-            {
-                static_cast<GUInt32 *>(pImage)[i] = CPLHalfToFloat(
-                    *reinterpret_cast<const GUInt16 *>(pabyImage));
-                pabyImage += iSkipBytes;
-            }
-        }
-        else if (m_poGDS->m_nBitsPerSample == 24)
+        if (m_poGDS->m_nBitsPerSample == 24)
         {
             for (GPtrDiff_t i = 0; i < nBlockPixels; ++i)
             {

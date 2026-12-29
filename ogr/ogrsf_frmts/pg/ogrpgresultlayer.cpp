@@ -72,9 +72,9 @@ OGRPGResultLayer::OGRPGResultLayer(OGRPGDataSource *poDSIn,
     CPLString osQuery(pszRawQueryIn);
     // Only a INNER JOIN can guarantee that the non-nullability of source
     // columns will be valid for the result of the join.
-    if (!osRequest.empty() && osQuery.ifind("LEFT JOIN") == std::string::npos &&
-        osQuery.ifind("RIGHT JOIN") == std::string::npos &&
-        osQuery.ifind("OUTER JOIN") == std::string::npos)
+    if (!osRequest.empty() && !cpl::contains_ci(osQuery, "LEFT JOIN") &&
+        !cpl::contains_ci(osQuery, "RIGHT JOIN") &&
+        !cpl::contains_ci(osQuery, "OUTER JOIN"))
     {
         osRequest = "SELECT attnum, attrelid FROM pg_attribute WHERE "
                     "attnotnull = 't' AND (" +
@@ -210,7 +210,7 @@ GIntBig OGRPGResultLayer::GetFeatureCount(int bForce)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRPGResultLayer::TestCapability(const char *pszCap) const
+bool OGRPGResultLayer::TestCapability(const char *pszCap) const
 
 {
     GetLayerDefn();
@@ -294,6 +294,11 @@ OGRErr OGRPGResultLayer::ISetSpatialFilter(int iGeomField,
 
 {
     m_iGeomFieldFilter = iGeomField;
+    if (iGeomField == 0 && poGeomIn == nullptr &&
+        GetLayerDefn()->GetGeomFieldCount() == 0)
+    {
+        return OGRERR_NONE;
+    }
 
     OGRPGGeomFieldDefn *poGeomFieldDefn =
         poFeatureDefn->GetGeomFieldDefn(m_iGeomFieldFilter);
@@ -398,7 +403,7 @@ void OGRPGResultLayer::ResolveSRID(const OGRPGGeomFieldDefn *poGFldDefn)
         if (pszGeomTableName != nullptr)
         {
             CPLString osName(pszGeomTableSchemaName);
-            osName += ".";
+            osName += '.';
             osName += pszGeomTableName;
             OGRPGLayer *poBaseLayer =
                 cpl::down_cast<OGRPGLayer *>(poDS->GetLayerByName(osName));
@@ -426,7 +431,7 @@ void OGRPGResultLayer::ResolveSRID(const OGRPGGeomFieldDefn *poGFldDefn)
 
             osGetSRID += "SELECT ";
             osGetSRID += psGetSRIDFct;
-            osGetSRID += "(";
+            osGetSRID += '(';
             osGetSRID += OGRPGEscapeColumnName(poGFldDefn->GetNameRef());
             if (poDS->sPostGISVersion.nMajor > 2 ||
                 (poDS->sPostGISVersion.nMajor == 2 &&

@@ -12,6 +12,7 @@
  ****************************************************************************/
 
 #include "ogr_mssqlspatial.h"
+#include "ogr_p.h"
 
 /************************************************************************/
 /*                     OGRMSSQLSpatialDataSource()                      */
@@ -152,7 +153,7 @@ void OGRMSSQLSpatialDataSource::OGRMSSQLDecodeVersionString(MSSQLVer *psVersion,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRMSSQLSpatialDataSource::TestCapability(const char *pszCap) const
+bool OGRMSSQLSpatialDataSource::TestCapability(const char *pszCap) const
 
 {
 #if (ODBCVER >= 0x0300)
@@ -320,8 +321,8 @@ OGRMSSQLSpatialDataSource::ICreateLayer(const char *pszLayerName,
     if (eType == wkbFlatten(eType))
         nCoordDimension = 2;
 
-    if (CSLFetchNameValue(papszOptions, "DIM") != nullptr)
-        nCoordDimension = atoi(CSLFetchNameValue(papszOptions, "DIM"));
+    if (const char *pszDIM = CSLFetchNameValue(papszOptions, "DIM"))
+        nCoordDimension = atoi(pszDIM);
 
     int bExtractSchemaFromLayerName = CPLTestBool(CSLFetchNameValueDef(
         papszOptions, "EXTRACT_SCHEMA_FROM_LAYER_NAME", "YES"));
@@ -443,10 +444,7 @@ OGRMSSQLSpatialDataSource::ICreateLayer(const char *pszLayerName,
     /*      Try to get the SRS Id of this spatial reference system,         */
     /*      adding to the srs table if needed.                              */
     /* -------------------------------------------------------------------- */
-    int nSRSId = 0;
-
-    if (CSLFetchNameValue(papszOptions, "SRID") != nullptr)
-        nSRSId = atoi(CSLFetchNameValue(papszOptions, "SRID"));
+    int nSRSId = atoi(CSLFetchNameValueDef(papszOptions, "SRID", "0"));
 
     if (nSRSId == 0 && poSRS != nullptr)
         nSRSId = FetchSRSId(poSRS);
@@ -714,6 +712,12 @@ int OGRMSSQLSpatialDataSource::Open(const char *pszNewName, bool bUpdate,
     char *pszPWD = nullptr;
     int nCurrent, nNext, nTerm;
     nCurrent = nNext = nTerm = static_cast<int>(strlen(pszConnectionName));
+
+    if (OGRHasODBCConnectionStringFileBasedDriver(pszConnectionName))
+    {
+        CPLFree(pszConnectionName);
+        return false;
+    }
 
     while (nCurrent > 0)
     {
@@ -1437,17 +1441,13 @@ OGRSpatialReference *OGRMSSQLSpatialDataSource::FetchSRS(int nId)
         {
             if (oStmt.GetColData(0))
             {
-                auto poSRS = std::unique_ptr<OGRSpatialReference,
-                                             OGRSpatialReferenceReleaser>(
-                    new OGRSpatialReference());
+                auto poSRS = OGRSpatialReferenceRefCountedPtr::makeInstance();
                 poSRS->SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
                 const char *pszWKT = oStmt.GetColData(0);
                 if (poSRS->importFromWkt(pszWKT) == OGRERR_NONE)
                 {
-                    const char *pszAuthorityName =
-                        poSRS->GetAuthorityName(nullptr);
-                    const char *pszAuthorityCode =
-                        poSRS->GetAuthorityCode(nullptr);
+                    const char *pszAuthorityName = poSRS->GetAuthorityName();
+                    const char *pszAuthorityCode = poSRS->GetAuthorityCode();
                     if (pszAuthorityName && pszAuthorityCode &&
                         EQUAL(pszAuthorityName, "EPSG"))
                     {
@@ -1465,9 +1465,7 @@ OGRSpatialReference *OGRMSSQLSpatialDataSource::FetchSRS(int nId)
     /* -------------------------------------------------------------------- */
     /*      Try looking up the EPSG list                                    */
     /* -------------------------------------------------------------------- */
-    auto poSRS =
-        std::unique_ptr<OGRSpatialReference, OGRSpatialReferenceReleaser>(
-            new OGRSpatialReference());
+    auto poSRS = OGRSpatialReferenceRefCountedPtr::makeInstance();
     poSRS->SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
     if (poSRS->importFromEPSG(nId) == OGRERR_NONE)
     {
@@ -1485,8 +1483,7 @@ OGRSpatialReference *OGRMSSQLSpatialDataSource::FetchSRS(int nId)
 /************************************************************************/
 
 OGRSpatialReference *OGRMSSQLSpatialDataSource::AddSRIDToCache(
-    int nId,
-    std::unique_ptr<OGRSpatialReference, OGRSpatialReferenceReleaser> &&poSRS)
+    int nId, OGRSpatialReferenceRefCountedPtr poSRS)
 {
     /* -------------------------------------------------------------------- */
     /*      Add to the cache.                                               */
@@ -1529,7 +1526,7 @@ int OGRMSSQLSpatialDataSource::FetchSRSId(const OGRSpatialReference *poSRS)
     // cppcheck-suppress uselessAssignmentPtrArg
     poSRS = nullptr;
 
-    pszAuthorityName = oSRS.GetAuthorityName(nullptr);
+    pszAuthorityName = oSRS.GetAuthorityName();
 
     if (pszAuthorityName == nullptr || strlen(pszAuthorityName) == 0)
     {
@@ -1540,16 +1537,16 @@ int OGRMSSQLSpatialDataSource::FetchSRSId(const OGRSpatialReference *poSRS)
          */
         oSRS.AutoIdentifyEPSG();
 
-        pszAuthorityName = oSRS.GetAuthorityName(nullptr);
+        pszAuthorityName = oSRS.GetAuthorityName();
         if (pszAuthorityName != nullptr && EQUAL(pszAuthorityName, "EPSG"))
         {
-            const char *pszAuthorityCode = oSRS.GetAuthorityCode(nullptr);
+            const char *pszAuthorityCode = oSRS.GetAuthorityCode();
             if (pszAuthorityCode != nullptr && strlen(pszAuthorityCode) > 0)
             {
                 /* Import 'clean' SRS */
                 oSRS.importFromEPSG(atoi(pszAuthorityCode));
 
-                pszAuthorityName = oSRS.GetAuthorityName(nullptr);
+                pszAuthorityName = oSRS.GetAuthorityName();
             }
         }
     }
@@ -1563,7 +1560,7 @@ int OGRMSSQLSpatialDataSource::FetchSRSId(const OGRSpatialReference *poSRS)
         /* For the root authority name 'EPSG', the authority code
          * should always be integral
          */
-        nAuthorityCode = atoi(oSRS.GetAuthorityCode(nullptr));
+        nAuthorityCode = atoi(oSRS.GetAuthorityCode());
 
         CPLODBCStatement oStmt(&oSession);
         oStmt.Appendf("SELECT srid FROM spatial_ref_sys WHERE "
@@ -1575,10 +1572,8 @@ int OGRMSSQLSpatialDataSource::FetchSRSId(const OGRSpatialReference *poSRS)
             nSRSId = atoi(oStmt.GetColData(0));
             if (nSRSId != 0)
             {
-                std::unique_ptr<OGRSpatialReference,
-                                OGRSpatialReferenceReleaser>
-                    poCachedSRS;
-                poCachedSRS.reset(oSRS.Clone());
+                auto poCachedSRS =
+                    OGRSpatialReferenceRefCountedPtr::makeClone(oSRS);
                 if (poCachedSRS)
                     poCachedSRS->SetAxisMappingStrategy(
                         OAMS_TRADITIONAL_GIS_ORDER);

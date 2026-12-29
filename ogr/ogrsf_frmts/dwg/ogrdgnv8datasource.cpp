@@ -145,7 +145,7 @@ int OGRDGNV8DataSource::Open(const char *pszFilename, bool bUpdate)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRDGNV8DataSource::TestCapability(const char *pszCap) const
+bool OGRDGNV8DataSource::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, ODsCCreateLayer))
@@ -289,7 +289,7 @@ void OGRDGNV8DataSource::InitWithSeed()
     OdString odTmpFile( FromUTF8( osTmpFile ) );
     m_poDb->writeFile( odTmpFile );
     m_poDb = m_poServices->readFile( odTmpFile );
-    VSIUnlink(osTmpFile);
+    VSIUnlinkOrEmit(osTmpFile, CE_Failure);
 #endif
 }
 

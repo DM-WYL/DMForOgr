@@ -276,7 +276,7 @@ OGRLayer *OGRADBCDataset::ExecuteSQL(const char *pszStatement,
 static bool IsParquetExtension(const char *pszStr)
 {
     const std::string osExt = CPLGetExtensionSafe(pszStr);
-    return EQUAL(osExt.c_str(), "parquet") || EQUAL(osExt.c_str(), "parq");
+    return cpl::equals_ci(osExt, "parquet") || cpl::equals_ci(osExt, "parq");
 }
 
 /************************************************************************/
@@ -386,6 +386,8 @@ bool OGRADBCDataset::Open(const GDALOpenInfo *poOpenInfo)
     // Load the driver
     if (m_bIsDuckDBDriver)
     {
+        pszADBCDriverName =
+            CPLGetConfigOption("OGR_ADBC_LIBDUCKDB", pszADBCDriverName);
         if (OGRADBCLoadDriver(pszADBCDriverName, "duckdb_adbc_init", &m_driver,
                               error) != ADBC_STATUS_OK)
         {
@@ -885,10 +887,10 @@ OGRLayer *OGRADBCDataset::ICreateLayer(const char *pszName,
         }
     }
 
-    const std::string osStatement = CPLSPrintf(
-        "SELECT * FROM `%s`.`%s`",
-        OGRDuplicateCharacter(m_osBigQueryDatasetId.c_str(), '`').c_str(),
-        OGRDuplicateCharacter(pszName, '`').c_str());
+    const std::string osStatement =
+        CPLSPrintf("SELECT * FROM `%s`.`%s`",
+                   OGRDuplicateCharacter(m_osBigQueryDatasetId, '`').c_str(),
+                   OGRDuplicateCharacter(pszName, '`').c_str());
 
     const char *pszFIDColName =
         CSLFetchNameValueDef(papszOptions, "FID", "ogc_fid");
@@ -939,10 +941,10 @@ OGRErr OGRADBCDataset::DeleteLayer(int iLayer)
         }
 
         std::string osSQL = "DROP TABLE `";
-        osSQL += OGRDuplicateCharacter(osDatasetId.c_str(), '`');
+        osSQL += OGRDuplicateCharacter(osDatasetId, '`');
         osSQL += "`.`";
-        osSQL += OGRDuplicateCharacter(osTableId.c_str(), '`');
-        osSQL += "`";
+        osSQL += OGRDuplicateCharacter(osTableId, '`');
+        osSQL += '`';
         // CPLDebug("ADBC", "%s", osSQL.c_str());
         if (CreateInternalLayer(osSQL.c_str())->GotError())
         {
@@ -958,7 +960,7 @@ OGRErr OGRADBCDataset::DeleteLayer(int iLayer)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRADBCDataset::TestCapability(const char *pszCap) const
+bool OGRADBCDataset::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, ODsCCreateLayer) || EQUAL(pszCap, ODsCDeleteLayer))
         return m_bIsBigQuery && eAccess == GA_Update;

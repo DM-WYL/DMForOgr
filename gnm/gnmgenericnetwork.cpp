@@ -125,17 +125,19 @@ OGRErr GNMGenericNetwork::DeleteLayer(int nIndex)
     // remove connected rules
     for (size_t i = m_asRules.size(); i > 0; --i)
     {
-        if (EQUAL(m_asRules[i - 1].GetSourceLayerName(), pszLayerName))
+        if (cpl::equals_ci(m_asRules[i - 1].GetSourceLayerName(), pszLayerName))
         {
             m_asRules.erase(m_asRules.begin() + i - 1);
             m_bIsRulesChanged = true;
         }
-        else if (EQUAL(m_asRules[i - 1].GetTargetLayerName(), pszLayerName))
+        else if (cpl::equals_ci(m_asRules[i - 1].GetTargetLayerName(),
+                                pszLayerName))
         {
             m_asRules.erase(m_asRules.begin() + i - 1);
             m_bIsRulesChanged = true;
         }
-        else if (EQUAL(m_asRules[i - 1].GetConnectorLayerName(), pszLayerName))
+        else if (cpl::equals_ci(m_asRules[i - 1].GetConnectorLayerName(),
+                                pszLayerName))
         {
             m_asRules.erase(m_asRules.begin() + i - 1);
             m_bIsRulesChanged = true;
@@ -421,7 +423,7 @@ OGRFeature *GNMGenericNetwork::GetFeatureByGlobalFID(GNMGFID nFID)
     CPLString soLayerName = m_moFeatureFIDMap[nFID];
     for (size_t i = 0; i < m_apoLayers.size(); ++i)
     {
-        if (EQUAL(soLayerName, m_apoLayers[i]->GetName()))
+        if (cpl::equals_ci(soLayerName, m_apoLayers[i]->GetName()))
             return m_apoLayers[i]->GetFeature(nFID);
     }
     return nullptr;
@@ -444,17 +446,18 @@ CPLErr GNMGenericNetwork::CreateRule(const char *pszRuleStr)
         // check layers exist
         for (size_t i = 0; i < m_apoLayers.size(); ++i)
         {
-            if (EQUAL(oRule.GetSourceLayerName(), m_apoLayers[i]->GetName()))
+            if (cpl::equals_ci(oRule.GetSourceLayerName(),
+                               m_apoLayers[i]->GetName()))
             {
                 bSrcExist = true;
             }
-            else if (EQUAL(oRule.GetTargetLayerName(),
-                           m_apoLayers[i]->GetName()))
+            else if (cpl::equals_ci(oRule.GetTargetLayerName(),
+                                    m_apoLayers[i]->GetName()))
             {
                 bTgtExist = true;
             }
-            else if (EQUAL(oRule.GetConnectorLayerName(),
-                           m_apoLayers[i]->GetName()))
+            else if (cpl::equals_ci(oRule.GetConnectorLayerName(),
+                                    m_apoLayers[i]->GetName()))
             {
                 bConnExist = true;
             }
@@ -777,10 +780,10 @@ OGRLayer *GNMGenericNetwork::GetPath(GNMGFID nStartFID, GNMGFID nEndFID,
     }
 
     GDALDriver *poMEMDrv =
-        OGRSFDriverRegistrar::GetRegistrar()->GetDriverByName("Memory");
+        OGRSFDriverRegistrar::GetRegistrar()->GetDriverByName("MEM");
     if (poMEMDrv == nullptr)
     {
-        CPLError(CE_Failure, CPLE_AppDefined, "Cannot load 'Memory' driver");
+        CPLError(CE_Failure, CPLE_AppDefined, "Cannot load 'MEM' driver");
         return nullptr;
     }
 
@@ -1389,7 +1392,7 @@ CPLErr GNMGenericNetwork::LoadFeaturesLayer(GDALDataset *const pDS)
     return CE_None;
 }
 
-int GNMGenericNetwork::TestCapability(const char *pszCap) const
+bool GNMGenericNetwork::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, ODsCCreateLayer))

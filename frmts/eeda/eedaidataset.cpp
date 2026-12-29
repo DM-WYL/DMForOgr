@@ -324,7 +324,7 @@ bool GDALEEDAIRasterBand::DecodeNPYArray(const GByte *pabyData, int nDataLen,
             size_t nOffsetBand =
                 10 + nHeaderLen +
                 (static_cast<size_t>(iYBlock) * nBlockYSize * nReqXSize +
-                 iXBlock * nBlockXSize) *
+                 static_cast<size_t>(iXBlock) * nBlockXSize) *
                     nTotalDataTypeSize;
 
             for (int i = 1; i <= poGDS->GetRasterCount(); i++)
@@ -337,7 +337,7 @@ bool GDALEEDAIRasterBand::DecodeNPYArray(const GByte *pabyData, int nDataLen,
                          (i == nBand && pDstBuffer == nullptr))
                 {
                     GDALEEDAIRasterBand *poOtherBand =
-                        reinterpret_cast<GDALEEDAIRasterBand *>(
+                        cpl::down_cast<GDALEEDAIRasterBand *>(
                             poGDS->GetRasterBand(i));
                     poBlock = poOtherBand->TryGetLockedBlockRef(
                         nBlockXOff + iXBlock, nBlockYOff + iYBlock);
@@ -407,16 +407,17 @@ bool GDALEEDAIRasterBand::DecodeGDALDataset(const GByte *pabyData, int nDataLen,
     VSIFCloseL(VSIFileFromMemBuffer(
         osTmpFilename, const_cast<GByte *>(pabyData), nDataLen, false));
     const char *const apszDrivers[] = {"PNG", "JPEG", "GTIFF", nullptr};
-    GDALDataset *poTileDS = GDALDataset::FromHandle(GDALOpenEx(
+    auto poTileDS = std::unique_ptr<GDALDataset>(GDALDataset::Open(
         osTmpFilename, GDAL_OF_RASTER, apszDrivers, nullptr, nullptr));
     if (poTileDS == nullptr)
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "Cannot decode buffer returned by the "
                  "server as a PNG, JPEG or GeoTIFF image");
-        VSIUnlink(osTmpFilename);
+        CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename));
         return false;
     }
+    poTileDS->MarkSuppressOnClose();
     if (poTileDS->GetRasterXSize() != nReqXSize ||
         poTileDS->GetRasterYSize() != nReqYSize ||
         // The server might return a RGBA image even if only 3 bands are
@@ -429,8 +430,6 @@ bool GDALEEDAIRasterBand::DecodeGDALDataset(const GByte *pabyData, int nDataLen,
                  "by server: %dx%dx%d",
                  poTileDS->GetRasterXSize(), poTileDS->GetRasterYSize(),
                  poTileDS->GetRasterCount());
-        delete poTileDS;
-        VSIUnlink(osTmpFilename);
         return false;
     }
 
@@ -456,7 +455,7 @@ bool GDALEEDAIRasterBand::DecodeGDALDataset(const GByte *pabyData, int nDataLen,
                          (i == nBand && pDstBuffer == nullptr))
                 {
                     GDALEEDAIRasterBand *poOtherBand =
-                        reinterpret_cast<GDALEEDAIRasterBand *>(
+                        cpl::down_cast<GDALEEDAIRasterBand *>(
                             poGDS->GetRasterBand(i));
                     poBlock = poOtherBand->TryGetLockedBlockRef(
                         nBlockXOff + iXBlock, nBlockYOff + iYBlock);
@@ -492,16 +491,12 @@ bool GDALEEDAIRasterBand::DecodeGDALDataset(const GByte *pabyData, int nDataLen,
                     poBlock->DropLock();
                 if (eErr != CE_None)
                 {
-                    delete poTileDS;
-                    VSIUnlink(osTmpFilename);
                     return false;
                 }
             }
         }
     }
 
-    delete poTileDS;
-    VSIUnlink(osTmpFilename);
     return true;
 }
 
@@ -621,7 +616,7 @@ CPLErr GDALEEDAIRasterBand::GetBlocks(int nBlockXOff, int nBlockYOff,
              psResult->nDataLen);
 #endif
 
-    if (EQUAL(poGDS->m_osPixelEncoding, "NPY"))
+    if (cpl::equals_ci(poGDS->m_osPixelEncoding, "NPY"))
     {
         if (!DecodeNPYArray(psResult->pabyData, psResult->nDataLen,
                             bQueryAllBands, pBuffer, nBlockXOff, nBlockYOff,
@@ -713,7 +708,7 @@ GUInt32 GDALEEDAIRasterBand::PrefetchBlocks(int nXOff, int nYOff, int nXSize,
                 if (bQueryAllBands || i == nBand)
                 {
                     GDALEEDAIRasterBand *poOtherBand =
-                        reinterpret_cast<GDALEEDAIRasterBand *>(
+                        cpl::down_cast<GDALEEDAIRasterBand *>(
                             poGDS->GetRasterBand(i));
                     poBlock = poOtherBand->TryGetLockedBlockRef(
                         nBlockXOff + iXBlock, nBlockYOff + iYBlock);
@@ -1039,7 +1034,7 @@ bool GDALEEDAIDataset::ComputeQueryStrategy()
         }
     }
 
-    if (EQUAL(m_osPixelEncoding, "AUTO"))
+    if (cpl::equals_ci(m_osPixelEncoding, "AUTO"))
     {
         if (bHeterogeneousDataTypes)
         {
@@ -1058,8 +1053,9 @@ bool GDALEEDAIDataset::ComputeQueryStrategy()
         }
     }
 
-    if (EQUAL(m_osPixelEncoding, "PNG") || EQUAL(m_osPixelEncoding, "JPEG") ||
-        EQUAL(m_osPixelEncoding, "AUTO_JPEG_PNG"))
+    if (cpl::equals_ci(m_osPixelEncoding, "PNG") ||
+        cpl::equals_ci(m_osPixelEncoding, "JPEG") ||
+        cpl::equals_ci(m_osPixelEncoding, "AUTO_JPEG_PNG"))
     {
         if (nBands != 1 && nBands != 3)
         {
@@ -1291,11 +1287,11 @@ bool GDALEEDAIDataset::Open(GDALOpenInfo *poOpenInfo)
             poBand->SetDescription(aoBandDesc[i].osName);
 
             // as images in USDA/NAIP/DOQQ catalog
-            if (EQUAL(aoBandDesc[i].osName, "R"))
+            if (cpl::equals_ci(aoBandDesc[i].osName, "R"))
                 poBand->SetColorInterpretation(GCI_RedBand);
-            else if (EQUAL(aoBandDesc[i].osName, "G"))
+            else if (cpl::equals_ci(aoBandDesc[i].osName, "G"))
                 poBand->SetColorInterpretation(GCI_GreenBand);
-            else if (EQUAL(aoBandDesc[i].osName, "B"))
+            else if (cpl::equals_ci(aoBandDesc[i].osName, "B"))
                 poBand->SetColorInterpretation(GCI_BlueBand);
 
             for (size_t iOvr = 0; iOvr < m_apoOverviewDS.size(); iOvr++)
@@ -1314,7 +1310,7 @@ bool GDALEEDAIDataset::Open(GDALOpenInfo *poOpenInfo)
                 oSetUserBandNames.end())
             {
                 CPLError(CE_Warning, CPLE_AppDefined,
-                         "Band %s is not compatible of other bands",
+                         "Band %s is not compatible with other bands",
                          aoBandDesc[i].osName.c_str());
             }
             aoMapBandNames[aoBandDesc[i].osName] = -1;
@@ -1350,8 +1346,9 @@ bool GDALEEDAIDataset::Open(GDALOpenInfo *poOpenInfo)
 
     if (nBands > 1)
     {
-        SetMetadataItem("INTERLEAVE", m_bQueryMultipleBands ? "PIXEL" : "BAND",
-                        "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_INTERLEAVE,
+                        m_bQueryMultipleBands ? "PIXEL" : "BAND",
+                        GDAL_MDD_IMAGE_STRUCTURE);
     }
 
     // Build subdataset list
@@ -1366,7 +1363,7 @@ bool GDALEEDAIDataset::Open(GDALOpenInfo *poOpenInfo)
             for (size_t i = 0; i < oIter->second.size(); ++i)
             {
                 if (!osSubDSSuffix.empty())
-                    osSubDSSuffix += ",";
+                    osSubDSSuffix += ',';
                 osSubDSSuffix += aoBandDesc[oIter->second[i]].osName;
             }
             aoSubDSList.AddNameValue(
@@ -1379,7 +1376,7 @@ bool GDALEEDAIDataset::Open(GDALOpenInfo *poOpenInfo)
                            oIter->second.size() > 1 ? "s" : "",
                            osSubDSSuffix.c_str(), m_osAsset.c_str()));
         }
-        SetMetadata(aoSubDSList.List(), "SUBDATASETS");
+        SetMetadata(aoSubDSList.List(), GDAL_MDD_SUBDATASETS);
     }
 
     // Attach metadata to dataset or bands

@@ -36,6 +36,8 @@ final size of the file of storage capacity is required. Note that as the
 temporary dataset uses lossless compression, if the final COG file uses lossy
 compression, more temporary storage may be needed.
 
+Validation whether a TIFF file is a valid COG file can be done with :ref:`gdal_driver_cog_validate`.
+
 Driver capabilities
 -------------------
 
@@ -67,7 +69,7 @@ General creation options
       :choices: BAND, PIXEL, TILE
       :since: 3.11
 
-      Set the interleaving to use
+      Set the interleaving to use. See :ref:`raster_data_model_interleave_mode` for more details.
 
       * ``PIXEL``: for each spatial block, one TIFF tile/strip gathering values for
         all bands is used . This matches the ``contiguous`` planar configuration in
@@ -163,7 +165,7 @@ General creation options
       into account, unless the COMPRESS creation option is specified.
 
 -  .. co:: COMPRESS
-      :choices: NONE, LZW, JPEG, DEFLATE, ZSTD, WEBP, LERC, LERC_DEFLATE, LERC_ZSTD, LZMA
+      :choices: NONE, LZW, JPEG, DEFLATE, ZSTD, WEBP, LERC, LERC_DEFLATE, LERC_ZSTD, LZMA, JXL, JPEG2000
       :default: LZW
 
       Set the compression to use.
@@ -192,8 +194,13 @@ General creation options
 
       * ``LERC_ZSTD`` is available when ``LERC`` and ``ZSTD`` are available.
 
-      * ``JXL`` is for JPEG-XL, and is only available when using internal libtiff and building GDAL against
-        https://github.com/libjxl/libjxl . JXL compression may only be used on datasets with 4 bands or less.
+      * ``JPEG2000`` (GDAL >= 3.14) is available in GDAL builds against openjpeg
+        when using internal libtiff, or libtiff with JPEG2000 support when using external libtiff.
+
+      * ``JXL`` is for JPEG-XL, and is available when using internal libtiff and building GDAL against
+        https://github.com/libjxl/libjxl, or libtiff with JXL support when using external libtiff.
+        JXL compression may only be used on datasets with 4 bands or less.
+        Supported data types are ``Byte``, ``UInt16`` and ``Float32`` only.
         Option added in GDAL 3.4
 
 -  .. co:: LEVEL
@@ -277,6 +284,15 @@ General creation options
       The default value is the special value -1.0, which means to use the same
       distance value as non-alpha channel (ie :co:`JXL_DISTANCE`).
 
+-  .. co:: JPEG2000_RATIO
+      :default: 0 (lossless)
+      :since: 3.14
+
+      JPEG2000 compression ratio, that is the factor such that
+      ``compressed_size`` = ``uncompressed_size`` / ratio.
+      0 for lossless, or greater than one for lossy compression.
+      Values of 5 to 10 are typical for lossy compression of aerial images.
+
 -  .. co:: NUM_THREADS
       :choices: <number_of_threads>, ALL_CPUS
 
@@ -348,7 +364,7 @@ General creation options
       NEAREST is used by default, otherwise it is CUBIC.
 
 -  .. co:: OVERVIEW_RESAMPLING
-      :choices: NEAREST, AVERAGE, BILINEAR, CUBIC, CUBICSPLINE, LANCZOS, MODE, RMS
+      :choices: NEAREST, AVERAGE, BILINEAR, CUBIC, CUBICSPLINE, LANCZOS, MODE, RMS, GAUSS, AVERAGE_MAGPHASE
       :since: 3.2
 
       Resampling method used for overview generation.
@@ -496,7 +512,7 @@ Reprojection related creation options
      Starting with GDAL 3.2, the value of :co:`TILING_SCHEME` can also be the filename
      of a JSON file according to the `OGC Two Dimensional Tile Matrix Set standard`_,
      a URL to such file, the radical of a definition file in the GDAL data directory
-     (e.g. ``FOO`` for a file named ``tms_FOO.json``) or the inline JSON definition.
+     (e.g., ``FOO`` for a file named ``tms_FOO.json``) or the inline JSON definition.
      The list of available tiling schemes can be obtained by looking at values of
      the TILING_SCHEME option reported by ``gdalinfo --format COG``.
 
@@ -734,13 +750,35 @@ TileOffsets[i] + TileByteCounts[i].
 Examples
 --------
 
-::
+.. example::
+   :title: Create a COG with ``gdalwarp``
+   :id: raster.cog-gdalwarp
 
-    gdalwarp src1.tif src2.tif out.tif -of COG
+   .. code-block:: bash
 
-::
+        $ gdalwarp src1.tif src2.tif out.tif -of COG
 
-    gdal_translate world.tif world_webmerc_cog.tif -of COG -co TILING_SCHEME=GoogleMapsCompatible -co COMPRESS=JPEG
+.. example::
+   :title: Create a Web Mercator COG with Google Maps–Compatible Tiling and JPEG Compression
+
+   .. code-block:: bash
+
+        $ gdal_translate world.tif world_webmerc_cog.tif -of COG -co TILING_SCHEME=GoogleMapsCompatible -co COMPRESS=JPEG
+
+.. example::
+   :title: Create a blank GeoTIFF from an existing file
+
+   Use :co:`SPARSE_OK` to create an empty file with the same georeferencing and tiling as the input,
+   without physically writing zero-filled tiles to disk. In this example, an input of size ``7640 × 8133``
+   produces a ~4 KB file instead of ~242 MB.
+
+   Note sparse GeoTIFF files are not widely supported by non-GDAL software.
+
+   .. code-block:: bash
+
+      $ gdal raster create --like in.tif out.tif --of COG \
+          --co SPARSE_OK=ON \
+          --overwrite
 
 See Also
 --------

@@ -21,6 +21,7 @@
 #include "cpl_time.h"
 #include "cpl_minixml.h"
 #include "cpl_multiproc.h"
+#include "cpl_nasa_earthdata.h"
 #include "cpl_spawn.h"
 #include "cpl_http.h"
 #include <algorithm>
@@ -154,7 +155,7 @@ std::string CPLAWSGetHeaderVal(const struct curl_slist *psExistingHeaders,
                                const char *pszKey)
 {
     std::string osKey(pszKey);
-    osKey += ":";
+    osKey += ':';
     const struct curl_slist *psIter = psExistingHeaders;
     for (; psIter != nullptr; psIter = psIter->next)
     {
@@ -207,7 +208,7 @@ static std::string CPLGetAWS_SIGN4_Signature(
     for (; oIter != oSortedMapHeaders.end(); ++oIter)
     {
         if (!osSignedHeaders.empty())
-            osSignedHeaders += ";";
+            osSignedHeaders += ';';
         osSignedHeaders += oIter->first;
     }
 
@@ -231,7 +232,7 @@ static std::string CPLGetAWS_SIGN4_Signature(
 
     std::string osScope = osYYMMDD + "/";
     osScope += osRegion;
-    osScope += "/";
+    osScope += '/';
     osScope += osService;
     osScope += "/aws4_request";
     osStringToSign += osScope + "\n";
@@ -320,18 +321,18 @@ static std::string CPLGetAWS_SIGN4_Authorization(
     std::string osAuthorization;
     osAuthorization = "AWS4-HMAC-SHA256 Credential=";
     osAuthorization += osAccessKeyId;
-    osAuthorization += "/";
+    osAuthorization += '/';
     osAuthorization += osYYMMDD;
-    osAuthorization += "/";
+    osAuthorization += '/';
     osAuthorization += osRegion;
-    osAuthorization += "/";
+    osAuthorization += '/';
     osAuthorization += osService;
-    osAuthorization += "/";
+    osAuthorization += '/';
     osAuthorization += "aws4_request";
-    osAuthorization += ",";
+    osAuthorization += ',';
     osAuthorization += "SignedHeaders=";
     osAuthorization += osSignedHeaders;
-    osAuthorization += ",";
+    osAuthorization += ',';
     osAuthorization += "Signature=";
     osAuthorization += osSignature;
 
@@ -769,7 +770,7 @@ bool VSIS3HandleHelper::GetConfigurationFromAssumeRoleWithWebIdentity(
     // Get credentials from sts AssumeRoleWithWebIdentity
     std::string osExpiration;
     {
-        const std::string osSTS_asuume_role_with_web_identity_URL =
+        const std::string osSTS_assume_role_with_web_identity_URL =
             osStsRootUrl +
             "/?Action=AssumeRoleWithWebIdentity&RoleSessionName=gdal"
             "&Version=2011-06-15&RoleArn=" +
@@ -779,7 +780,7 @@ bool VSIS3HandleHelper::GetConfigurationFromAssumeRoleWithWebIdentity(
         CPLPushErrorHandler(CPLQuietErrorHandler);
 
         CPLHTTPResult *psResult = CPLHTTPFetch(
-            osSTS_asuume_role_with_web_identity_URL.c_str(), nullptr);
+            osSTS_assume_role_with_web_identity_URL.c_str(), nullptr);
         CPLPopErrorHandler();
         if (psResult)
         {
@@ -820,7 +821,7 @@ bool VSIS3HandleHelper::GetConfigurationFromAssumeRoleWithWebIdentity(
         gosGlobalSecretAccessKey = osSecretAccessKey;
         gosGlobalSessionToken = osSessionToken;
         gnGlobalExpiration = nExpirationUnix;
-        CPLDebug(AWS_DEBUG_KEY, "Storing AIM credentials until %s",
+        CPLDebug(AWS_DEBUG_KEY, "Storing IAM credentials until %s",
                  osExpiration.c_str());
     }
     return !osAccessKeyId.empty() && !osSecretAccessKey.empty() &&
@@ -1067,7 +1068,7 @@ bool VSIS3HandleHelper::GetConfigurationFromEC2(
         gosGlobalSecretAccessKey = osSecretAccessKey;
         gosGlobalSessionToken = osSessionToken;
         gnGlobalExpiration = nExpirationUnix;
-        CPLDebug(AWS_DEBUG_KEY, "Storing AIM credentials until %s",
+        CPLDebug(AWS_DEBUG_KEY, "Storing IAM credentials until %s",
                  osExpiration.c_str());
     }
     return !osAccessKeyId.empty() && !osSecretAccessKey.empty();
@@ -1453,11 +1454,11 @@ static bool GetTemporaryCredentialsForRole(
     for (const auto &kv : oMap)
     {
         if (osQueryString.empty())
-            osQueryString += "?";
+            osQueryString += '?';
         else
-            osQueryString += "&";
+            osQueryString += '&';
         osQueryString += kv.first;
-        osQueryString += "=";
+        osQueryString += '=';
         osQueryString += CPLAWSURLEncode(kv.second);
     }
     std::string osCanonicalQueryString(osQueryString.substr(1));
@@ -1804,7 +1805,7 @@ static bool GetCredentialsFromProcess(const std::string &osCredentialProcess,
         CPLError(CE_Failure, CPLE_AppDefined,
                  "credential_process failed with exit code %d: %s", nExitCode,
                  osCredentialProcess.c_str());
-        VSIUnlink(osMemFile.c_str());
+        CPL_IGNORE_RET_VAL(VSIUnlink(osMemFile.c_str()));
         return false;
     }
 
@@ -1941,6 +1942,32 @@ bool VSIS3HandleHelper::GetConfiguration(
     AWSCredentialsSource &eCredentialsSource)
 {
     eCredentialsSource = AWSCredentialsSource::UNINITIALIZED;
+
+    bool bErrorEDL = false;
+    auto poEarthdataCredentialProvider =
+        CPLNasaEarthdataCredentialProvider::Get(osPathForOption, &bErrorEDL);
+    if (poEarthdataCredentialProvider)
+    {
+        osAccessKeyId = poEarthdataCredentialProvider->GetAccessKeyId();
+        if (!osAccessKeyId.empty())
+        {
+            osSecretAccessKey =
+                poEarthdataCredentialProvider->GetSecretAccessKey();
+            osSessionToken = poEarthdataCredentialProvider->GetSessionToken();
+            eCredentialsSource = AWSCredentialsSource::NASA_EARTHDATA;
+
+            // Earthdata uses us-west-2 region and requires in-bound requests
+            // to come from that region.
+            osRegion = VSIGetPathSpecificOption(osPathForOption.c_str(),
+                                                "AWS_REGION", "us-west-2");
+
+            return true;
+        }
+        else
+            return false;
+    }
+    else if (bErrorEDL)
+        return false;
 
     // AWS_REGION is GDAL specific. Later overloaded by standard
     // AWS_DEFAULT_REGION
@@ -2194,6 +2221,7 @@ bool VSIS3HandleHelper::GetConfiguration(
             return false;
         }
 
+        eCredentialsSource = AWSCredentialsSource::REGULAR;
         return true;
     }
 
@@ -2254,6 +2282,8 @@ void VSIS3HandleHelper::CleanMutex()
 
 void VSIS3HandleHelper::ClearCache()
 {
+    CPLNasaEarthdataCredentialProvider::ClearCache();
+
     CPLMutexHolder oHolder(&ghMutex);
 
     geCredentialsSource = AWSCredentialsSource::UNINITIALIZED;
@@ -2304,17 +2334,20 @@ VSIS3HandleHelper *VSIS3HandleHelper::BuildFromURI(const char *pszURI,
         return nullptr;
     }
 
-    // According to
-    // http://docs.aws.amazon.com/cli/latest/userguide/cli-environment.html "
-    // This variable overrides the default region of the in-use profile, if
-    // set."
-    std::string osDefaultRegion = CSLFetchNameValueDef(
-        papszOptions, "AWS_DEFAULT_REGION",
-        VSIGetPathSpecificOption(osPathForOption.c_str(), "AWS_DEFAULT_REGION",
-                                 ""));
-    if (!osDefaultRegion.empty())
+    if (eCredentialsSource != AWSCredentialsSource::NASA_EARTHDATA)
     {
-        osRegion = std::move(osDefaultRegion);
+        // According to
+        // http://docs.aws.amazon.com/cli/latest/userguide/cli-environment.html "
+        // This variable overrides the default region of the in-use profile, if
+        // set."
+        std::string osDefaultRegion = CSLFetchNameValueDef(
+            papszOptions, "AWS_DEFAULT_REGION",
+            VSIGetPathSpecificOption(osPathForOption.c_str(),
+                                     "AWS_DEFAULT_REGION", ""));
+        if (!osDefaultRegion.empty())
+        {
+            osRegion = std::move(osDefaultRegion);
+        }
     }
 
     std::string osEndpoint = VSIGetPathSpecificOption(
@@ -2416,13 +2449,13 @@ IVSIS3LikeHandleHelper::GetQueryString(bool bAddEmptyValueAfterEqual) const
     for (; oIter != m_oMapQueryParameters.end(); ++oIter)
     {
         if (oIter == m_oMapQueryParameters.begin())
-            osQueryString += "?";
+            osQueryString += '?';
         else
-            osQueryString += "&";
+            osQueryString += '&';
         osQueryString += oIter->first;
         if (!oIter->second.empty() || bAddEmptyValueAfterEqual)
         {
-            osQueryString += "=";
+            osQueryString += '=';
             osQueryString += CPLAWSURLEncode(oIter->second);
         }
     }
@@ -2473,7 +2506,7 @@ void VSIS3HandleHelper::RefreshCredentials(const std::string &osPathForOption,
     if (m_eCredentialsSource == AWSCredentialsSource::EC2)
     {
         std::string osSecretAccessKey, osAccessKeyId, osSessionToken;
-        if (GetConfigurationFromEC2(bForceRefresh, osPathForOption.c_str(),
+        if (GetConfigurationFromEC2(bForceRefresh, osPathForOption,
                                     osSecretAccessKey, osAccessKeyId,
                                     osSessionToken))
         {
@@ -2499,9 +2532,8 @@ void VSIS3HandleHelper::RefreshCredentials(const std::string &osPathForOption,
     {
         std::string osSecretAccessKey, osAccessKeyId, osSessionToken;
         if (GetConfigurationFromAssumeRoleWithWebIdentity(
-                bForceRefresh, osPathForOption.c_str(), std::string(),
-                std::string(), osSecretAccessKey, osAccessKeyId,
-                osSessionToken))
+                bForceRefresh, osPathForOption, std::string(), std::string(),
+                osSecretAccessKey, osAccessKeyId, osSessionToken))
         {
             m_osSecretAccessKey = std::move(osSecretAccessKey);
             m_osAccessKeyId = std::move(osAccessKeyId);
@@ -2576,6 +2608,107 @@ struct curl_slist *VSIS3HandleHelper::GetCurlHeaders(
     if (!osCanonicalQueryString.empty())
         osCanonicalQueryString = osCanonicalQueryString.substr(1);
 
+    // If accessing an AWS account from an AWS VM, check that
+    // AWS is still a sponsor, and if not, make some (kind) noise.
+    if ((m_eCredentialsSource != AWSCredentialsSource::UNINITIALIZED &&
+         m_eCredentialsSource != AWSCredentialsSource::NO_SIGN_REQUEST &&
+         m_eCredentialsSource != AWSCredentialsSource::REGULAR &&
+         m_osEndpoint.find(".amazonaws.com") != std::string::npos)
+#ifdef DEBUG
+        || CPLTestBool(CPLGetConfigOption("GDAL_TEST_NAME_AND_SHAME", "NO"))
+#endif
+    )
+    {
+        static const bool bCheckSponsoring = []()
+        {
+            if (!CPLTestBool(CPLGetConfigOption("GDAL_NAME_AND_SHAME", "YES")))
+                return true;
+
+            const std::string osCacheDir = []()
+            {
+#ifdef _WIN32
+                const char *pszHome =
+                    CPLGetConfigOption("USERPROFILE", nullptr);
+#else
+                const char *pszHome = CPLGetConfigOption("HOME", nullptr);
+#endif
+                if (pszHome != nullptr)
+                {
+                    return CPLFormFilenameSafe(pszHome, ".gdal", nullptr);
+                }
+                else
+                {
+                    const char *pszDir = CPLGetConfigOption("TEMP", "/tmp");
+                    VSIStatBufL sStat;
+                    if (VSIStatL(pszDir, &sStat) == 0)
+                    {
+                        const char *pszUsername =
+                            CPLGetConfigOption("USERNAME", nullptr);
+                        if (pszUsername == nullptr)
+                            pszUsername = CPLGetConfigOption("USER", nullptr);
+
+                        if (pszUsername != nullptr)
+                        {
+                            return CPLFormFilenameSafe(
+                                pszDir, CPLSPrintf(".gdal_%s", pszUsername),
+                                nullptr);
+                        }
+                    }
+                }
+                return std::string();
+            }();
+            if (!osCacheDir.empty())
+            {
+                VSIStatBufL sStat;
+                if (VSIStatL(osCacheDir.c_str(), &sStat) != 0)
+                    CPL_IGNORE_RET_VAL(VSIMkdir(osCacheDir.c_str(), 0755));
+                const std::string osCloudCheck = CPLFormFilenameSafe(
+                    osCacheDir.c_str(), "cloud_check_aws.txt", nullptr);
+                // Sidereal day, why not? "Aim for the stars, expect dust"
+                constexpr int ONE_DAY_IN_SECS = 86164;
+                if (VSIStatL(osCloudCheck.c_str(), &sStat) == 0 &&
+                    sStat.st_mtime + ONE_DAY_IN_SECS >= time(nullptr))
+                {
+                    CPLDebugOnly("GDAL", "%s checked", osCloudCheck.c_str());
+                }
+                else
+                {
+                    FILE *f = fopen(osCloudCheck.c_str(), "wb");
+                    if (f)
+                        fclose(f);
+
+                    const auto PingURL = [](const char *pszURL)
+                    {
+                        CPLErrorStateBackuper oBackuper(CPLQuietErrorHandler);
+                        const char *const apszOptions[] = {
+                            "CUSTOMREQUEST=HEAD", "TIMEOUT=1", nullptr};
+                        auto res = CPLHTTPFetch(pszURL, apszOptions);
+                        const bool bOK = res && !res->pszErrBuf;
+                        CPLHTTPDestroyResult(res);
+                        return bOK;
+                    };
+                    if (!PingURL("https://gdal.org/en/latest/sponsors/"
+                                 "did_aws_sponsor.html") &&
+                        // check that gdal.org is responding to avoid false positive
+                        PingURL("https://gdal.org/en/latest/index.html"))
+                    {
+                        const auto CPLE_NonCooperativeSponsor = CPLE_AppDefined;
+                        CPLError(
+                            CE_Warning, CPLE_NonCooperativeSponsor,
+                            "Due to lack of resources, Amazon S3 access is "
+                            "undergoing minimal maintenance and may "
+                            "be removed in the future unless AWS re-evaluates "
+                            "its decision to stop sponsoring GDAL. If you are "
+                            "interested in keeping this functionality please "
+                            "get in touch with your AWS representative.");
+                    }
+                }
+            }
+            return true;
+        }();
+        CPL_IGNORE_RET_VAL(bCheckSponsoring);
+    }
+
     const std::string osHost(m_bUseVirtualHosting && !m_osBucket.empty()
                                  ? std::string(m_osBucket + "." + m_osEndpoint)
                                  : m_osEndpoint);
@@ -2601,10 +2734,9 @@ struct curl_slist *VSIS3HandleHelper::GetCurlHeaders(
                   m_osSecretAccessKey, m_osAccessKeyId, m_osRegion, m_osService,
                   osVerb, psHeaders, osHost,
                   m_bUseVirtualHosting
-                      ? CPLAWSURLEncode("/" + m_osObjectKey, false).c_str()
+                      ? CPLAWSURLEncode("/" + m_osObjectKey, false)
                       : CPLAWSURLEncode("/" + m_osBucket + "/" + m_osObjectKey,
-                                        false)
-                            .c_str(),
+                                        false),
                   osCanonicalQueryString, osXAMZContentSHA256,
                   true,  // bAddHeaderAMZContentSHA256
                   osXAMZDate);
@@ -2707,48 +2839,53 @@ bool VSIS3HandleHelper::CanRestartOnError(const char *pszErrorMsg,
             }
             return false;
         }
-        if (!m_bUseVirtualHosting &&
-            strncmp(pszEndpoint, m_osBucket.c_str(), m_osBucket.size()) == 0 &&
-            pszEndpoint[m_osBucket.size()] == '.')
+
+        /* If we have a body with
+        <Error><Code>PermanentRedirect</Code><Message>The bucket you are
+        attempting to access must be addressed using the specified endpoint.
+        Please send all future requests to this
+        endpoint.</Message><Bucket>bucket</Bucket><Endpoint>bucket.region.s3.amazonaws.com</Endpoint></Error>
+        and headers like
+        x-amz-bucket-region: eu-west-1
+        then we must use s3-$(x-amz-bucket-region).amazon.com as endpoint. */
+        const char *pszRegionPtr =
+            (pszHeaders != nullptr)
+                ? strstr(pszHeaders, "x-amz-bucket-region: ")
+                : nullptr;
+        if (pszRegionPtr != nullptr)
         {
-            /* If we have a body with
-            <Error><Code>PermanentRedirect</Code><Message>The bucket you are
-            attempting to access must be addressed using the specified endpoint.
-            Please send all future requests to this
-            endpoint.</Message><Bucket>bucket.with.dot</Bucket><Endpoint>bucket.with.dot.s3.amazonaws.com</Endpoint></Error>
-            and headers like
-            x-amz-bucket-region: eu-west-1
-            and the bucket name has dot in it,
-            then we must use s3.$(x-amz-bucket-region).amazon.com as endpoint.
-            See #7154 */
-            const char *pszRegionPtr =
-                (pszHeaders != nullptr)
-                    ? strstr(pszHeaders, "x-amz-bucket-region: ")
-                    : nullptr;
-            if (strchr(m_osBucket.c_str(), '.') != nullptr &&
-                pszRegionPtr != nullptr)
+            std::string osRegion(pszRegionPtr +
+                                 strlen("x-amz-bucket-region: "));
+            size_t nPos = osRegion.find('\r');
+            if (nPos != std::string::npos)
+                osRegion.resize(nPos);
+            if (cpl::starts_with(pszEndpoint, m_osBucket) &&
+                pszEndpoint[m_osBucket.size()] == '.')
             {
-                std::string osRegion(pszRegionPtr +
-                                     strlen("x-amz-bucket-region: "));
-                size_t nPos = osRegion.find('\r');
-                if (nPos != std::string::npos)
-                    osRegion.resize(nPos);
-                SetEndpoint(
-                    CPLSPrintf("s3.%s.amazonaws.com", osRegion.c_str()));
-                SetRegion(osRegion.c_str());
-                CPLDebug(AWS_DEBUG_KEY, "Switching to endpoint %s",
-                         m_osEndpoint.c_str());
-                CPLDebug(AWS_DEBUG_KEY, "Switching to region %s",
-                         m_osRegion.c_str());
-                CPLDestroyXMLNode(psTree);
-                if (!bIsTemporaryRedirect)
-                    VSIS3UpdateParams::UpdateMapFromHandle(this);
-                return true;
+                pszEndpoint += m_osBucket.size() + 1;
             }
 
+            SetEndpoint(pszEndpoint);
+            SetRegion(osRegion);
+            CPLDebug(AWS_DEBUG_KEY, "Switching to endpoint %s",
+                     m_osEndpoint.c_str());
+            CPLDebug(AWS_DEBUG_KEY, "Switching to region %s",
+                     m_osRegion.c_str());
+            CPLDestroyXMLNode(psTree);
+            if (!bIsTemporaryRedirect)
+                VSIS3UpdateParams::UpdateMapFromHandle(this);
+            return true;
+        }
+
+        if (!m_bUseVirtualHosting &&
+            m_osBucket.find('.') == std::string::npos &&
+            cpl::starts_with(pszEndpoint, m_osBucket) &&
+            pszEndpoint[m_osBucket.size()] == '.')
+        {
             m_bUseVirtualHosting = true;
             CPLDebug(AWS_DEBUG_KEY, "Switching to virtual hosting");
         }
+
         SetEndpoint(m_bUseVirtualHosting ? pszEndpoint + m_osBucket.size() + 1
                                          : pszEndpoint);
         CPLDebug(AWS_DEBUG_KEY, "Switching to endpoint %s",
@@ -2931,9 +3068,8 @@ std::string VSIS3HandleHelper::GetSignedURL(CSLConstList papszOptions)
     const std::string osSignature = CPLGetAWS_SIGN4_Signature(
         m_osSecretAccessKey, m_osRegion, "s3", osVerb, psHeaders, osHost,
         m_bUseVirtualHosting
-            ? CPLAWSURLEncode("/" + m_osObjectKey, false).c_str()
-            : CPLAWSURLEncode("/" + m_osBucket + "/" + m_osObjectKey, false)
-                  .c_str(),
+            ? CPLAWSURLEncode("/" + m_osObjectKey, false)
+            : CPLAWSURLEncode("/" + m_osBucket + "/" + m_osObjectKey, false),
         osCanonicalQueryString, "UNSIGNED-PAYLOAD",
         false,  // bAddHeaderAMZContentSHA256
         osXAMZDate, osSignedHeaders);

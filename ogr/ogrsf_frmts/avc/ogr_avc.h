@@ -16,6 +16,8 @@
 #include "ogrsf_frmts.h"
 #include "avc.h"
 
+#include <vector>
+
 constexpr int SERIAL_ACCESS_FID = INT_MIN;
 
 class OGRAVCDataSource;
@@ -53,7 +55,7 @@ class OGRAVCLayer CPL_NON_FINAL : public OGRLayer
         return poFeatureDefn;
     }
 
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
 };
 
 /************************************************************************/
@@ -115,7 +117,7 @@ class OGRAVCBinLayer final : public OGRAVCLayer
     OGRFeature *GetNextFeature() override;
     OGRFeature *GetFeature(GIntBig nFID) override;
 
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
 };
 
 /************************************************************************/
@@ -142,7 +144,7 @@ class OGRAVCBinDataSource final : public OGRAVCDataSource
 
     const OGRLayer *GetLayer(int) const override;
 
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
 
     AVCE00ReadPtr GetInfo()
     {
@@ -173,6 +175,11 @@ class OGRAVCE00Layer final : public OGRAVCLayer
     int nTablePos;
     int nTableBaseField;
     int nTableAttrIndex;
+
+    std::vector<OGRLineString> m_aoArcCache{};
+    bool m_bArcCacheFilled = false;
+
+    const OGRLineString *GetCachedArc(int nArcPos);
 
     bool FormPolygonGeometry(OGRFeature *poFeature, AVCPal *psPAL);
 
@@ -220,7 +227,7 @@ class OGRAVCE00DataSource final : public OGRAVCDataSource
 
     using GDALDataset::GetLayer;
     const OGRLayer *GetLayer(int) const override;
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
     OGRSpatialReference *DSGetSpatialRef() override;
 };
 

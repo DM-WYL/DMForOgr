@@ -133,7 +133,7 @@ OGRErr OGRFlatGeobufEditableLayerSynchronizer::EditableSyncToDisk(
     {
         CPLError(CE_Failure, CPLE_AppDefined, "Error while creating %s",
                  osTmpFilename.c_str());
-        VSIUnlink(osTmpFilename);
+        VSIUnlinkOrEmit(osTmpFilename, CE_Failure);
         return eErr;
     }
 
@@ -150,7 +150,7 @@ OGRErr OGRFlatGeobufEditableLayerSynchronizer::EditableSyncToDisk(
             CPLError(CE_Failure, CPLE_AppDefined, "Cannot rename files");
             return OGRERR_FAILURE;
         }
-        VSIUnlink(osTmpOriFilename);
+        VSIUnlinkOrEmit(osTmpOriFilename, CE_Warning);
     }
 
     VSILFILE *fp = VSIFOpenL(osFilename, "rb+");
@@ -195,7 +195,7 @@ GIntBig OGRFlatGeobufEditableLayer::GetFeatureCount(int bForce)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRFlatGeobufEditableLayer::TestCapability(const char *pszCap) const
+bool OGRFlatGeobufEditableLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCSequentialWrite) || EQUAL(pszCap, OLCRandomWrite) ||
         EQUAL(pszCap, OLCCreateField) || EQUAL(pszCap, OLCDeleteField) ||

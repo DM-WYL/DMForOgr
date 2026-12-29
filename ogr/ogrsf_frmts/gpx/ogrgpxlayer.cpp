@@ -948,7 +948,9 @@ void OGRGPXLayer::dataHandlerCbk(const char *data, int nLen)
     {
         if (m_inExtensions && m_depthLevel > m_interestingDepthLevel + 2)
         {
-            if (data[0] == '\n')
+            // Skip indentation newlines, keep those inside text values
+            if (data[0] == '\n' && (m_osSubElementValue.empty() ||
+                                    m_osSubElementValue.back() == '>'))
                 return;
         }
         try
@@ -1019,11 +1021,8 @@ OGRFeature *OGRGPXLayer::GetNextFeature()
         if (XML_Parse(m_oParser, aBuf.data(), nLen, nDone) == XML_STATUS_ERROR)
         {
             CPLError(CE_Failure, CPLE_AppDefined,
-                     "XML parsing of GPX file failed : "
-                     "%s at line %d, column %d",
-                     XML_ErrorString(XML_GetErrorCode(m_oParser)),
-                     static_cast<int>(XML_GetCurrentLineNumber(m_oParser)),
-                     static_cast<int>(XML_GetCurrentColumnNumber(m_oParser)));
+                     "XML parsing of GPX file failed: %s",
+                     OGRExpatGetParseError(m_oParser));
             m_bStopParsing = true;
             break;
         }
@@ -1358,13 +1357,13 @@ OGRErr OGRGPXLayer::ICreateFeature(OGRFeature *poFeature)
         if (m_poDS->GetLastGPXGeomTypeWritten() == GPX_ROUTE)
         {
             CPLError(CE_Failure, CPLE_NotSupported,
-                     "Cannot write a 'wpt' element after a 'rte' element.\n");
+                     "Cannot write a 'wpt' element after a 'rte' element.");
             return OGRERR_FAILURE;
         }
         else if (m_poDS->GetLastGPXGeomTypeWritten() == GPX_TRACK)
         {
             CPLError(CE_Failure, CPLE_NotSupported,
-                     "Cannot write a 'wpt' element after a 'trk' element.\n");
+                     "Cannot write a 'wpt' element after a 'trk' element.");
             return OGRERR_FAILURE;
         }
 
@@ -1404,7 +1403,7 @@ OGRErr OGRGPXLayer::ICreateFeature(OGRFeature *poFeature)
             m_poDS->GetLastGPXGeomTypeWritten() == GPX_TRACK_POINT)
         {
             CPLError(CE_Failure, CPLE_NotSupported,
-                     "Cannot write a 'rte' element after a 'trk' element.\n");
+                     "Cannot write a 'rte' element after a 'trk' element.");
             return OGRERR_FAILURE;
         }
 
@@ -1604,7 +1603,7 @@ OGRErr OGRGPXLayer::ICreateFeature(OGRFeature *poFeature)
             m_poDS->GetLastGPXGeomTypeWritten() == GPX_TRACK_POINT)
         {
             CPLError(CE_Failure, CPLE_NotSupported,
-                     "Cannot write a 'rte' element after a 'trk' element.\n");
+                     "Cannot write a 'rte' element after a 'trk' element.");
             return OGRERR_FAILURE;
         }
 
@@ -1807,7 +1806,7 @@ OGRErr OGRGPXLayer::CreateField(const OGRFieldDefn *poField, int /*bApproxOK*/)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRGPXLayer::TestCapability(const char *pszCap) const
+bool OGRGPXLayer::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, OLCSequentialWrite))
@@ -1880,13 +1879,9 @@ void OGRGPXLayer::LoadExtensionsSchema()
         if (XML_Parse(m_oSchemaParser, aBuf.data(), nLen, nDone) ==
             XML_STATUS_ERROR)
         {
-            CPLError(
-                CE_Failure, CPLE_AppDefined,
-                "XML parsing of GPX file failed : "
-                "%s at line %d, column %d",
-                XML_ErrorString(XML_GetErrorCode(m_oSchemaParser)),
-                static_cast<int>(XML_GetCurrentLineNumber(m_oSchemaParser)),
-                static_cast<int>(XML_GetCurrentColumnNumber(m_oSchemaParser)));
+            CPLError(CE_Failure, CPLE_AppDefined,
+                     "XML parsing of GPX file failed: %s",
+                     OGRExpatGetParseError(m_oSchemaParser));
             m_bStopParsing = true;
             break;
         }

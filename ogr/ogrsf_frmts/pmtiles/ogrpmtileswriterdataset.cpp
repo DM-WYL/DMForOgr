@@ -51,7 +51,8 @@ CPLErr OGRPMTilesWriterDataset::Close(GDALProgressFunc, void *)
                 }
             }
 
-            VSIUnlink(m_poMBTilesWriterDataset->GetDescription());
+            VSIUnlinkOrEmit(m_poMBTilesWriterDataset->GetDescription(),
+                            CE_Warning);
             m_poMBTilesWriterDataset.reset();
         }
 
@@ -110,7 +111,7 @@ OGRPMTilesWriterDataset::ICreateLayer(const char *pszLayerName,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRPMTilesWriterDataset::TestCapability(const char *pszCap) const
+bool OGRPMTilesWriterDataset::TestCapability(const char *pszCap) const
 {
     return m_poMBTilesWriterDataset->TestCapability(pszCap);
 }

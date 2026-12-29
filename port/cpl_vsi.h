@@ -16,6 +16,7 @@
 #define CPL_VSI_H_INCLUDED
 
 #include "cpl_port.h"
+#include "cpl_error.h"
 #include "cpl_progress.h"
 
 #include <stdbool.h>
@@ -36,7 +37,7 @@ extern "C++"
  * aliases for Standard C I/O, memory allocation and other system functions.
  * They are intended to allow virtualization of disk I/O so that non file data
  * sources can be made to appear as files, and so that additional error trapping
- * and reporting can be interested.  The memory access API is aliased
+ * and reporting can be investigated.  The memory access API is aliased
  * so that special application memory management services can be used.
  *
  * It is intended that each of these functions retains exactly the same
@@ -109,20 +110,20 @@ int CPL_DLL VSIStat(const char *, VSIStatBuf *) CPL_WARN_UNUSED_RESULT;
 
 #ifdef _WIN32
 #define VSI_ISLNK(x) (0) /* N/A on Windows */
-#define VSI_ISREG(x) ((x) & S_IFREG)
-#define VSI_ISDIR(x) ((x) & S_IFDIR)
-#define VSI_ISCHR(x) ((x) & S_IFCHR)
+#define VSI_ISREG(x) (((x) & S_IFREG) != 0)
+#define VSI_ISDIR(x) (((x) & S_IFDIR) != 0)
+#define VSI_ISCHR(x) (((x) & S_IFCHR) != 0)
 #define VSI_ISBLK(x) (0) /* N/A on Windows */
 #else
 /** Test if the file is a symbolic link */
-#define VSI_ISLNK(x) S_ISLNK(x)
+#define VSI_ISLNK(x) (S_ISLNK(x) != 0)
 /** Test if the file is a regular file */
-#define VSI_ISREG(x) S_ISREG(x)
+#define VSI_ISREG(x) (S_ISREG(x) != 0)
 /** Test if the file is a directory */
-#define VSI_ISDIR(x) S_ISDIR(x)
+#define VSI_ISDIR(x) (S_ISDIR(x) != 0)
 /*! @cond Doxygen_Suppress */
-#define VSI_ISCHR(x) S_ISCHR(x)
-#define VSI_ISBLK(x) S_ISBLK(x)
+#define VSI_ISCHR(x) (S_ISCHR(x) != 0)
+#define VSI_ISBLK(x) (S_ISBLK(x) != 0)
 /*! @endcond */
 #endif
 
@@ -473,54 +474,60 @@ struct VSIDIREntry
 const VSIDIREntry CPL_DLL *VSIGetNextDirEntry(VSIDIR *dir);
 void CPL_DLL VSICloseDir(VSIDIR *dir);
 
-int CPL_DLL VSIMkdir(const char *pszPathname, long mode);
-int CPL_DLL VSIMkdirRecursive(const char *pszPathname, long mode);
-int CPL_DLL VSIRmdir(const char *pszDirname);
-int CPL_DLL VSIRmdirRecursive(const char *pszDirname);
-int CPL_DLL VSIUnlink(const char *pszFilename);
-int CPL_DLL *VSIUnlinkBatch(CSLConstList papszFiles);
-int CPL_DLL VSIRename(const char *oldpath, const char *newpath);
+int CPL_DLL VSIMkdir(const char *pszPathname, long mode) CPL_WARN_UNUSED_RESULT;
+int CPL_DLL VSIMkdirRecursive(const char *pszPathname,
+                              long mode) CPL_WARN_UNUSED_RESULT;
+int CPL_DLL VSIRmdir(const char *pszDirname) CPL_WARN_UNUSED_RESULT;
+int CPL_DLL VSIRmdirRecursive(const char *pszDirname) CPL_WARN_UNUSED_RESULT;
+int CPL_DLL VSIUnlink(const char *pszFilename) CPL_WARN_UNUSED_RESULT;
+int CPL_DLL VSIUnlinkOrEmit(const char *pszFilename, CPLErr eErrClass);
+int CPL_DLL *VSIUnlinkBatch(CSLConstList papszFiles) CPL_WARN_UNUSED_RESULT;
+int CPL_DLL VSIRename(const char *oldpath,
+                      const char *newpath) CPL_WARN_UNUSED_RESULT;
 int CPL_DLL VSIMove(const char *oldpath, const char *newpath,
                     const char *const *papszOptions,
-                    GDALProgressFunc pProgressFunc, void *pProgressData);
+                    GDALProgressFunc pProgressFunc,
+                    void *pProgressData) CPL_WARN_UNUSED_RESULT;
 int CPL_DLL VSICopyFile(const char *pszSource, const char *pszTarget,
                         VSILFILE *fpSource, vsi_l_offset nSourceSize,
                         const char *const *papszOptions,
-                        GDALProgressFunc pProgressFunc, void *pProgressData);
+                        GDALProgressFunc pProgressFunc,
+                        void *pProgressData) CPL_WARN_UNUSED_RESULT;
 int CPL_DLL VSICopyFileRestartable(const char *pszSource, const char *pszTarget,
                                    const char *pszInputPayload,
                                    char **ppszOutputPayload,
                                    const char *const *papszOptions,
                                    GDALProgressFunc pProgressFunc,
-                                   void *pProgressData);
+                                   void *pProgressData) CPL_WARN_UNUSED_RESULT;
 int CPL_DLL VSISync(const char *pszSource, const char *pszTarget,
                     const char *const *papszOptions,
                     GDALProgressFunc pProgressFunc, void *pProgressData,
-                    char ***ppapszOutputs);
+                    char ***ppapszOutputs) CPL_WARN_UNUSED_RESULT;
 
 int CPL_DLL VSIMultipartUploadGetCapabilities(
     const char *pszFilename, int *pbNonSequentialUploadSupported,
     int *pbParallelUploadSupported, int *pbAbortSupported,
-    size_t *pnMinPartSize, size_t *pnMaxPartSize, int *pnMaxPartCount);
+    size_t *pnMinPartSize, size_t *pnMaxPartSize,
+    int *pnMaxPartCount) CPL_WARN_UNUSED_RESULT;
 
-char CPL_DLL *VSIMultipartUploadStart(const char *pszFilename,
-                                      CSLConstList papszOptions);
-char CPL_DLL *VSIMultipartUploadAddPart(const char *pszFilename,
-                                        const char *pszUploadId,
-                                        int nPartNumber,
-                                        vsi_l_offset nFileOffset,
-                                        const void *pData, size_t nDataLength,
-                                        CSLConstList papszOptions);
-int CPL_DLL VSIMultipartUploadEnd(const char *pszFilename,
-                                  const char *pszUploadId, size_t nPartIdsCount,
-                                  const char *const *apszPartIds,
-                                  vsi_l_offset nTotalSize,
-                                  CSLConstList papszOptions);
-int CPL_DLL VSIMultipartUploadAbort(const char *pszFilename,
-                                    const char *pszUploadId,
-                                    CSLConstList papszOptions);
+char CPL_DLL *
+VSIMultipartUploadStart(const char *pszFilename,
+                        CSLConstList papszOptions) CPL_WARN_UNUSED_RESULT;
+char CPL_DLL *
+VSIMultipartUploadAddPart(const char *pszFilename, const char *pszUploadId,
+                          int nPartNumber, vsi_l_offset nFileOffset,
+                          const void *pData, size_t nDataLength,
+                          CSLConstList papszOptions) CPL_WARN_UNUSED_RESULT;
+int CPL_DLL VSIMultipartUploadEnd(
+    const char *pszFilename, const char *pszUploadId, size_t nPartIdsCount,
+    const char *const *apszPartIds, vsi_l_offset nTotalSize,
+    CSLConstList papszOptions) CPL_WARN_UNUSED_RESULT;
+int CPL_DLL
+VSIMultipartUploadAbort(const char *pszFilename, const char *pszUploadId,
+                        CSLConstList papszOptions) CPL_WARN_UNUSED_RESULT;
 
-int CPL_DLL VSIAbortPendingUploads(const char *pszFilename);
+int CPL_DLL VSIAbortPendingUploads(const char *pszFilename)
+    CPL_WARN_UNUSED_RESULT;
 
 char CPL_DLL *VSIStrerror(int);
 GIntBig CPL_DLL VSIGetDiskFreeSpace(const char *pszDirname);

@@ -75,10 +75,10 @@ swq_expr_node::swq_expr_node(const char *pszValueIn)
 }
 
 /************************************************************************/
-/*                     swq_expr_node(OGRGeometry *)                     */
+/*                  swq_expr_node(const OGRGeometry *)                  */
 /************************************************************************/
 
-swq_expr_node::swq_expr_node(OGRGeometry *poGeomIn)
+swq_expr_node::swq_expr_node(const OGRGeometry *poGeomIn)
     : field_type(SWQ_GEOMETRY), is_null(poGeomIn == nullptr),
       geometry_value(poGeomIn ? poGeomIn->clone() : nullptr)
 {
@@ -698,9 +698,9 @@ CPLString swq_expr_node::UnparseOperationFromUnparsedSubExpr(char **apszSubExpr)
         case SWQ_MODULUS:
             CPLAssert(nSubExprCount >= 2);
             AddSubExpr(0);
-            osExpr += " ";
+            osExpr += ' ';
             osExpr += poOp->pszName;
-            osExpr += " ";
+            osExpr += ' ';
             AddSubExpr(1);
             if ((nOperation == SWQ_LIKE || nOperation == SWQ_ILIKE) &&
                 nSubExprCount == 3)
@@ -728,10 +728,10 @@ CPLString swq_expr_node::UnparseOperationFromUnparsedSubExpr(char **apszSubExpr)
             for (int i = 1; i < nSubExprCount; i++)
             {
                 if (i > 1)
-                    osExpr += ",";
+                    osExpr += ',';
                 AddSubExpr(i);
             }
-            osExpr += ")";
+            osExpr += ')';
             break;
 
         case SWQ_BETWEEN:
@@ -766,11 +766,11 @@ CPLString swq_expr_node::UnparseOperationFromUnparsedSubExpr(char **apszSubExpr)
                     AddSubExpr(i);
 
                 if (i == 1 && nSubExprCount > 2)
-                    osExpr += "(";
+                    osExpr += '(';
                 else if (i > 1 && i == nSubExprCount - 1)
-                    osExpr += ")";
+                    osExpr += ')';
             }
-            osExpr += ")";
+            osExpr += ')';
             break;
 
         default:  // function style.
@@ -781,10 +781,10 @@ CPLString swq_expr_node::UnparseOperationFromUnparsedSubExpr(char **apszSubExpr)
             for (int i = 0; i < nSubExprCount; i++)
             {
                 if (i > 0)
-                    osExpr += ",";
+                    osExpr += ',';
                 AddSubExpr(i);
             }
-            osExpr += ")";
+            osExpr += ')';
             break;
     }
 
@@ -805,7 +805,7 @@ swq_expr_node *swq_expr_node::Clone()
 /************************************************************************/
 
 swq_expr_node *swq_expr_node::Evaluate(swq_field_fetcher pfnFetcher,
-                                       void *pRecord,
+                                       const void *pRecord,
                                        const swq_evaluation_context &sContext)
 
 {
@@ -813,7 +813,7 @@ swq_expr_node *swq_expr_node::Evaluate(swq_field_fetcher pfnFetcher,
 }
 
 swq_expr_node *swq_expr_node::Evaluate(swq_field_fetcher pfnFetcher,
-                                       void *pRecord,
+                                       const void *pRecord,
                                        const swq_evaluation_context &sContext,
                                        int nRecLevel)
 

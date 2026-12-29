@@ -244,7 +244,7 @@ char **ADRGDataset::GetFileList()
         {
             CPLString osShortMainFilename = CPLGetFilename(osMainFilename);
             CPLString osShortGENFileName = CPLGetFilename(osGENFileName);
-            if (!EQUAL(osShortMainFilename.c_str(), osShortGENFileName.c_str()))
+            if (!cpl::equals_ci(osShortMainFilename, osShortGENFileName))
                 papszFileList =
                     CSLAddString(papszFileList, osGENFileName.c_str());
         }
@@ -270,7 +270,7 @@ void ADRGDataset::AddSubDataset(const char *pszGENFileName,
     CPLString osSubDatasetName;
     osSubDatasetName = "ADRG:";
     osSubDatasetName += pszGENFileName;
-    osSubDatasetName += ",";
+    osSubDatasetName += ',';
     osSubDatasetName += pszIMGFileName;
 
     snprintf(szName, sizeof(szName), "SUBDATASET_%d_NAME", nCount + 1);
@@ -289,7 +289,7 @@ void ADRGDataset::AddSubDataset(const char *pszGENFileName,
 char **ADRGDataset::GetMetadataDomainList()
 {
     return BuildMetadataDomainList(GDALPamDataset::GetMetadataDomainList(),
-                                   TRUE, "SUBDATASETS", nullptr);
+                                   TRUE, GDAL_MDD_SUBDATASETS, nullptr);
 }
 
 /************************************************************************/
@@ -299,7 +299,7 @@ char **ADRGDataset::GetMetadataDomainList()
 CSLConstList ADRGDataset::GetMetadata(const char *pszDomain)
 
 {
-    if (pszDomain != nullptr && EQUAL(pszDomain, "SUBDATASETS"))
+    if (pszDomain != nullptr && EQUAL(pszDomain, GDAL_MDD_SUBDATASETS))
         return papszSubDatasets;
 
     return GDALPamDataset::GetMetadata(pszDomain);
@@ -393,7 +393,7 @@ DDFRecord *ADRGDataset::FindRecordInGENForIMG(DDFModule &module,
         if (record->GetFieldCount() >= 5)
         {
             DDFField *field = record->GetField(0);
-            DDFFieldDefn *fieldDefn = field->GetFieldDefn();
+            const DDFFieldDefn *fieldDefn = field->GetFieldDefn();
             if (!(strcmp(fieldDefn->GetName(), "001") == 0 &&
                   fieldDefn->GetSubfieldCount() == 2))
             {
@@ -429,7 +429,7 @@ DDFRecord *ADRGDataset::FindRecordInGENForIMG(DDFModule &module,
                     *c = 0;
             }
 
-            if (EQUAL(osShortIMGFilename.c_str(), osBAD.c_str()))
+            if (cpl::equals_ci(osShortIMGFilename, osBAD))
             {
                 return record;
             }
@@ -470,7 +470,7 @@ ADRGDataset *ADRGDataset::OpenDataset(const char *pszGENFileName,
     DDFField *field = record->GetField(1);
     if (field == nullptr)
         return nullptr;
-    DDFFieldDefn *fieldDefn = field->GetFieldDefn();
+    const DDFFieldDefn *fieldDefn = field->GetFieldDefn();
 
     if (!(strcmp(fieldDefn->GetName(), "DSI") == 0 &&
           fieldDefn->GetSubfieldCount() == 2))
@@ -616,7 +616,7 @@ ADRGDataset *ADRGDataset::OpenDataset(const char *pszGENFileName,
     }
     CPLDebug("ADRG", "BAD=%s", osBAD.c_str());
 
-    const DDFSubfieldDefn *subfieldDefn = fieldDefn->GetSubfield(14);
+    const DDFSubfieldDefn *subfieldDefn = fieldDefn->GetSubfields()[14].get();
     if (!(strcmp(subfieldDefn->GetName(), "TIF") == 0 &&
           (subfieldDefn->GetFormat())[0] == 'A'))
     {
@@ -673,8 +673,7 @@ ADRGDataset *ADRGDataset::OpenDataset(const char *pszGENFileName,
     VSILFILE *fdIMG = VSIFOpenL(pszIMGFileName, "rb");
     if (fdIMG == nullptr)
     {
-        CPLError(CE_Failure, CPLE_AppDefined, "Cannot open %s\n",
-                 pszIMGFileName);
+        CPLError(CE_Failure, CPLE_AppDefined, "Cannot open %s", pszIMGFileName);
         delete[] TILEINDEX;
         return nullptr;
     }
@@ -858,7 +857,7 @@ char **ADRGDataset::GetGENListFromTHF(const char *pszFileName)
         if (record->GetFieldCount() >= 2)
         {
             DDFField *field = record->GetField(0);
-            DDFFieldDefn *fieldDefn = field->GetFieldDefn();
+            const DDFFieldDefn *fieldDefn = field->GetFieldDefn();
             if (!(strcmp(fieldDefn->GetName(), "001") == 0 &&
                   fieldDefn->GetSubfieldCount() == 2))
             {
@@ -891,8 +890,8 @@ char **ADRGDataset::GetGENListFromTHF(const char *pszFileName)
                 char *c = (char *)strchr(osSubFileName.c_str(), ' ');
                 if (c)
                     *c = 0;
-                if (EQUAL(CPLGetExtensionSafe(osSubFileName.c_str()).c_str(),
-                          "GEN"))
+                if (cpl::equals_ci(CPLGetExtensionSafe(osSubFileName.c_str()),
+                                   "GEN"))
                 {
                     CPLDebug("ADRG", "Found GEN file in THF : %s",
                              osSubFileName.c_str());
@@ -979,7 +978,7 @@ char **ADRGDataset::GetIMGListFromGEN(const char *pszFileName,
         if (record->GetFieldCount() >= 5)
         {
             DDFField *field = record->GetField(0);
-            DDFFieldDefn *fieldDefn = field->GetFieldDefn();
+            const DDFFieldDefn *fieldDefn = field->GetFieldDefn();
             if (!(strcmp(fieldDefn->GetName(), "001") == 0 &&
                   fieldDefn->GetSubfieldCount() == 2))
             {
@@ -1109,7 +1108,7 @@ GDALDataset *ADRGDataset::Open(GDALOpenInfo *poOpenInfo)
             return nullptr;
 
         CPLString osFileName(poOpenInfo->pszFilename);
-        if (EQUAL(CPLGetExtensionSafe(osFileName.c_str()).c_str(), "THF"))
+        if (cpl::equals_ci(CPLGetExtensionSafe(osFileName.c_str()), "THF"))
         {
             char **papszFileNames = GetGENListFromTHF(osFileName.c_str());
             if (papszFileNames == nullptr)
@@ -1141,7 +1140,7 @@ GDALDataset *ADRGDataset::Open(GDALOpenInfo *poOpenInfo)
             }
         }
 
-        if (EQUAL(CPLGetExtensionSafe(osFileName.c_str()).c_str(), "GEN"))
+        if (cpl::equals_ci(CPLGetExtensionSafe(osFileName.c_str()), "GEN"))
         {
             osGENFileName = osFileName;
 

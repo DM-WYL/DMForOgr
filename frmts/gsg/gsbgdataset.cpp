@@ -54,6 +54,7 @@ class GSBGDataset final : public GDALPamDataset
 
     static int Identify(GDALOpenInfo *);
     static GDALDataset *Open(GDALOpenInfo *);
+    static GDALPamDataset *OpenPAM(GDALOpenInfo *);
     static GDALDataset *Create(const char *pszFilename, int nXSize, int nYSize,
                                int nBands, GDALDataType eType, CSLConstList);
     static GDALDataset *CreateCopy(const char *pszFilename,
@@ -243,7 +244,7 @@ CPLErr GSBGRasterBand::IReadBlock(int nBlockXOff, int nBlockYOff, void *pImage)
                   SEEK_SET) != 0)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to seek to beginning of grid row.\n");
+                 "Unable to seek to beginning of grid row.");
         return CE_Failure;
     }
 
@@ -251,7 +252,7 @@ CPLErr GSBGRasterBand::IReadBlock(int nBlockXOff, int nBlockYOff, void *pImage)
         static_cast<unsigned>(nBlockXSize))
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to read block from grid file.\n");
+                 "Unable to read block from grid file.");
         return CE_Failure;
     }
 
@@ -276,7 +277,7 @@ CPLErr GSBGRasterBand::IWriteBlock(int nBlockXOff, int nBlockYOff, void *pImage)
     if (eAccess == GA_ReadOnly)
     {
         CPLError(CE_Failure, CPLE_NoWriteAccess,
-                 "Unable to write block, dataset opened read only.\n");
+                 "Unable to write block, dataset opened read only.");
         return CE_Failure;
     }
 
@@ -314,7 +315,7 @@ CPLErr GSBGRasterBand::IWriteBlock(int nBlockXOff, int nBlockYOff, void *pImage)
                   SEEK_SET) != 0)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to seek to beginning of grid row.\n");
+                 "Unable to seek to beginning of grid row.");
         return CE_Failure;
     }
 
@@ -339,7 +340,7 @@ CPLErr GSBGRasterBand::IWriteBlock(int nBlockXOff, int nBlockYOff, void *pImage)
         static_cast<unsigned>(nBlockXSize))
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write block to grid file.\n");
+                 "Unable to write block to grid file.");
         return CE_Failure;
     }
 
@@ -483,6 +484,11 @@ int GSBGDataset::Identify(GDALOpenInfo *poOpenInfo)
 /************************************************************************/
 
 GDALDataset *GSBGDataset::Open(GDALOpenInfo *poOpenInfo)
+{
+    return OpenPAM(poOpenInfo);
+}
+
+GDALPamDataset *GSBGDataset::OpenPAM(GDALOpenInfo *poOpenInfo)
 
 {
     if (!Identify(poOpenInfo) || poOpenInfo->fpL == nullptr)
@@ -505,7 +511,7 @@ GDALDataset *GSBGDataset::Open(GDALOpenInfo *poOpenInfo)
     if (VSIFSeekL(poDS->fp, 4, SEEK_SET) != 0)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to seek to start of grid file header.\n");
+                 "Unable to seek to start of grid file header.");
         return nullptr;
     }
 
@@ -513,14 +519,14 @@ GDALDataset *GSBGDataset::Open(GDALOpenInfo *poOpenInfo)
     GInt16 nTemp;
     if (VSIFReadL((void *)&nTemp, 2, 1, poDS->fp) != 1)
     {
-        CPLError(CE_Failure, CPLE_FileIO, "Unable to read raster X size.\n");
+        CPLError(CE_Failure, CPLE_FileIO, "Unable to read raster X size.");
         return nullptr;
     }
     poDS->nRasterXSize = CPL_LSBWORD16(nTemp);
 
     if (VSIFReadL((void *)&nTemp, 2, 1, poDS->fp) != 1)
     {
-        CPLError(CE_Failure, CPLE_FileIO, "Unable to read raster Y size.\n");
+        CPLError(CE_Failure, CPLE_FileIO, "Unable to read raster Y size.");
         return nullptr;
     }
     poDS->nRasterYSize = CPL_LSBWORD16(nTemp);
@@ -539,7 +545,7 @@ GDALDataset *GSBGDataset::Open(GDALOpenInfo *poOpenInfo)
     double dfTemp;
     if (VSIFReadL((void *)&dfTemp, 8, 1, poDS->fp) != 1)
     {
-        CPLError(CE_Failure, CPLE_FileIO, "Unable to read minimum X value.\n");
+        CPLError(CE_Failure, CPLE_FileIO, "Unable to read minimum X value.");
         return nullptr;
     }
     CPL_LSBPTR64(&dfTemp);
@@ -547,7 +553,7 @@ GDALDataset *GSBGDataset::Open(GDALOpenInfo *poOpenInfo)
 
     if (VSIFReadL((void *)&dfTemp, 8, 1, poDS->fp) != 1)
     {
-        CPLError(CE_Failure, CPLE_FileIO, "Unable to read maximum X value.\n");
+        CPLError(CE_Failure, CPLE_FileIO, "Unable to read maximum X value.");
         return nullptr;
     }
     CPL_LSBPTR64(&dfTemp);
@@ -555,7 +561,7 @@ GDALDataset *GSBGDataset::Open(GDALOpenInfo *poOpenInfo)
 
     if (VSIFReadL((void *)&dfTemp, 8, 1, poDS->fp) != 1)
     {
-        CPLError(CE_Failure, CPLE_FileIO, "Unable to read minimum Y value.\n");
+        CPLError(CE_Failure, CPLE_FileIO, "Unable to read minimum Y value.");
         return nullptr;
     }
     CPL_LSBPTR64(&dfTemp);
@@ -563,7 +569,7 @@ GDALDataset *GSBGDataset::Open(GDALOpenInfo *poOpenInfo)
 
     if (VSIFReadL((void *)&dfTemp, 8, 1, poDS->fp) != 1)
     {
-        CPLError(CE_Failure, CPLE_FileIO, "Unable to read maximum Y value.\n");
+        CPLError(CE_Failure, CPLE_FileIO, "Unable to read maximum Y value.");
         return nullptr;
     }
     CPL_LSBPTR64(&dfTemp);
@@ -571,7 +577,7 @@ GDALDataset *GSBGDataset::Open(GDALOpenInfo *poOpenInfo)
 
     if (VSIFReadL((void *)&dfTemp, 8, 1, poDS->fp) != 1)
     {
-        CPLError(CE_Failure, CPLE_FileIO, "Unable to read minimum Z value.\n");
+        CPLError(CE_Failure, CPLE_FileIO, "Unable to read minimum Z value.");
         return nullptr;
     }
     CPL_LSBPTR64(&dfTemp);
@@ -579,7 +585,7 @@ GDALDataset *GSBGDataset::Open(GDALOpenInfo *poOpenInfo)
 
     if (VSIFReadL((void *)&dfTemp, 8, 1, poDS->fp) != 1)
     {
-        CPLError(CE_Failure, CPLE_FileIO, "Unable to read maximum Z value.\n");
+        CPLError(CE_Failure, CPLE_FileIO, "Unable to read maximum Z value.");
         return nullptr;
     }
     CPL_LSBPTR64(&dfTemp);
@@ -644,7 +650,7 @@ CPLErr GSBGDataset::SetGeoTransform(const GDALGeoTransform &gt)
     if (eAccess == GA_ReadOnly)
     {
         CPLError(CE_Failure, CPLE_NoWriteAccess,
-                 "Unable to set GeoTransform, dataset opened read only.\n");
+                 "Unable to set GeoTransform, dataset opened read only.");
         return CE_Failure;
     }
 
@@ -691,14 +697,14 @@ CPLErr GSBGDataset::WriteHeader(VSILFILE *fp, int nXSize, int nYSize,
     if (VSIFSeekL(fp, 0, SEEK_SET) != 0)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to seek to start of grid file.\n");
+                 "Unable to seek to start of grid file.");
         return CE_Failure;
     }
 
     if (VSIFWriteL((void *)"DSBB", 1, 4, fp) != 4)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write signature to grid file.\n");
+                 "Unable to write signature to grid file.");
         return CE_Failure;
     }
 
@@ -707,7 +713,7 @@ CPLErr GSBGDataset::WriteHeader(VSILFILE *fp, int nXSize, int nYSize,
     if (VSIFWriteL((void *)&nTemp, 2, 1, fp) != 1)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write raster X size to grid file.\n");
+                 "Unable to write raster X size to grid file.");
         return CE_Failure;
     }
 
@@ -716,7 +722,7 @@ CPLErr GSBGDataset::WriteHeader(VSILFILE *fp, int nXSize, int nYSize,
     if (VSIFWriteL((void *)&nTemp, 2, 1, fp) != 1)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write raster Y size to grid file.\n");
+                 "Unable to write raster Y size to grid file.");
         return CE_Failure;
     }
 
@@ -725,7 +731,7 @@ CPLErr GSBGDataset::WriteHeader(VSILFILE *fp, int nXSize, int nYSize,
     if (VSIFWriteL((void *)&dfTemp, 8, 1, fp) != 1)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write minimum X value to grid file.\n");
+                 "Unable to write minimum X value to grid file.");
         return CE_Failure;
     }
 
@@ -734,7 +740,7 @@ CPLErr GSBGDataset::WriteHeader(VSILFILE *fp, int nXSize, int nYSize,
     if (VSIFWriteL((void *)&dfTemp, 8, 1, fp) != 1)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write maximum X value to grid file.\n");
+                 "Unable to write maximum X value to grid file.");
         return CE_Failure;
     }
 
@@ -743,7 +749,7 @@ CPLErr GSBGDataset::WriteHeader(VSILFILE *fp, int nXSize, int nYSize,
     if (VSIFWriteL((void *)&dfTemp, 8, 1, fp) != 1)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write minimum Y value to grid file.\n");
+                 "Unable to write minimum Y value to grid file.");
         return CE_Failure;
     }
 
@@ -752,7 +758,7 @@ CPLErr GSBGDataset::WriteHeader(VSILFILE *fp, int nXSize, int nYSize,
     if (VSIFWriteL((void *)&dfTemp, 8, 1, fp) != 1)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write maximum Y value to grid file.\n");
+                 "Unable to write maximum Y value to grid file.");
         return CE_Failure;
     }
 
@@ -761,7 +767,7 @@ CPLErr GSBGDataset::WriteHeader(VSILFILE *fp, int nXSize, int nYSize,
     if (VSIFWriteL((void *)&dfTemp, 8, 1, fp) != 1)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write minimum Z value to grid file.\n");
+                 "Unable to write minimum Z value to grid file.");
         return CE_Failure;
     }
 
@@ -770,7 +776,7 @@ CPLErr GSBGDataset::WriteHeader(VSILFILE *fp, int nXSize, int nYSize,
     if (VSIFWriteL((void *)&dfTemp, 8, 1, fp) != 1)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write maximum Z value to grid file.\n");
+                 "Unable to write maximum Z value to grid file.");
         return CE_Failure;
     }
 
@@ -855,7 +861,7 @@ GDALDataset *GSBGDataset::Create(const char *pszFilename, int nXSize,
             {
                 VSIFCloseL(fp);
                 CPLError(CE_Failure, CPLE_FileIO,
-                         "Unable to write grid cell.  Disk full?\n");
+                         "Unable to write grid cell.  Disk full?");
                 return nullptr;
             }
         }
@@ -863,7 +869,8 @@ GDALDataset *GSBGDataset::Create(const char *pszFilename, int nXSize,
 
     VSIFCloseL(fp);
 
-    return (GDALDataset *)GDALOpen(pszFilename, GA_Update);
+    GDALOpenInfo oOpenInfo(pszFilename, GA_Update);
+    return Open(&oOpenInfo);
 }
 
 /************************************************************************/
@@ -884,7 +891,7 @@ GDALDataset *GSBGDataset::CreateCopy(const char *pszFilename,
     {
         CPLError(
             CE_Failure, CPLE_NotSupported,
-            "GSBG driver does not support source dataset with zero band.\n");
+            "GSBG driver does not support source datasets with zero bands.");
         return nullptr;
     }
     else if (nBands > 1)
@@ -893,13 +900,13 @@ GDALDataset *GSBGDataset::CreateCopy(const char *pszFilename,
         {
             CPLError(CE_Failure, CPLE_NotSupported,
                      "Unable to create copy, Golden Software Binary Grid "
-                     "format only supports one raster band.\n");
+                     "format only supports one raster band.");
             return nullptr;
         }
         else
             CPLError(CE_Warning, CPLE_NotSupported,
                      "Golden Software Binary Grid format only supports one "
-                     "raster band, first band will be copied.\n");
+                     "raster band, first band will be copied.");
     }
 
     GDALRasterBand *poSrcBand = poSrcDS->GetRasterBand(1);
@@ -910,7 +917,7 @@ GDALDataset *GSBGDataset::CreateCopy(const char *pszFilename,
 
     if (!pfnProgress(0.0, nullptr, pProgressData))
     {
-        CPLError(CE_Failure, CPLE_UserInterrupt, "User terminated\n");
+        CPLError(CE_Failure, CPLE_UserInterrupt, "User terminated");
         return nullptr;
     }
 
@@ -991,7 +998,7 @@ GDALDataset *GSBGDataset::CreateCopy(const char *pszFilename,
             VSIFCloseL(fp);
             VSIFree(pfData);
             CPLError(CE_Failure, CPLE_FileIO,
-                     "Unable to write grid row. Disk full?\n");
+                     "Unable to write grid row. Disk full?");
             return nullptr;
         }
 
@@ -1019,7 +1026,8 @@ GDALDataset *GSBGDataset::CreateCopy(const char *pszFilename,
 
     VSIFCloseL(fp);
 
-    GDALPamDataset *poDS = (GDALPamDataset *)GDALOpen(pszFilename, GA_Update);
+    GDALOpenInfo oOpenInfo(pszFilename, GA_Update);
+    GDALPamDataset *poDS = OpenPAM(&oOpenInfo);
     if (poDS)
     {
         poDS->CloneInfo(poSrcDS, GCIF_PAM_DEFAULT);

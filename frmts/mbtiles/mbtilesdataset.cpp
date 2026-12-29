@@ -29,6 +29,7 @@
 
 #include "zlib.h"
 #include "ogrlibjsonutils.h"
+#include "mbtiles.h"
 
 #include <math.h>
 #include <algorithm>
@@ -269,7 +270,7 @@ class MBTilesVectorLayer final : public OGRLayer
     }
 
     GIntBig GetFeatureCount(int bForce) override;
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
 
     OGRErr IGetExtent(int iGeomField, OGREnvelope *psExtent,
                       bool bForce) override;
@@ -493,8 +494,6 @@ char *MBTilesDataset::FindKey(int iPixel, int iLine)
 
     char *pszKey = nullptr;
 
-    OGRLayerH hSQLLyr;
-    OGRFeatureH hFeat;
     json_object *poGrid = nullptr;
     int i;
 
@@ -505,11 +504,11 @@ char *MBTilesDataset::FindKey(int iPixel, int iLine)
                    "zoom_level = %d AND tile_column = %d AND tile_row = %d",
                    m_nZoomLevel, nTileColumn, nTileRow);
     CPLDebug("MBTILES", "%s", pszSQL);
-    hSQLLyr = GDALDatasetExecuteSQL(hDS, pszSQL, nullptr, nullptr);
+    OGRLayerH hSQLLyr = GDALDatasetExecuteSQL(hDS, pszSQL, nullptr, nullptr);
     if (hSQLLyr == nullptr)
         return nullptr;
 
-    hFeat = OGR_L_GetNextFeature(hSQLLyr);
+    OGRFeatureH hFeat = OGR_L_GetNextFeature(hSQLLyr);
     if (hFeat == nullptr || !OGR_F_IsFieldSetAndNotNull(hFeat, 0))
     {
         OGR_F_Destroy(hFeat);
@@ -665,10 +664,8 @@ end:
     if (jsobj)
         json_object_put(jsobj);
     VSIFree(pabyUncompressed);
-    if (hFeat)
-        OGR_F_Destroy(hFeat);
-    if (hSQLLyr)
-        GDALDatasetReleaseResultSet(hDS, hSQLLyr);
+    OGR_F_Destroy(hFeat);
+    GDALDatasetReleaseResultSet(hDS, hSQLLyr);
 
     return pszKey;
 }
@@ -915,7 +912,7 @@ MBTilesDataset::~MBTilesDataset()
 
     if (!m_osMetadataMemFilename.empty())
     {
-        VSIUnlink(m_osMetadataMemFilename);
+        CPL_IGNORE_RET_VAL(VSIUnlink(m_osMetadataMemFilename));
     }
 }
 
@@ -1271,7 +1268,8 @@ bool MBTilesDataset::InitRaster(MBTilesDataset *poParentDS, int nZoomLevel,
 
     ComputeTileAndPixelShifts();
 
-    GDALDataset::SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+    GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                 GDAL_MDD_IMAGE_STRUCTURE);
     GDALDataset::SetMetadataItem("ZOOM_LEVEL", CPLSPrintf("%d", m_nZoomLevel));
 
     if (poParentDS)
@@ -1314,10 +1312,10 @@ CPLErr MBTilesDataset::SetSpatialRef(const OGRSpatialReference *poSRS)
         return CE_Failure;
     }
 
-    if (poSRS == nullptr || poSRS->GetAuthorityName(nullptr) == nullptr ||
-        !EQUAL(poSRS->GetAuthorityName(nullptr), "EPSG") ||
-        poSRS->GetAuthorityCode(nullptr) == nullptr ||
-        !EQUAL(poSRS->GetAuthorityCode(nullptr), "3857"))
+    if (poSRS == nullptr || poSRS->GetAuthorityName() == nullptr ||
+        !EQUAL(poSRS->GetAuthorityName(), "EPSG") ||
+        poSRS->GetAuthorityCode() == nullptr ||
+        !EQUAL(poSRS->GetAuthorityCode(), "3857"))
     {
         CPLError(CE_Failure, CPLE_NotSupported,
                  "Only EPSG:3857 supported on MBTiles dataset");
@@ -1371,7 +1369,7 @@ CSLConstList MBTilesDataset::GetMetadata(const char *pszDomain)
         {
             CPLString osName = OGR_F_GetFieldAsString(hFeat, 0);
             CPLString osValue = OGR_F_GetFieldAsString(hFeat, 1);
-            if (osName[0] != '\0' && !STARTS_WITH(osValue, "function(") &&
+            if (osName[0] != '\0' && !cpl::starts_with(osValue, "function(") &&
                 strstr(osValue, "<img ") == nullptr &&
                 strstr(osValue, "<p>") == nullptr &&
                 strstr(osValue, "</p>") == nullptr &&
@@ -1493,7 +1491,7 @@ MBTilesVectorLayer::~MBTilesVectorLayer()
         GDALDatasetReleaseResultSet(m_poDS->hDS, m_hTileIteratorLyr);
     if (!m_osTmpFilename.empty())
     {
-        VSIUnlink(m_osTmpFilename);
+        CPL_IGNORE_RET_VAL(VSIUnlink(m_osTmpFilename));
     }
     if (m_hTileDS)
         GDALClose(m_hTileDS);
@@ -1503,7 +1501,7 @@ MBTilesVectorLayer::~MBTilesVectorLayer()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int MBTilesVectorLayer::TestCapability(const char *pszCap) const
+bool MBTilesVectorLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCStringsAsUTF8) ||
         EQUAL(pszCap, OLCFastSpatialFilter) || EQUAL(pszCap, OLCFastGetExtent))
@@ -1675,7 +1673,7 @@ GIntBig MBTilesVectorLayer::GetFeatureCount(int bForce)
 
                 if (!m_osTmpFilename.empty())
                 {
-                    VSIUnlink(m_osTmpFilename);
+                    CPL_IGNORE_RET_VAL(VSIUnlink(m_osTmpFilename));
                 }
                 m_osTmpFilename = VSIMemGenerateHiddenFilename(
                     CPLSPrintf("mvt_%d_%d.pbf", m_nX, m_nY));
@@ -1759,7 +1757,7 @@ OGRFeature *MBTilesVectorLayer::GetNextSrcFeature()
 
             if (!m_osTmpFilename.empty())
             {
-                VSIUnlink(m_osTmpFilename);
+                CPL_IGNORE_RET_VAL(VSIUnlink(m_osTmpFilename));
             }
             m_osTmpFilename = VSIMemGenerateHiddenFilename(
                 CPLSPrintf("mvt_%d_%d.pbf", m_nX, m_nY));
@@ -1915,7 +1913,7 @@ OGRFeature *MBTilesVectorLayer::GetFeature(GIntBig nFID)
     }
     GDALClose(hTileDS);
 
-    VSIUnlink(osTmpFilename);
+    CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
 
     return poFeature;
 }
@@ -2059,6 +2057,7 @@ static int MBTilesGetMinMaxZoomLevel(GDALDatasetH hDS, int bHasMap,
         GDALDatasetReleaseResultSet(hDS, hSQLLyr);
     }
 
+    // cppcheck-suppress knownConditionTrueFalse
     if (!bHasMinMaxLevel)
     {
 #define OPTIMIZED_FOR_VSICURL
@@ -2536,7 +2535,7 @@ static int MBTilesGetBandCountAndTileSize(bool bIsVSICURL, GDALDatasetH &hDS,
                                       apszAllowedDrivers, nullptr, nullptr);
     if (hDSTile == nullptr)
     {
-        VSIUnlink(osMemFileName.c_str());
+        CPL_IGNORE_RET_VAL(VSIUnlink(osMemFileName.c_str()));
         OGR_F_Destroy(hFeat);
         GDALDatasetReleaseResultSet(hDS, hSQLLyr);
         return -1;
@@ -2551,7 +2550,7 @@ static int MBTilesGetBandCountAndTileSize(bool bIsVSICURL, GDALDatasetH &hDS,
         CPLError(CE_Failure, CPLE_NotSupported,
                  "Unsupported tile characteristics");
         GDALClose(hDSTile);
-        VSIUnlink(osMemFileName.c_str());
+        CPL_IGNORE_RET_VAL(VSIUnlink(osMemFileName.c_str()));
         OGR_F_Destroy(hFeat);
         GDALDatasetReleaseResultSet(hDS, hSQLLyr);
         return -1;
@@ -2573,7 +2572,7 @@ static int MBTilesGetBandCountAndTileSize(bool bIsVSICURL, GDALDatasetH &hDS,
     }
 
     GDALClose(hDSTile);
-    VSIUnlink(osMemFileName.c_str());
+    CPL_IGNORE_RET_VAL(VSIUnlink(osMemFileName.c_str()));
     OGR_F_Destroy(hFeat);
     GDALDatasetReleaseResultSet(hDS, hSQLLyr);
 
@@ -2997,7 +2996,7 @@ bool MBTilesDataset::CreateInternal(const char *pszFilename, int nXSize,
     m_osBounds = CSLFetchNameValueDef(papszOptions, "BOUNDS", "");
     m_osCenter = CSLFetchNameValueDef(papszOptions, "CENTER", "");
 
-    VSIUnlink(pszFilename);
+    CPL_IGNORE_RET_VAL(VSIUnlink(pszFilename));
     SetDescription(pszFilename);
 
     int rc;
@@ -3328,8 +3327,8 @@ GDALDataset *MBTilesDataset::CreateCopy(const char *pszFilename,
         OGRSpatialReference oSrcSRS;
         oSrcSRS.SetFromUserInput(poSrcDS->GetProjectionRef());
         oSrcSRS.AutoIdentifyEPSG();
-        if (oSrcSRS.GetAuthorityCode(nullptr) == nullptr ||
-            atoi(oSrcSRS.GetAuthorityCode(nullptr)) != 3857)
+        if (oSrcSRS.GetAuthorityCode() == nullptr ||
+            atoi(oSrcSRS.GetAuthorityCode()) != 3857)
         {
             nTargetBands++;
         }
@@ -3703,22 +3702,6 @@ void GDALRegister_MBTiles()
     poDriver->SetMetadataItem(GDAL_DMD_EXTENSION, "mbtiles");
     poDriver->SetMetadataItem(GDAL_DMD_CREATIONDATATYPES, "Byte");
 
-#define COMPRESSION_OPTIONS                                                    \
-    "  <Option name='TILE_FORMAT' scope='raster' type='string-select' "        \
-    "description='Format to use to create tiles' default='PNG'>"               \
-    "    <Value>PNG</Value>"                                                   \
-    "    <Value>PNG8</Value>"                                                  \
-    "    <Value>JPEG</Value>"                                                  \
-    "    <Value>WEBP</Value>"                                                  \
-    "  </Option>"                                                              \
-    "  <Option name='QUALITY' scope='raster' type='int' min='1' max='100' "    \
-    "description='Quality for JPEG and WEBP tiles' default='75'/>"             \
-    "  <Option name='ZLEVEL' scope='raster' type='int' min='1' max='9' "       \
-    "description='DEFLATE compression level for PNG tiles' default='6'/>"      \
-    "  <Option name='DITHER' scope='raster' type='boolean' "                   \
-    "description='Whether to apply Floyd-Steinberg dithering (for "            \
-    "TILE_FORMAT=PNG8)' default='NO'/>"
-
     poDriver->SetMetadataItem(
         GDAL_DMD_OPENOPTIONLIST,
         "<OpenOptionList>"
@@ -3743,7 +3726,7 @@ void GDALRegister_MBTiles()
         "description='Maximum Y of area of interest'/>"
         "  <Option name='USE_BOUNDS' scope='raster,vector' type='boolean' "
         "description='Whether to use the bounds metadata, when available, to "
-        "determine the AOI' default='YES'/>" COMPRESSION_OPTIONS
+        "determine the AOI' default='YES'/>" MBTILES_COMPRESSION_OPTIONS
         "  <Option name='CLIP' scope='vector' type='boolean' "
         "description='Whether to clip geometries to tile extent' "
         "default='YES'/>"
@@ -3758,53 +3741,7 @@ void GDALRegister_MBTiles()
 
     poDriver->SetMetadataItem(
         GDAL_DMD_CREATIONOPTIONLIST,
-        "<CreationOptionList>"
-        "  <Option name='NAME' scope='raster,vector' type='string' "
-        "description='Tileset name'/>"
-        "  <Option name='DESCRIPTION' scope='raster,vector' type='string' "
-        "description='A description of the layer'/>"
-        "  <Option name='TYPE' scope='raster,vector' type='string-select' "
-        "description='Layer type' default='overlay'>"
-        "    <Value>overlay</Value>"
-        "    <Value>baselayer</Value>"
-        "  </Option>"
-        "  <Option name='ELEVATION_TYPE' scope='raster' type='string-select' "
-        "description='Type of elevation encoding' default=''>"
-        "    <Value></Value>"
-        "    <Value>terrain-rgb</Value>"
-        "  </Option>"
-        "  <Option name='VERSION' scope='raster' type='string' "
-        "description='The version of the tileset, as a plain number' "
-        "default='1.1'/>"
-        "  <Option name='BLOCKSIZE' scope='raster' type='int' "
-        "description='Block size in pixels' default='256' min='64' "
-        "max='8192'/>" COMPRESSION_OPTIONS
-        "  <Option name='ZOOM_LEVEL_STRATEGY' scope='raster' "
-        "type='string-select' description='Strategy to determine zoom level.' "
-        "default='AUTO'>"
-        "    <Value>AUTO</Value>"
-        "    <Value>LOWER</Value>"
-        "    <Value>UPPER</Value>"
-        "  </Option>"
-        "  <Option name='RESAMPLING' scope='raster' type='string-select' "
-        "description='Resampling algorithm.' default='BILINEAR'>"
-        "    <Value>NEAREST</Value>"
-        "    <Value>BILINEAR</Value>"
-        "    <Value>CUBIC</Value>"
-        "    <Value>CUBICSPLINE</Value>"
-        "    <Value>LANCZOS</Value>"
-        "    <Value>MODE</Value>"
-        "    <Value>AVERAGE</Value>"
-        "  </Option>"
-        "  <Option name='WRITE_BOUNDS' scope='raster' type='boolean' "
-        "description='Whether to write the bounds metadata' default='YES'/>"
-        "  <Option name='WRITE_MINMAXZOOM' scope='raster' type='boolean' "
-        "description='Whether to write the minzoom and maxzoom metadata' "
-        "default='YES'/>"
-        "  <Option name='BOUNDS' scope='raster,vector' type='string' "
-        "description='Override default value for bounds metadata item'/>"
-        "  <Option name='CENTER' scope='raster,vector' type='string' "
-        "description='Override default value for center metadata item'/>"
+        "<CreationOptionList>" MBTILES_RASTER_CREATION_OPTIONS
 #ifdef HAVE_MVT_WRITE_SUPPORT
         MVT_MBTILES_COMMON_DSCO
 #endif

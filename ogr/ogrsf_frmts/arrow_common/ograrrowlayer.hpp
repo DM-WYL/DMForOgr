@@ -108,9 +108,10 @@ OGRArrowLayer::LoadGDALSchema(const arrow::KeyValueMetadata *kv_metadata)
                         for (int iType = 0;
                              iType <= static_cast<int>(OFTMaxType); iType++)
                         {
-                            if (EQUAL(osType.c_str(),
-                                      OGRFieldDefn::GetFieldTypeName(
-                                          static_cast<OGRFieldType>(iType))))
+                            if (cpl::equals_ci(
+                                    osType,
+                                    OGRFieldDefn::GetFieldTypeName(
+                                        static_cast<OGRFieldType>(iType))))
                             {
                                 poFieldDefn->SetType(
                                     static_cast<OGRFieldType>(iType));
@@ -123,10 +124,11 @@ OGRArrowLayer::LoadGDALSchema(const arrow::KeyValueMetadata *kv_metadata)
                                  iSubType <= static_cast<int>(OFSTMaxSubType);
                                  iSubType++)
                             {
-                                if (EQUAL(osSubType.c_str(),
-                                          OGRFieldDefn::GetFieldSubTypeName(
-                                              static_cast<OGRFieldSubType>(
-                                                  iSubType))))
+                                if (cpl::equals_ci(
+                                        osSubType,
+                                        OGRFieldDefn::GetFieldSubTypeName(
+                                            static_cast<OGRFieldSubType>(
+                                                iSubType))))
                                 {
                                     poFieldDefn->SetSubType(
                                         static_cast<OGRFieldSubType>(iSubType));
@@ -471,6 +473,7 @@ inline bool OGRArrowLayer::MapArrowTypeToOGR(
         }
 
         case arrow::Type::LIST:
+        case arrow::Type::LARGE_LIST:
         case arrow::Type::FIXED_SIZE_LIST:
         {
             bTypeOK = true;
@@ -581,7 +584,6 @@ inline bool OGRArrowLayer::MapArrowTypeToOGR(
         case arrow::Type::DICTIONARY:
         case arrow::Type::EXTENSION:
         case arrow::Type::DURATION:
-        case arrow::Type::LARGE_LIST:
         case arrow::Type::INTERVAL_MONTH_DAY_NANO:
 #if ARROW_VERSION_MAJOR >= 12
         case arrow::Type::RUN_END_ENCODED:
@@ -624,6 +626,11 @@ inline bool OGRArrowLayer::MapArrowTypeToOGR(
                         OGR_GetFieldSubTypeName(eSubType),
                         OGR_GetFieldSubTypeName(poGDALFieldDefn->GetSubType()));
                 }
+            }
+            else if (eType == OFTString &&
+                     poGDALFieldDefn->GetType() == OFTDateTime)
+            {
+                oField.SetType(OFTDateTime);
             }
             else
             {
@@ -1676,13 +1683,30 @@ static CPLJSONObject GetObjectAsJSON(const arrow::Array *array,
     }
 }
 
+template <class ArrowType>
+static int GetListLength(const ArrowType *array, int64_t nIdxInArray)
+{
+    const auto nCount = array->value_length(nIdxInArray);
+    if constexpr (!std::is_same_v<decltype(nCount), int>)
+    {
+        // Should be >, but >= makes coverity scan happy
+        if (nCount >= INT_MAX)
+        {
+            CPLError(CE_Failure, CPLE_NotSupported,
+                     "More than %d values in list. Clamping to it", INT_MAX);
+            return INT_MAX;
+        }
+    }
+    return static_cast<int>(nCount);
+}
+
 template <class OGRType, class ArrowType, class ArrayType>
 static void ReadList(OGRFeature *poFeature, int i, int64_t nIdxInArray,
                      const ArrayType *array)
 {
     const auto values = std::static_pointer_cast<ArrowType>(array->values());
     const auto nIdxStart = array->value_offset(nIdxInArray);
-    const int nCount = array->value_length(nIdxInArray);
+    const int nCount = GetListLength(array, nIdxInArray);
     std::vector<OGRType> aValues;
     aValues.reserve(nCount);
     for (int k = 0; k < nCount; k++)
@@ -1699,7 +1723,7 @@ static void ReadListDouble(OGRFeature *poFeature, int i, int64_t nIdxInArray,
     const auto values = std::static_pointer_cast<ArrowType>(array->values());
     const auto rawValues = values->raw_values();
     const auto nIdxStart = array->value_offset(nIdxInArray);
-    const int nCount = array->value_length(nIdxInArray);
+    const int nCount = GetListLength(array, nIdxInArray);
     std::vector<double> aValues;
     aValues.reserve(nCount);
     for (int k = 0; k < nCount; k++)
@@ -1772,7 +1796,7 @@ static void ReadList(OGRFeature *poFeature, int i, int64_t nIdxInArray,
             const auto values = std::static_pointer_cast<arrow::HalfFloatArray>(
                 array->values());
             const auto nIdxStart = array->value_offset(nIdxInArray);
-            const int nCount = array->value_length(nIdxInArray);
+            const int nCount = GetListLength(array, nIdxInArray);
             std::vector<double> aValues;
             aValues.reserve(nCount);
             for (int k = 0; k < nCount; k++)
@@ -1809,7 +1833,7 @@ static void ReadList(OGRFeature *poFeature, int i, int64_t nIdxInArray,
             const auto values = std::static_pointer_cast<arrow::Decimal32Array>(
                 array->values());
             const auto nIdxStart = array->value_offset(nIdxInArray);
-            const int nCount = array->value_length(nIdxInArray);
+            const int nCount = GetListLength(array, nIdxInArray);
             std::vector<double> aValues;
             aValues.reserve(nCount);
             for (int k = 0; k < nCount; k++)
@@ -1829,7 +1853,7 @@ static void ReadList(OGRFeature *poFeature, int i, int64_t nIdxInArray,
             const auto values = std::static_pointer_cast<arrow::Decimal64Array>(
                 array->values());
             const auto nIdxStart = array->value_offset(nIdxInArray);
-            const int nCount = array->value_length(nIdxInArray);
+            const int nCount = GetListLength(array, nIdxInArray);
             std::vector<double> aValues;
             aValues.reserve(nCount);
             for (int k = 0; k < nCount; k++)
@@ -1851,7 +1875,7 @@ static void ReadList(OGRFeature *poFeature, int i, int64_t nIdxInArray,
                 std::static_pointer_cast<arrow::Decimal128Array>(
                     array->values());
             const auto nIdxStart = array->value_offset(nIdxInArray);
-            const int nCount = array->value_length(nIdxInArray);
+            const int nCount = GetListLength(array, nIdxInArray);
             std::vector<double> aValues;
             aValues.reserve(nCount);
             for (int k = 0; k < nCount; k++)
@@ -1872,7 +1896,7 @@ static void ReadList(OGRFeature *poFeature, int i, int64_t nIdxInArray,
                 std::static_pointer_cast<arrow::Decimal256Array>(
                     array->values());
             const auto nIdxStart = array->value_offset(nIdxInArray);
-            const int nCount = array->value_length(nIdxInArray);
+            const int nCount = GetListLength(array, nIdxInArray);
             std::vector<double> aValues;
             aValues.reserve(nCount);
             for (int k = 0; k < nCount; k++)
@@ -1892,7 +1916,7 @@ static void ReadList(OGRFeature *poFeature, int i, int64_t nIdxInArray,
             const auto values =
                 std::static_pointer_cast<arrow::StringArray>(array->values());
             const auto nIdxStart = array->value_offset(nIdxInArray);
-            const int nCount = array->value_length(nIdxInArray);
+            const int nCount = GetListLength(array, nIdxInArray);
             CPLStringList aosList;
             for (int k = 0; k < nCount; k++)
             {
@@ -1912,7 +1936,7 @@ static void ReadList(OGRFeature *poFeature, int i, int64_t nIdxInArray,
                 std::static_pointer_cast<arrow::LargeStringArray>(
                     array->values());
             const auto nIdxStart = array->value_offset(nIdxInArray);
-            const auto nCount = array->value_length(nIdxInArray);
+            const auto nCount = GetListLength(array, nIdxInArray);
             CPLStringList aosList;
             for (auto k = decltype(nCount){0}; k < nCount; k++)
             {
@@ -1933,7 +1957,7 @@ static void ReadList(OGRFeature *poFeature, int i, int64_t nIdxInArray,
                 std::static_pointer_cast<arrow::StringViewArray>(
                     array->values());
             const auto nIdxStart = array->value_offset(nIdxInArray);
-            const int nCount = array->value_length(nIdxInArray);
+            const int nCount = GetListLength(array, nIdxInArray);
             CPLStringList aosList;
             for (int k = 0; k < nCount; k++)
             {
@@ -1953,7 +1977,7 @@ static void ReadList(OGRFeature *poFeature, int i, int64_t nIdxInArray,
             const auto values =
                 std::static_pointer_cast<arrow::BinaryArray>(array->values());
             const auto nIdxStart = array->value_offset(nIdxInArray);
-            const auto nCount = array->value_length(nIdxInArray);
+            const auto nCount = GetListLength(array, nIdxInArray);
             CPLStringList aosList;
             for (auto k = decltype(nCount){0}; k < nCount; k++)
             {
@@ -2230,6 +2254,26 @@ inline OGRFeature *OGRArrowLayer::ReadFeature(
         }
     }
 
+    const auto ReadList =
+        [this, poFeature, nIdxInBatch](const auto *array, int iField)
+    {
+        const auto listType =
+            static_cast<const arrow::ListType *>(array->data()->type.get());
+
+        if (m_bListsAsStringJson)
+        {
+            poFeature->SetField(
+                iField, GetListAsJSON(array, static_cast<size_t>(nIdxInBatch))
+                            .Format(CPLJSONObject::PrettyFormat::Plain)
+                            .c_str());
+        }
+        else
+        {
+            ::ReadList(poFeature, iField, nIdxInBatch, array,
+                       listType->value_field()->type()->id());
+        }
+    };
+
     const int nFieldCount = m_poFeatureDefn->GetFieldCount();
     for (int i = 0; i < nFieldCount; ++i)
     {
@@ -2438,7 +2482,15 @@ inline OGRFeature *OGRArrowLayer::ReadFeature(
                     static_cast<char *>(CPLMalloc(out_length + 1));
                 memcpy(pszString, data, out_length);
                 pszString[out_length] = 0;
-                poFeature->SetFieldSameTypeUnsafe(i, pszString);
+                if (m_poFeatureDefn->GetFieldDefn(i)->GetType() == OFTString)
+                {
+                    poFeature->SetFieldSameTypeUnsafe(i, pszString);
+                }
+                else
+                {
+                    poFeature->SetField(i, pszString);
+                    CPLFree(pszString);
+                }
                 break;
             }
             case arrow::Type::BINARY:
@@ -2598,48 +2650,20 @@ inline OGRFeature *OGRArrowLayer::ReadFeature(
 
             case arrow::Type::LIST:
             {
-                const auto castArray =
-                    static_cast<const arrow::ListArray *>(array);
-                const auto listType = static_cast<const arrow::ListType *>(
-                    array->data()->type.get());
+                ReadList(static_cast<const arrow::ListArray *>(array), i);
+                break;
+            }
 
-                if (m_bListsAsStringJson)
-                {
-                    poFeature->SetField(
-                        i, GetListAsJSON(castArray,
-                                         static_cast<size_t>(nIdxInBatch))
-                               .Format(CPLJSONObject::PrettyFormat::Plain)
-                               .c_str());
-                }
-                else
-                {
-                    ReadList(poFeature, i, nIdxInBatch, castArray,
-                             listType->value_field()->type()->id());
-                }
+            case arrow::Type::LARGE_LIST:
+            {
+                ReadList(static_cast<const arrow::LargeListArray *>(array), i);
                 break;
             }
 
             case arrow::Type::FIXED_SIZE_LIST:
             {
-                const auto castArray =
-                    static_cast<const arrow::FixedSizeListArray *>(array);
-                const auto listType =
-                    static_cast<const arrow::FixedSizeListType *>(
-                        array->data()->type.get());
-
-                if (m_bListsAsStringJson)
-                {
-                    poFeature->SetField(
-                        i, GetListAsJSON(castArray,
-                                         static_cast<size_t>(nIdxInBatch))
-                               .Format(CPLJSONObject::PrettyFormat::Plain)
-                               .c_str());
-                }
-                else
-                {
-                    ReadList(poFeature, i, nIdxInBatch, castArray,
-                             listType->value_field()->type()->id());
-                }
+                ReadList(static_cast<const arrow::FixedSizeListArray *>(array),
+                         i);
                 break;
             }
 
@@ -2694,7 +2718,6 @@ inline OGRFeature *OGRArrowLayer::ReadFeature(
             case arrow::Type::DICTIONARY:
             case arrow::Type::EXTENSION:
             case arrow::Type::DURATION:
-            case arrow::Type::LARGE_LIST:
             case arrow::Type::INTERVAL_MONTH_DAY_NANO:
 #if ARROW_VERSION_MAJOR >= 12
             case arrow::Type::RUN_END_ENCODED:
@@ -4181,7 +4204,11 @@ OGRArrowLayer::SetBatch(const std::shared_ptr<arrow::RecordBatch> &poBatch)
     if (m_poBatch)
     {
         m_poBatchColumns = m_poBatch->columns();
-        SanityCheckOfSetBatch();
+        if (!SanityCheckOfSetBatch())
+        {
+            m_poBatch.reset();
+            m_poBatchColumns.clear();
+        }
     }
 
     if (m_poBatch && m_poFilterGeom && !m_bBaseArrowIgnoreSpatialFilterRect)
@@ -4290,17 +4317,27 @@ OGRArrowLayer::SetBatch(const std::shared_ptr<arrow::RecordBatch> &poBatch)
 /*                       SanityCheckOfSetBatch()                        */
 /************************************************************************/
 
-inline void OGRArrowLayer::SanityCheckOfSetBatch() const
+inline bool OGRArrowLayer::SanityCheckOfSetBatch() const
 {
-#ifdef DEBUG
     CPLAssert(m_poBatch);
+
+    // Sanity checks
+    const auto nExpectedBatchColumns =
+        (m_bIgnoredFields ? m_nExpectedBatchColumns : m_poSchema->num_fields());
+    if (m_poBatch->num_columns() != nExpectedBatchColumns)
+    {
+        CPLError(
+            CE_Failure, CPLE_AppDefined,
+            "BUG! m_poBatch->num_columns() (=%d) != nExpectedBatchColumns(=%d)",
+            static_cast<int>(m_poBatch->num_columns()),
+            static_cast<int>(nExpectedBatchColumns));
+        return false;
+    }
+
+#ifdef DEBUG
 
     const auto &poColumns = m_poBatch->columns();
 
-    // Sanity checks
-    CPLAssert(m_poBatch->num_columns() == (m_bIgnoredFields
-                                               ? m_nExpectedBatchColumns
-                                               : m_poSchema->num_fields()));
     const auto &fields = m_poSchema->fields();
 
     for (int i = 0; i < m_poFeatureDefn->GetFieldCount(); ++i)
@@ -4342,9 +4379,9 @@ inline void OGRArrowLayer::SanityCheckOfSetBatch() const
         CPLAssert(fields[m_anMapGeomFieldIndexToArrowColumn[i]]->type()->id() ==
                   poColumns[iCol]->type_id());
     }
-#else
-    CPL_IGNORE_RET_VAL(m_nExpectedBatchColumns);
 #endif
+
+    return true;
 }
 
 /************************************************************************/
@@ -5209,7 +5246,7 @@ inline OGRErr OGRArrowLayer::ISetSpatialFilter(int iGeomField,
             if (FastGetExtent(iGeomField, &sLayerExtent))
             {
                 m_bSpatialFilterIntersectsLayerExtent =
-                    m_sFilterEnvelope.Intersects(sLayerExtent);
+                    CPL_TO_BOOL(m_sFilterEnvelope.Intersects(sLayerExtent));
             }
         }
     }
@@ -5563,7 +5600,7 @@ inline bool OGRArrowLayer::UseRecordBatchBaseImplementation() const
                 poFieldDefn->GetType() == OFTDateTime)
             {
                 CPLDebug("ARROW",
-                         "DATETIME_AS_STRING=YES not compatible of fast "
+                         "DATETIME_AS_STRING=YES not compatible with fast "
                          "Arrow implementation");
                 return true;
             }
@@ -5581,7 +5618,7 @@ inline bool OGRArrowLayer::UseRecordBatchBaseImplementation() const
                 m_aeGeomEncoding[i] != OGRArrowGeomEncoding::WKB &&
                 m_aeGeomEncoding[i] != OGRArrowGeomEncoding::WKT)
             {
-                CPLDebug("ARROW", "Geometry encoding not compatible of fast "
+                CPLDebug("ARROW", "Geometry encoding not compatible with fast "
                                   "Arrow implementation");
                 return true;
             }
@@ -6225,7 +6262,7 @@ OGRArrowLayer::CreateWKBArrayFromWKTArray(const struct ArrowArray *sourceArray)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-inline int OGRArrowLayer::TestCapability(const char *pszCap) const
+inline bool OGRArrowLayer::TestCapability(const char *pszCap) const
 {
 
     if (EQUAL(pszCap, OLCStringsAsUTF8))

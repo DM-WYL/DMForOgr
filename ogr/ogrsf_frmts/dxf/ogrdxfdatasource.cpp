@@ -60,7 +60,7 @@ OGRDXFDataSource::~OGRDXFDataSource()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRDXFDataSource::TestCapability(const char *pszCap) const
+bool OGRDXFDataSource::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, ODsCZGeometries))
         return true;
@@ -477,8 +477,7 @@ bool OGRDXFDataSource::ReadLayerDefinition()
     if (!oLayerProperties.empty())
         oLayerTable[osLayerName] = std::move(oLayerProperties);
 
-    if (nCode == 0)
-        UnreadValue();
+    UnreadValue();
     return true;
 }
 
@@ -576,8 +575,7 @@ bool OGRDXFDataSource::ReadLineTypeDefinition()
         oLineTypeTable[osLineTypeName] = std::move(oLineTypeDef);
     }
 
-    if (nCode == 0)
-        UnreadValue();
+    UnreadValue();
     return true;
 }
 
@@ -667,8 +665,7 @@ bool OGRDXFDataSource::ReadTextStyleDefinition()
         return false;
     }
 
-    if (nCode == 0)
-        UnreadValue();
+    UnreadValue();
 
     if (osStyleHandle != "")
         oTextStyleHandles[osStyleHandle] = std::move(osStyleName);
@@ -792,8 +789,7 @@ bool OGRDXFDataSource::ReadDimStyleDefinition()
     if (!oDimStyleProperties.empty())
         oDimStyleTable[osDimStyleName] = std::move(oDimStyleProperties);
 
-    if (nCode == 0)
-        UnreadValue();
+    UnreadValue();
     return true;
 }
 
@@ -906,7 +902,7 @@ bool OGRDXFDataSource::ReadHeaderSection(CSLConstList papszOpenOptionsIn)
     // not strictly accurate but works even without iconv.
     if (osCodepage == "ANSI_1252")
         osEncoding = CPL_ENC_ISO8859_1;
-    else if (STARTS_WITH_CI(osCodepage, "ANSI_"))
+    else if (cpl::starts_with_ci(osCodepage, "ANSI_"))
     {
         osEncoding = "CP";
         osEncoding += osCodepage + 5;

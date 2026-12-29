@@ -667,9 +667,10 @@ GDALDataset *GDALEXRDataset::Open(GDALOpenInfo *poOpenInfo)
                 {
                     poDS->SetBand(i, new GDALEXRRGBARasterBand(poDS.get(), i));
                 }
-                poDS->SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+                poDS->SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                      GDAL_MDD_IMAGE_STRUCTURE);
                 poDS->SetMetadataItem("SOURCE_COLOR_SPACE", "YCbCr",
-                                      "IMAGE_STRUCTURE");
+                                      GDAL_MDD_IMAGE_STRUCTURE);
             }
             else if (BGR || ABGR)
             {
@@ -790,9 +791,9 @@ GDALDataset *GDALEXRDataset::Open(GDALOpenInfo *poOpenInfo)
             }
             else if (compression < CPL_ARRAYSIZE(apszCompressions))
             {
-                poDS->SetMetadataItem("COMPRESSION",
+                poDS->SetMetadataItem(GDALMD_COMPRESSION,
                                       apszCompressions[compression],
-                                      "IMAGE_STRUCTURE");
+                                      GDAL_MDD_IMAGE_STRUCTURE);
             }
             else
             {
@@ -806,7 +807,7 @@ GDALDataset *GDALEXRDataset::Open(GDALOpenInfo *poOpenInfo)
                                       CPLSPrintf("EXR:PREVIEW:%d:%s", iPart + 1,
                                                  osFilename.c_str()));
                 aosSubDS.SetNameValue("SUBDATASET_1_DESC", "Preview image");
-                poDS->SetMetadata(aosSubDS.List(), "SUBDATASETS");
+                poDS->SetMetadata(aosSubDS.List(), GDAL_MDD_SUBDATASETS);
             }
         }
         else
@@ -821,7 +822,7 @@ GDALDataset *GDALEXRDataset::Open(GDALOpenInfo *poOpenInfo)
                 aosSubDS.SetNameValue(CPLSPrintf("SUBDATASET_%d_DESC", i + 1),
                                       header.name().c_str());
             }
-            poDS->SetMetadata(aosSubDS.List(), "SUBDATASETS");
+            poDS->SetMetadata(aosSubDS.List(), GDAL_MDD_SUBDATASETS);
         }
 
         poDS->SetPamFlags(poDS->GetPamFlags() & ~GPF_DIRTY);
@@ -1272,8 +1273,6 @@ GDALDataset *GDALEXRDataset::CreateCopy(const char *pszFilename,
                     GDALCreateScaledProgress(0, 1, pfnProgress, pProgressData));
             if (!writeTiles(poSrcDS, 0, GDALScaledProgress, progress.get()))
             {
-                if (!osTmpOvrFile.empty())
-                    VSIUnlink(osTmpOvrFile);
                 return nullptr;
             }
 
@@ -1304,7 +1303,7 @@ GDALDataset *GDALEXRDataset::CreateCopy(const char *pszFilename,
                         nBands, &anBands[0], GDALScaledProgress, progress.get(),
                         nullptr) != CE_None)
                 {
-                    VSIUnlink(osTmpOvrFile);
+                    VSIUnlinkOrEmit(osTmpOvrFile, CE_Failure);
                     return nullptr;
                 }
 
@@ -1313,6 +1312,8 @@ GDALDataset *GDALEXRDataset::CreateCopy(const char *pszFilename,
                     GDALDataset::Open(osTmpOvrFile));
                 if (!poOvrDS)
                     return nullptr;
+                poOvrDS->MarkSuppressOnClose();
+                osTmpOvrFile.clear();
                 const int nOvrs =
                     1 + poOvrDS->GetRasterBand(1)->GetOverviewCount();
                 for (int i = 0; i < nOvrs; i++)
@@ -1339,13 +1340,11 @@ GDALDataset *GDALEXRDataset::CreateCopy(const char *pszFilename,
                                     progress.get()))
                     {
                         poOvrDS.reset();
-                        VSIUnlink(osTmpOvrFile);
                         return nullptr;
                     }
                 }
 
                 poOvrDS.reset();
-                VSIUnlink(osTmpOvrFile);
             }
         }
         else
@@ -1401,7 +1400,9 @@ GDALDataset *GDALEXRDataset::CreateCopy(const char *pszFilename,
     catch (const std::exception &e)
     {
         if (!osTmpOvrFile.empty())
-            VSIUnlink(osTmpOvrFile);
+        {
+            VSIUnlinkOrEmit(osTmpOvrFile, CE_Failure);
+        }
         CPLError(CE_Failure, CPLE_AppDefined, "OpenEXR: %s", e.what());
         return nullptr;
     }
@@ -2020,8 +2021,8 @@ GDALDataset *GDALEXRDataset::Create(const char *pszFilename, int nXSize,
 
     if (nBandsIn > 1)
     {
-        poDS->GDALDataset::SetMetadataItem("INTERLEAVE", "PIXEL",
-                                           "IMAGE_STRUCTURE");
+        poDS->GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                           GDAL_MDD_IMAGE_STRUCTURE);
     }
     for (int i = 0; i < nBandsIn; i++)
     {

@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: MIT
  ****************************************************************************/
 
+#include "cpl_error_internal.h"
 #include "cpl_float.h"
 #include "cpl_vsi_virtual.h"
 #include "cpl_worker_thread_pool.h"
@@ -680,22 +681,26 @@ bool ZarrV2Array::LoadBlockData(const uint64_t *blockIndices, bool bUseMutex,
     for (int i = m_oFiltersArray.Size(); i > 0;)
     {
         --i;
-        const auto &oFilter = m_oFiltersArray[i];
-        const auto osFilterId = oFilter["id"].ToString();
-        const auto psFilterDecompressor =
-            EQUAL(osFilterId.c_str(), "shuffle") ? ZarrGetShuffleDecompressor()
-            : EQUAL(osFilterId.c_str(), "quantize")
-                ? ZarrGetQuantizeDecompressor()
-            : EQUAL(osFilterId.c_str(), "fixedscaleoffset")
-                ? ZarrGetFixedScaleOffsetDecompressor()
-                : CPLGetDecompressor(osFilterId.c_str());
-        CPLAssert(psFilterDecompressor);
-
+        const CPLCompressor *psFilterDecompressor;
         CPLStringList aosOptions;
-
+        std::string osFilterId;
         {
-            // Below obj.ToString() involves dynamic memory allocation
+            // Below CPLJSONObject/CPLJSONArray uses are not thread safe
             std::lock_guard<std::mutex> oLock(m_oMutex);
+            const auto &oFilter = m_oFiltersArray[i];
+            osFilterId = oFilter["id"].ToString();
+            if (osFilterId == "bitround")
+                continue;  // no-op on decoding
+            psFilterDecompressor =
+                cpl::equals_ci(osFilterId, "shuffle")
+                    ? ZarrGetShuffleDecompressor()
+                : cpl::equals_ci(osFilterId, "quantize")
+                    ? ZarrGetQuantizeDecompressor()
+                : cpl::equals_ci(osFilterId, "fixedscaleoffset")
+                    ? ZarrGetFixedScaleOffsetDecompressor()
+                    : CPLGetDecompressor(osFilterId.c_str());
+            CPLAssert(psFilterDecompressor);
+
             for (const auto &obj : oFilter.GetChildren())
             {
                 aosOptions.SetNameValue(obj.GetName().c_str(),
@@ -799,12 +804,14 @@ bool ZarrV2Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
         const std::vector<uint64_t> *panReqBlocksIndices = nullptr;
         size_t nFirstIdx = 0;
         size_t nLastIdxNotIncluded = 0;
+        std::vector<CPLErrorHandlerAccumulatorStruct> *paoErrors = nullptr;
     };
 
     std::vector<JobStruct> asJobStructs;
 
     bool bGlobalStatus = true;
-    int nRemainingThreads = nThreads;
+    int nRemainingThreads = 0;
+    std::vector<CPLErrorHandlerAccumulatorStruct> aoErrors;
     // Check for very highly overflow in below loop
     assert(static_cast<size_t>(nThreads) <
            std::numeric_limits<size_t>::max() / nReqBlocks);
@@ -820,6 +827,7 @@ bool ZarrV2Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
         jobStruct.nFirstIdx = static_cast<size_t>(i * nReqBlocks / nThreads);
         jobStruct.nLastIdxNotIncluded = std::min(
             static_cast<size_t>((i + 1) * nReqBlocks / nThreads), nReqBlocks);
+        jobStruct.paoErrors = &aoErrors;
         asJobStructs.emplace_back(std::move(jobStruct));
     }
 
@@ -843,7 +851,7 @@ bool ZarrV2Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
             {
                 std::lock_guard<std::mutex> oLock(poArray->m_oMutex);
                 if (!(*jobStruct->pbGlobalStatus))
-                    return;
+                    break;
             }
 
             const uint64_t *blockIndices =
@@ -858,15 +866,23 @@ bool ZarrV2Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
             }
 
             bool bIsEmpty = false;
-            bool success = poArray->LoadBlockData(
-                blockIndices,
-                true,  // use mutex
-                psDecompressor, abyRawBlockData, abyTmpRawBlockData,
-                abyDecodedBlockData, bIsEmpty);
+            bool success;
+            CPLErrorAccumulator oErrorAccumulator;
+            {
+                auto oAccumulator = oErrorAccumulator.InstallForCurrentScope();
+                CPL_IGNORE_RET_VAL(oAccumulator);
+                success = poArray->LoadBlockData(
+                    blockIndices,
+                    true,  // use mutex
+                    psDecompressor, abyRawBlockData, abyTmpRawBlockData,
+                    abyDecodedBlockData, bIsEmpty);
+            }
 
             std::lock_guard<std::mutex> oLock(poArray->m_oMutex);
             if (!success)
             {
+                if (jobStruct->paoErrors->empty())
+                    *jobStruct->paoErrors = oErrorAccumulator.GetErrors();
                 *jobStruct->pbGlobalStatus = false;
                 break;
             }
@@ -895,9 +911,10 @@ bool ZarrV2Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
         {
             std::lock_guard<std::mutex> oLock(m_oMutex);
             bGlobalStatus = false;
-            nRemainingThreads = i;
             break;
         }
+        std::lock_guard<std::mutex> oLock(m_oMutex);
+        ++nRemainingThreads;
     }
 
     // Wait for all jobs to be finished
@@ -909,6 +926,12 @@ bool ZarrV2Array::IAdviseRead(const GUInt64 *arrayStartIdx, const size_t *count,
                 break;
         }
         wtp->WaitEvent();
+    }
+
+    // Replay errors
+    for (const auto &err : aoErrors)
+    {
+        CPLError(err.type, err.no, "%s", err.msg.c_str());
     }
 
     return bGlobalStatus;
@@ -970,14 +993,15 @@ bool ZarrV2Array::FlushDirtyBlock() const
     for (const auto &oFilter : m_oFiltersArray)
     {
         const auto osFilterId = oFilter["id"].ToString();
-        if (osFilterId == "quantize" || osFilterId == "fixedscaleoffset")
+        if (osFilterId == "quantize" || osFilterId == "fixedscaleoffset" ||
+            osFilterId == "bitround")
         {
             CPLError(CE_Failure, CPLE_NotSupported,
                      "%s filter not supported for writing", osFilterId.c_str());
             return false;
         }
         const auto psFilterCompressor =
-            EQUAL(osFilterId.c_str(), "shuffle")
+            cpl::equals_ci(osFilterId, "shuffle")
                 ? ZarrGetShuffleCompressor()
                 : CPLGetCompressor(osFilterId.c_str());
         CPLAssert(psFilterCompressor);
@@ -1931,15 +1955,11 @@ ZarrV2Group::LoadArray(const std::string &osArrayName,
                 GDALCopyWords(&nNoDataValue, GDT_Int64, 0, &abyNoData[0],
                               oType.GetNumericDataType(), 0, 1);
             }
-            else if (oType.GetNumericDataType() == GDT_UInt64 &&
-                     /* we can't really deal with nodata value between */
-                     /* int64::max and uint64::max due to json-c limitations */
-                     dfNoDataValue >= 0)
+            else if (oType.GetNumericDataType() == GDT_UInt64)
             {
-                const int64_t nNoDataValue =
-                    static_cast<int64_t>(oFillValue.ToLong());
+                const uint64_t nNoDataValue = oFillValue.ToUInt64();
                 abyNoData.resize(oType.GetSize());
-                GDALCopyWords(&nNoDataValue, GDT_Int64, 0, &abyNoData[0],
+                GDALCopyWords(&nNoDataValue, GDT_UInt64, 0, &abyNoData[0],
                               oType.GetNumericDataType(), 0, 1);
             }
             else
@@ -2027,9 +2047,8 @@ ZarrV2Group::LoadArray(const std::string &osArrayName,
                 CPLError(CE_Failure, CPLE_AppDefined, "Missing filter id");
                 return nullptr;
             }
-            if (!EQUAL(osFilterId.c_str(), "shuffle") &&
-                !EQUAL(osFilterId.c_str(), "quantize") &&
-                !EQUAL(osFilterId.c_str(), "fixedscaleoffset"))
+            if (osFilterId != "shuffle" && osFilterId != "quantize" &&
+                osFilterId != "fixedscaleoffset" && osFilterId != "bitround")
             {
                 const auto psFilterCompressor =
                     CPLGetCompressor(osFilterId.c_str());

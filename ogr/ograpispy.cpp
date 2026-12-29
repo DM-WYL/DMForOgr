@@ -229,11 +229,11 @@ static CPLString OGRAPISpyGetOptions(CSLConstList papszOptions)
     {
         if (papszIter != papszOptions)
             options += ", ";
-        options += "'";
+        options += '\'';
         options += *papszIter;
-        options += "'";
+        options += '\'';
     }
-    options += "]";
+    options += ']';
 
     return options;
 }
@@ -253,7 +253,7 @@ static CPLString OGRAPISpyGetString(const char *pszStr)
             osRet += *pszStr;
         pszStr++;
     }
-    osRet += "'";
+    osRet += '\'';
     return osRet;
 }
 
@@ -483,12 +483,12 @@ int OGRAPISpyOpenTakeSnapshot(const char *pszName, int bUpdate)
                     break;
                 i++;
             }
-            VSIMkdir(osSnapshotPath, 0777);
-            VSIMkdir(osBaseDir, 0777);
+            CPL_IGNORE_RET_VAL(VSIMkdir(osSnapshotPath, 0777));
+            CPL_IGNORE_RET_VAL(VSIMkdir(osBaseDir, 0777));
             osSrcDir = CPLFormFilenameSafe(osBaseDir, "source", nullptr);
-            VSIMkdir(osSrcDir, 0777);
+            CPL_IGNORE_RET_VAL(VSIMkdir(osSrcDir, 0777));
             osWorkingDir = CPLFormFilenameSafe(osBaseDir, "working", nullptr);
-            VSIMkdir(osWorkingDir, 0777);
+            CPL_IGNORE_RET_VAL(VSIMkdir(osWorkingDir, 0777));
 
             OGRAPISpyFileReopen();
             fprintf(fpSpyFile, "# Take snapshot of %s\n", pszName);
@@ -551,10 +551,10 @@ void OGRAPISpyOpen(const char *pszName, int bUpdate, int iSnapshot,
     if (*phDS != nullptr)
         fprintf(fpSpyFile, "%s = ", OGRAPISpyGetDSVar(*phDS).c_str());
     if (bUpdate)
-        fprintf(fpSpyFile, "gdal.OpenEx(%s, gdal.OF_VECTOR | gdal.OF_UPDATE)\n",
+        fprintf(fpSpyFile, "gdal.Open(%s, gdal.OF_VECTOR | gdal.OF_UPDATE)\n",
                 OGRAPISpyGetString(pszName).c_str());
     else
-        fprintf(fpSpyFile, "gdal.OpenEx(%s, gdal.OF_VECTOR)\n",
+        fprintf(fpSpyFile, "gdal.Open(%s, gdal.OF_VECTOR)\n",
                 OGRAPISpyGetString(pszName).c_str());
     OGRAPISpyFileClose();
 }

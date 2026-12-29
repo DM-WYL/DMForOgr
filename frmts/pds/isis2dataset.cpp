@@ -302,9 +302,9 @@ GDALDataset *ISIS2Dataset::Open(GDALOpenInfo *poOpenInfo)
     /***********   Grab samples lines band ************/
     char chByteOrder = 'M';  // default to MSB
     CPLString osCoreItemType = poDS->GetKeyword("QUBE.CORE_ITEM_TYPE");
-    if ((EQUAL(osCoreItemType, "PC_INTEGER")) ||
-        (EQUAL(osCoreItemType, "PC_UNSIGNED_INTEGER")) ||
-        (EQUAL(osCoreItemType, "PC_REAL")))
+    if ((cpl::equals_ci(osCoreItemType, "PC_INTEGER")) ||
+        (cpl::equals_ci(osCoreItemType, "PC_UNSIGNED_INTEGER")) ||
+        (cpl::equals_ci(osCoreItemType, "PC_REAL")))
     {
         chByteOrder = 'I';
     }
@@ -437,41 +437,41 @@ GDALDataset *ISIS2Dataset::Open(GDALOpenInfo *poOpenInfo)
     bool bProjectionSet = true;
 
     // Set oSRS projection and parameters
-    if ((EQUAL(map_proj_name, "EQUIRECTANGULAR_CYLINDRICAL")) ||
-        (EQUAL(map_proj_name, "EQUIRECTANGULAR")) ||
-        (EQUAL(map_proj_name, "SIMPLE_CYLINDRICAL")))
+    if ((cpl::equals_ci(map_proj_name, "EQUIRECTANGULAR_CYLINDRICAL")) ||
+        (cpl::equals_ci(map_proj_name, "EQUIRECTANGULAR")) ||
+        (cpl::equals_ci(map_proj_name, "SIMPLE_CYLINDRICAL")))
     {
         oSRS.OGRSpatialReference::SetEquirectangular2(0.0, center_lon,
                                                       center_lat, 0, 0);
     }
-    else if (EQUAL(map_proj_name, "ORTHOGRAPHIC"))
+    else if (cpl::equals_ci(map_proj_name, "ORTHOGRAPHIC"))
     {
         oSRS.OGRSpatialReference::SetOrthographic(center_lat, center_lon, 0, 0);
     }
-    else if ((EQUAL(map_proj_name, "SINUSOIDAL")) ||
-             (EQUAL(map_proj_name, "SINUSOIDAL_EQUAL-AREA")))
+    else if ((cpl::equals_ci(map_proj_name, "SINUSOIDAL")) ||
+             (cpl::equals_ci(map_proj_name, "SINUSOIDAL_EQUAL-AREA")))
     {
         oSRS.OGRSpatialReference::SetSinusoidal(center_lon, 0, 0);
     }
-    else if (EQUAL(map_proj_name, "MERCATOR"))
+    else if (cpl::equals_ci(map_proj_name, "MERCATOR"))
     {
         oSRS.OGRSpatialReference::SetMercator(center_lat, center_lon, 1, 0, 0);
     }
-    else if (EQUAL(map_proj_name, "POLAR_STEREOGRAPHIC"))
+    else if (cpl::equals_ci(map_proj_name, "POLAR_STEREOGRAPHIC"))
     {
         oSRS.OGRSpatialReference::SetPS(center_lat, center_lon, 1, 0, 0);
     }
-    else if (EQUAL(map_proj_name, "TRANSVERSE_MERCATOR"))
+    else if (cpl::equals_ci(map_proj_name, "TRANSVERSE_MERCATOR"))
     {
         oSRS.OGRSpatialReference::SetTM(center_lat, center_lon, 1, 0, 0);
     }
-    else if (EQUAL(map_proj_name, "LAMBERT_CONFORMAL_CONIC"))
+    else if (cpl::equals_ci(map_proj_name, "LAMBERT_CONFORMAL_CONIC"))
     {
         oSRS.OGRSpatialReference::SetLCC(first_std_parallel,
                                          second_std_parallel, center_lat,
                                          center_lon, 0, 0);
     }
-    else if (EQUAL(map_proj_name, ""))
+    else if (cpl::equals_ci(map_proj_name, ""))
     {
         /* no projection */
         bProjectionSet = false;
@@ -494,7 +494,7 @@ GDALDataset *ISIS2Dataset::Open(GDALOpenInfo *poOpenInfo)
         // body name 'GCS' = Geographic/Geocentric Coordinate System
         const CPLString geog_name = "GCS_" + target_name;
 
-        // The datum and sphere names will be the same basic name aas the planet
+        // The datum and sphere names will be the same basic name as the planet
         const CPLString datum_name = "D_" + target_name;
 
         CPLString sphere_name = std::move(target_name);
@@ -509,9 +509,9 @@ GDALDataset *ISIS2Dataset::Open(GDALOpenInfo *poOpenInfo)
         // Set the body size but take into consideration which proj is being
         // used to help w/ proj4 compatibility The use of a Sphere, polar radius
         // or ellipse here is based on how ISIS does it internally
-        if (((EQUAL(map_proj_name, "STEREOGRAPHIC") &&
+        if (((cpl::equals_ci(map_proj_name, "STEREOGRAPHIC") &&
               (fabs(center_lat) == 90))) ||
-            (EQUAL(map_proj_name, "POLAR_STEREOGRAPHIC")))
+            (cpl::equals_ci(map_proj_name, "POLAR_STEREOGRAPHIC")))
         {
             if (bIsGeographic)
             {
@@ -528,19 +528,20 @@ GDALDataset *ISIS2Dataset::Open(GDALOpenInfo *poOpenInfo)
                                0.0, "Reference_Meridian", 0.0);
             }
         }
-        else if ((EQUAL(map_proj_name, "SIMPLE_CYLINDRICAL")) ||
-                 (EQUAL(map_proj_name, "ORTHOGRAPHIC")) ||
-                 (EQUAL(map_proj_name, "STEREOGRAPHIC")) ||
-                 (EQUAL(map_proj_name, "SINUSOIDAL_EQUAL-AREA")) ||
-                 (EQUAL(map_proj_name, "SINUSOIDAL")))
+        else if ((cpl::equals_ci(map_proj_name, "SIMPLE_CYLINDRICAL")) ||
+                 (cpl::equals_ci(map_proj_name, "ORTHOGRAPHIC")) ||
+                 (cpl::equals_ci(map_proj_name, "STEREOGRAPHIC")) ||
+                 (cpl::equals_ci(map_proj_name, "SINUSOIDAL_EQUAL-AREA")) ||
+                 (cpl::equals_ci(map_proj_name, "SINUSOIDAL")))
         {
             // ISIS uses the spherical equation for these projections so force
             // a sphere.
             oSRS.SetGeogCS(geog_name, datum_name, sphere_name, semi_major, 0.0,
                            "Reference_Meridian", 0.0);
         }
-        else if ((EQUAL(map_proj_name, "EQUIRECTANGULAR_CYLINDRICAL")) ||
-                 (EQUAL(map_proj_name, "EQUIRECTANGULAR")))
+        else if ((cpl::equals_ci(map_proj_name,
+                                 "EQUIRECTANGULAR_CYLINDRICAL")) ||
+                 (cpl::equals_ci(map_proj_name, "EQUIRECTANGULAR")))
         {
             // Calculate localRadius using ISIS3 simple elliptical method
             //   not the more standard Radius of Curvature method
@@ -719,12 +720,12 @@ GDALDataset *ISIS2Dataset::Open(GDALOpenInfo *poOpenInfo)
     }
 
     if (!poDS->bGotTransform)
-        poDS->bGotTransform = GDALReadWorldFile(poOpenInfo->pszFilename, "cbw",
-                                                poDS->m_gt.data());
+        poDS->bGotTransform = CPL_TO_BOOL(GDALReadWorldFile(
+            poOpenInfo->pszFilename, "cbw", poDS->m_gt.data()));
 
     if (!poDS->bGotTransform)
-        poDS->bGotTransform = GDALReadWorldFile(poOpenInfo->pszFilename, "wld",
-                                                poDS->m_gt.data());
+        poDS->bGotTransform = CPL_TO_BOOL(GDALReadWorldFile(
+            poOpenInfo->pszFilename, "wld", poDS->m_gt.data()));
 
     /* -------------------------------------------------------------------- */
     /*      Initialize any PAM information.                                 */

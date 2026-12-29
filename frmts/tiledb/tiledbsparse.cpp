@@ -285,7 +285,7 @@ GDALDataset *OGRTileDBDataset::Open(GDALOpenInfo *poOpenInfo,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRTileDBDataset::TestCapability(const char *pszCap) const
+bool OGRTileDBDataset::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, ODsCCreateLayer))
     {
@@ -328,7 +328,7 @@ OGRTileDBDataset::ICreateLayer(const char *pszName,
 
     if (!m_osGroupName.empty() && strchr(pszName, '/'))
     {
-        // Otherwise a layer name wit ha slash when groups are enabled causes
+        // Otherwise a layer name with a slash when groups are enabled causes
         // a "[TileDB::Array] Error: FragmentID: input URI is invalid. Provided URI does not contain a fragment name."
         // exception on re-opening starting with TileDB 2.21
         CPLError(CE_Failure, CPLE_NotSupported,
@@ -362,12 +362,19 @@ OGRTileDBDataset::ICreateLayer(const char *pszName,
     {
         osFilename =
             CPLFormFilenameSafe(m_osGroupName.c_str(), "layers", nullptr);
-        if (!STARTS_WITH(m_osGroupName.c_str(), "s3://") &&
-            !STARTS_WITH(m_osGroupName.c_str(), "gcs://"))
+        if (!cpl::starts_with(m_osGroupName, "s3://") &&
+            !cpl::starts_with(m_osGroupName, "gcs://"))
         {
             VSIStatBufL sStat;
             if (VSIStatL(osFilename.c_str(), &sStat) != 0)
-                VSIMkdir(osFilename.c_str(), 0755);
+            {
+                if (VSIMkdir(osFilename.c_str(), 0755) != 0)
+                {
+                    CPLError(CE_Failure, CPLE_FileIO, "Cannot create %s",
+                             osFilename.c_str());
+                    return nullptr;
+                }
+            }
         }
         osFilename = CPLFormFilenameSafe(osFilename.c_str(), pszName, nullptr);
     }
@@ -472,7 +479,8 @@ OGRTileDBDataset::ICreateLayer(const char *pszName,
         CSLFetchNameValueDef(papszOptions, "TILEDB_TIMESTAMP", "0");
     poLayer->m_nTimestamp = std::strtoull(pszTimestamp, nullptr, 10);
 
-    const char *pszCompression = CSLFetchNameValue(papszOptions, "COMPRESSION");
+    const char *pszCompression =
+        CSLFetchNameValue(papszOptions, GDALMD_COMPRESSION);
     const char *pszCompressionLevel =
         CSLFetchNameValue(papszOptions, "COMPRESSION_LEVEL");
 
@@ -1189,7 +1197,7 @@ bool OGRTileDBLayer::InitFromStorage(tiledb::Context *poCtx,
             {
                 std::string osStr;
                 osStr.append(static_cast<const char *>(v_r), v_num);
-                if (osStr.find("$schema") != std::string::npos)
+                if (cpl::contains(osStr, "$schema"))
                 {
                     // PROJJSON typically
                     CPLJSONDocument oDoc;
@@ -3574,7 +3582,7 @@ void OGRTileDBLayer::InitializeSchemaAndArray()
         for (int i = 0; i < m_poFeatureDefn->GetFieldCount(); i++)
         {
             const OGRFieldDefn *poFieldDefn = m_poFeatureDefn->GetFieldDefn(i);
-            const bool bIsNullable = poFieldDefn->IsNullable();
+            const bool bIsNullable = CPL_TO_BOOL(poFieldDefn->IsNullable());
 
             const auto CreateAttr =
                 [this, poFieldDefn, bIsNullable](tiledb_datatype_t type,
@@ -3734,7 +3742,7 @@ void OGRTileDBLayer::InitializeSchemaAndArray()
                 default:
                 {
                     CPLError(CE_Failure, CPLE_NoWriteAccess,
-                             "Unsupported attribute definition.\n");
+                             "Unsupported attribute definition.");
                     return;
                 }
             }
@@ -4209,7 +4217,7 @@ OGRErr OGRTileDBLayer::ICreateFeature(OGRFeature *poFeature)
             default:
             {
                 CPLError(CE_Failure, CPLE_NoWriteAccess,
-                         "Unsupported attribute definition.\n");
+                         "Unsupported attribute definition.");
                 return OGRERR_FAILURE;
             }
         }
@@ -4567,7 +4575,7 @@ void OGRTileDBLayer::ResetBuffers()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRTileDBLayer::TestCapability(const char *pszCap) const
+bool OGRTileDBLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCCreateField))
         return m_bUpdatable && m_schema == nullptr;

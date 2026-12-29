@@ -186,6 +186,7 @@ static CPLErr GWKBilinearNoMasksOrDstDensityOnlyDouble(GDALWarpKernel *poWK);
 #endif
 static CPLErr GWKCubicNoMasksOrDstDensityOnlyShort(GDALWarpKernel *poWK);
 static CPLErr GWKCubicSplineNoMasksOrDstDensityOnlyShort(GDALWarpKernel *poWK);
+static CPLErr GWKNearestInt8(GDALWarpKernel *poWK);
 static CPLErr GWKNearestShort(GDALWarpKernel *poWK);
 static CPLErr GWKNearestUnsignedShort(GDALWarpKernel *poWK);
 static CPLErr GWKNearestNoMasksOrDstDensityOnlyFloat(GDALWarpKernel *poWK);
@@ -494,11 +495,17 @@ static CPLErr GWKRun(GDALWarpKernel *poWK, const char *pszFuncName,
 
     bool bStopFlag;
     {
-        std::unique_lock<std::mutex> lock(psThreadData->mutex);
+        {
+            // Important: do not run the SubmitJob() loop under the mutex
+            // because in some cases (typically if the current thread has been
+            // created by the GDAL global thread pool), the task will actually
+            // be run synchronously by SubmitJob(), and as it tries to acquire
+            // the mutex, that would result in a dead-lock
+            std::unique_lock<std::mutex> lock(psThreadData->mutex);
 
-        psThreadData->nTotalThreadCountForThisRun = nThreads;
-        // coverity[missing_lock]
-        psThreadData->nCurThreadCountForThisRun = 0;
+            psThreadData->nTotalThreadCountForThisRun = nThreads;
+            psThreadData->nCurThreadCountForThisRun = 0;
+        }
 
         // Start jobs.
         for (int i = 0; i < nThreads; ++i)
@@ -513,6 +520,7 @@ static CPLErr GWKRun(GDALWarpKernel *poWK, const char *pszFuncName,
         /*      Report progress. */
         /* --------------------------------------------------------------------
          */
+        std::unique_lock<std::mutex> lock(psThreadData->mutex);
         if (poWK->pfnProgress != GDALDummyProgress)
         {
             while (psThreadData->counter < nDstYSize)
@@ -527,6 +535,17 @@ static CPLErr GWKRun(GDALWarpKernel *poWK, const char *pszFuncName,
                     CPLError(CE_Failure, CPLE_UserInterrupt, "User terminated");
                     psThreadData->stopFlag = true;
                     break;
+                }
+            }
+
+            if (!psThreadData->stopFlag)
+            {
+                if (!poWK->pfnProgress(poWK->dfProgressBase +
+                                           poWK->dfProgressScale,
+                                       "", poWK->pProgress))
+                {
+                    CPLError(CE_Failure, CPLE_UserInterrupt, "User terminated");
+                    psThreadData->stopFlag = true;
                 }
             }
         }
@@ -1367,6 +1386,9 @@ CPLErr GDALWarpKernel::PerformWarp()
     if ((eWorkingDataType == GDT_UInt16) && eResample == GRA_Bilinear &&
         bNoMasksOrDstDensityOnly)
         return GWKBilinearNoMasksOrDstDensityOnlyUShort(this);
+
+    if (eWorkingDataType == GDT_Int8 && eResample == GRA_NearestNeighbour)
+        return GWKNearestInt8(this);
 
     if (eWorkingDataType == GDT_Int16 && eResample == GRA_NearestNeighbour)
         return GWKNearestShort(this);
@@ -4608,7 +4630,6 @@ static bool GWKResampleOptimizedLanczos(const GDALWarpKernel *poWK, int iBand,
     GPtrDiff_t iRowOffset =
         iSrcOffset + static_cast<GPtrDiff_t>(jMin - 1) * nSrcXSize + iMin;
 
-    int nCountValid = 0;
     const bool bIsNonComplex = !GDALDataTypeIsComplex(poWK->eWorkingDataType);
 
     for (int j = jMin; j <= jMax; ++j)
@@ -4634,8 +4655,6 @@ static bool GWKResampleOptimizedLanczos(const GDALWarpKernel *poWK, int iBand,
                 // Skip sampling if pixel has zero density.
                 if (padfRowDensity[i - iMin] < SRC_DENSITY_THRESHOLD_DOUBLE)
                     continue;
-
-                nCountValid++;
 
                 //  Use a cached set of weights for this row.
                 const double dfWeight2 = dfWeight1 * padfWeightsXShifted[i];
@@ -4678,13 +4697,36 @@ static bool GWKResampleOptimizedLanczos(const GDALWarpKernel *poWK, int iBand,
         }
     }
 
-    if (dfAccumulatorWeight < 0.000001 ||
-        (padfRowDensity != nullptr &&
-         (dfAccumulatorDensity < 0.000001 ||
-          nCountValid < (jMax - jMin + 1) * (iMax - iMin + 1) / 2)))
+    if (dfAccumulatorWeight < 0.000001)
     {
         *pdfDensity = 0.0;
         return false;
+    }
+    else if (padfRowDensity)
+    {
+        if (dfAccumulatorDensity < 0.000001)
+        {
+            *pdfDensity = 0.0;
+            return false;
+        }
+
+        // TODO: previously we returned *pdfDensity when
+        // nCountValid < (jMax - jMin + 1) * (iMax - iMin + 1) / 2)
+        // that was initially introduced in
+        // https://github.com/OSGeo/gdal/commit/b68d31418f4826402dc44b52152c0493b682fea8
+        // but in scenarios like https://github.com/OSGeo/gdal/issues/14560
+        // this lead to almst full removal of text printed on transparent
+        // background. It is not clear what we should do.
+        //
+        // Wisdom from https://mastodon.social/@martinfleis@fosstodon.org/116568957538009577
+        // LJW: "It is a fundamental change of support problem with no closed
+        // solution. We looked into bootstrapping to solve it, but never
+        // published. Basic idea was to bootstrap a constant sample size, set
+        // the weight of candidates as a kernel function on the distance from
+        // the target, and set the bandwidth needed at each pixel as that
+        // which maximizes the entropy of a histogram of sample weights.
+        // Best you can do is define some loss and optimize the resampling
+        // against it."
     }
 
     // Calculate the output taking into account weighting.
@@ -6770,6 +6812,11 @@ static CPLErr GWKCubicSplineNoMasksOrDstDensityOnlyUShort(GDALWarpKernel *poWK)
     return GWKRun(
         poWK, "GWKCubicSplineNoMasksOrDstDensityOnlyUShort",
         GWKResampleNoMasksOrDstDensityOnlyThread<GUInt16, GRA_CubicSpline>);
+}
+
+static CPLErr GWKNearestInt8(GDALWarpKernel *poWK)
+{
+    return GWKRun(poWK, "GWKNearestInt8", GWKNearestThread<int8_t>);
 }
 
 static CPLErr GWKNearestShort(GDALWarpKernel *poWK)
@@ -9037,22 +9084,24 @@ static void GWKSumPreservingThread(void *pData)
                 auto &sp = sourcePixels[iSourcePixel];
 
                 double dfWeight = 0.0;
-                if (bIsAffineNoRotation)
+                if (bIsAffineNoRotation ||
+                    (sp.dfDstX0 == sp.dfDstX3 && sp.dfDstY0 == sp.dfDstY1 &&
+                     sp.dfDstX1 == sp.dfDstX2 && sp.dfDstY2 == sp.dfDstY3))
                 {
                     // Optimization since the source pixel is a rectangle in
                     // target pixel coordinates
-                    double dfSrcMinX = std::min(sp.dfDstX0, sp.dfDstX2);
-                    double dfSrcMaxX = std::max(sp.dfDstX0, sp.dfDstX2);
-                    double dfSrcMinY = std::min(sp.dfDstY0, sp.dfDstY2);
-                    double dfSrcMaxY = std::max(sp.dfDstY0, sp.dfDstY2);
-                    double dfIntersMinX = std::max<double>(dfSrcMinX, iDstX);
-                    double dfIntersMaxX = std::min(dfSrcMaxX, iDstX + 1.0);
-                    double dfIntersMinY = std::max<double>(dfSrcMinY, iDstY);
-                    double dfIntersMaxY = std::min(dfSrcMaxY, iDstY + 1.0);
+                    double dfDstMinX = std::min(sp.dfDstX0, sp.dfDstX2);
+                    double dfDstMaxX = std::max(sp.dfDstX0, sp.dfDstX2);
+                    double dfDstMinY = std::min(sp.dfDstY0, sp.dfDstY2);
+                    double dfDstMaxY = std::max(sp.dfDstY0, sp.dfDstY2);
+                    double dfIntersMinX = std::max<double>(dfDstMinX, iDstX);
+                    double dfIntersMaxX = std::min(dfDstMaxX, iDstX + 1.0);
+                    double dfIntersMinY = std::max<double>(dfDstMinY, iDstY);
+                    double dfIntersMaxY = std::min(dfDstMaxY, iDstY + 1.0);
                     dfWeight =
                         ((dfIntersMaxX - dfIntersMinX) *
                          (dfIntersMaxY - dfIntersMinY)) /
-                        ((dfSrcMaxX - dfSrcMinX) * (dfSrcMaxY - dfSrcMinY));
+                        ((dfDstMaxX - dfDstMinX) * (dfDstMaxY - dfDstMinY));
                 }
                 else
                 {

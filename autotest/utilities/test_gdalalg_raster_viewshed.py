@@ -21,6 +21,12 @@ def get_alg():
     return gdal.GetGlobalAlgorithmRegistry()["raster"]["viewshed"]
 
 
+@pytest.fixture(scope="module", autouse=True)
+def set_cpl_tmpdir(tmp_path_factory):
+    with gdaltest.set_cpl_tmpdir(tmp_path_factory, "test_gdalalg_raster_viewshed"):
+        yield
+
+
 @pytest.fixture()
 def viewshed_input(tmp_path):
 
@@ -63,6 +69,20 @@ def test_gdalalg_raster_viewshed(viewshed_input):
     assert last_pct[0] == 1.0
     ds = alg["output"].GetDataset()
     assert ds.GetRasterBand(1).GetNoDataValue() is None
+    assert ds.GetRasterBand(1).Checksum() == VIEWSHED_NOMINAL_CHECKSUM
+
+
+def test_gdalalg_raster_separate_position_height(viewshed_input, tmp_vsimem):
+
+    alg = get_alg()
+    alg["input"] = viewshed_input
+    alg["output-format"] = "MEM"
+    alg["position"] = [621528, 4817617]
+    alg["height"] = 100
+
+    assert alg.Run()
+    ds = alg.Output()
+
     assert ds.GetRasterBand(1).Checksum() == VIEWSHED_NOMINAL_CHECKSUM
 
 
@@ -141,6 +161,18 @@ def test_gdalalg_raster_viewshed_max_distance_and_out_of_range_value(viewshed_in
     ds = alg["output"].GetDataset()
     assert ds.GetRasterBand(1).Checksum() not in (-1, 0, VIEWSHED_NOMINAL_CHECKSUM, cs)
 
+    alg = get_alg()
+    alg["input"] = viewshed_input
+    alg["output"] = ""
+    alg["output-format"] = "MEM"
+    alg["position"] = [621528, 4817617, 100]
+    alg["max-distance"] = 2000
+    alg["mode"] = "ground"
+    alg["out-of-range-value"] = -9999
+    assert alg.Run()
+    ds = alg["output"].GetDataset()
+    assert ds.GetRasterBand(1).Checksum() not in (-1, 0, VIEWSHED_NOMINAL_CHECKSUM, cs)
+
 
 def test_gdalalg_raster_viewshed_curvature_coefficient(viewshed_input):
 
@@ -203,7 +235,7 @@ def test_gdalalg_raster_viewshed_nodata(viewshed_input):
     alg["output"] = ""
     alg["output-format"] = "MEM"
     alg["position"] = [621528, 4817617, 100]
-    alg["dst-nodata"] = 0
+    alg["output-nodata"] = 0
     assert alg.Run()
     ds = alg["output"].GetDataset()
     assert ds.GetRasterBand(1).Checksum() == VIEWSHED_NOMINAL_CHECKSUM

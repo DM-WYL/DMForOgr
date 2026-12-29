@@ -49,6 +49,7 @@
 #include "gdal_alg_priv.h"
 #include "gdal_priv.h"
 #include "gdal_thread_pool.h"
+#include "ograrrowarrayhelper.h"
 #include "ogr_api.h"
 #include "ogr_core.h"
 #include "ogr_feature.h"
@@ -508,6 +509,11 @@ struct TargetLayerInfo
     const char *m_pszGeomField = nullptr;
     std::vector<int> m_anDateTimeFieldIdx{};
     bool m_bSupportCurves = false;
+    bool m_bSupportZ = false;
+    bool m_bSupportM = false;
+    bool m_bHasWarnedAboutCurves = false;
+    bool m_bHasWarnedAboutZ = false;
+    bool m_bHasWarnedAboutM = false;
     OGRArrowArrayStream m_sArrowArrayStream{};
 
     void CheckSameCoordinateOperation() const;
@@ -565,7 +571,7 @@ class SetupTargetLayer
     bool CanUseWriteArrowBatch(OGRLayer *poSrcLayer, OGRLayer *poDstLayer,
                                bool bJustCreatedLayer,
                                const GDALVectorTranslateOptions *psOptions,
-                               bool bPreserveFID, bool &bError,
+                               bool bPreserveFID,
                                OGRArrowArrayStream &streamSrc);
 
     void SetIgnoredFields(OGRLayer *poSrcLayer);
@@ -678,9 +684,8 @@ static std::unique_ptr<OGRGeometry> LoadGeometry(const std::string &osDS,
     const auto poSRSSrc = poLyr->GetSpatialRef();
     if (poSRSSrc)
     {
-        auto poSRSClone = poSRSSrc->Clone();
-        oGC.assignSpatialReference(poSRSClone);
-        poSRSClone->Release();
+        auto poSRSClone = OGRSpatialReferenceRefCountedPtr::makeClone(poSRSSrc);
+        oGC.assignSpatialReference(poSRSClone.get());
     }
 
     for (auto &poFeat : poLyr)
@@ -691,16 +696,18 @@ static std::unique_ptr<OGRGeometry> LoadGeometry(const std::string &osDS,
             // Only take into account areal geometries.
             if (poSrcGeom->getDimension() == 2)
             {
-                if (!poSrcGeom->IsValid())
+                std::string osReason;
+                if (!poSrcGeom->IsValid(&osReason))
                 {
                     if (!bMakeValid)
                     {
-                        CPLError(CE_Failure, CPLE_AppDefined,
-                                 "Geometry of feature " CPL_FRMT_GIB " of %s "
-                                 "is invalid. You can try to make it valid by "
-                                 "specifying -makevalid, but the results of "
-                                 "the operation should be manually inspected.",
-                                 poFeat->GetFID(), osDS.c_str());
+                        CPLError(
+                            CE_Failure, CPLE_AppDefined,
+                            "Geometry of feature " CPL_FRMT_GIB " of %s "
+                            "is invalid (%s). You can try to make it valid by "
+                            "specifying -makevalid, but the results of "
+                            "the operation should be manually inspected.",
+                            poFeat->GetFID(), osDS.c_str(), osReason.c_str());
                         oGC.empty();
                         break;
                     }
@@ -710,19 +717,21 @@ static std::unique_ptr<OGRGeometry> LoadGeometry(const std::string &osDS,
                     {
                         CPLError(CE_Warning, CPLE_AppDefined,
                                  "Geometry of feature " CPL_FRMT_GIB " of %s "
-                                 "was invalid and has been made valid, "
+                                 "was invalid (%s) and has been made valid, "
                                  "but the results of the operation "
                                  "should be manually inspected.",
-                                 poFeat->GetFID(), osDS.c_str());
+                                 poFeat->GetFID(), osDS.c_str(),
+                                 osReason.c_str());
 
                         oGC.addGeometry(std::move(poValid));
                     }
                     else
                     {
-                        CPLError(CE_Failure, CPLE_AppDefined,
-                                 "Geometry of feature " CPL_FRMT_GIB " of %s "
-                                 "is invalid, and could not be made valid.",
-                                 poFeat->GetFID(), osDS.c_str());
+                        CPLError(
+                            CE_Failure, CPLE_AppDefined,
+                            "Geometry of feature " CPL_FRMT_GIB " of %s "
+                            "is invalid (%s), and could not be made valid.",
+                            poFeat->GetFID(), osDS.c_str(), osReason.c_str());
                         oGC.empty();
                         break;
                     }
@@ -759,7 +768,7 @@ class OGRSplitListFieldLayer : public OGRLayer
     };
 
     OGRLayer *poSrcLayer = nullptr;
-    OGRFeatureDefn *poFeatureDefn = nullptr;
+    OGRFeatureDefnRefCountedPtr poFeatureDefn{};
     std::vector<ListFieldDesc> asListFields{};
     const int nMaxSplitListSubFields;
 
@@ -770,7 +779,6 @@ class OGRSplitListFieldLayer : public OGRLayer
 
   public:
     OGRSplitListFieldLayer(OGRLayer *poSrcLayer, int nMaxSplitListSubFields);
-    ~OGRSplitListFieldLayer() override;
 
     bool BuildLayerDefn(GDALProgressFunc pfnProgress, void *pProgressArg);
 
@@ -783,9 +791,9 @@ class OGRSplitListFieldLayer : public OGRLayer
         poSrcLayer->ResetReading();
     }
 
-    int TestCapability(const char *) const override
+    bool TestCapability(const char *) const override
     {
-        return FALSE;
+        return false;
     }
 
     GIntBig GetFeatureCount(int bForce = TRUE) override
@@ -830,16 +838,6 @@ OGRSplitListFieldLayer::OGRSplitListFieldLayer(OGRLayer *poSrcLayerIn,
       nMaxSplitListSubFields(
           nMaxSplitListSubFieldsIn < 0 ? INT_MAX : nMaxSplitListSubFieldsIn)
 {
-}
-
-/************************************************************************/
-/*                      ~OGRSplitListFieldLayer()                       */
-/************************************************************************/
-
-OGRSplitListFieldLayer::~OGRSplitListFieldLayer()
-{
-    if (poFeatureDefn)
-        poFeatureDefn->Release();
 }
 
 /************************************************************************/
@@ -900,6 +898,9 @@ bool OGRSplitListFieldLayer::BuildLayerDefn(GDALProgressFunc pfnProgress,
                     case OFTIntegerList:
                         nCount = psField->IntegerList.nCount;
                         break;
+                    case OFTInteger64List:
+                        nCount = psField->Integer64List.nCount;
+                        break;
                     case OFTRealList:
                         nCount = psField->RealList.nCount;
                         break;
@@ -937,9 +938,8 @@ bool OGRSplitListFieldLayer::BuildLayerDefn(GDALProgressFunc pfnProgress,
 
     /* Now let's build the target feature definition */
 
-    poFeatureDefn =
-        OGRFeatureDefn::CreateFeatureDefn(poSrcFeatureDefn->GetName());
-    poFeatureDefn->Reference();
+    poFeatureDefn.reset(
+        OGRFeatureDefn::CreateFeatureDefn(poSrcFeatureDefn->GetName()));
     poFeatureDefn->SetGeomType(wkbNone);
 
     for (const auto poSrcGeomFieldDefn : poSrcFeatureDefn->GetGeomFields())
@@ -1007,13 +1007,13 @@ std::unique_ptr<OGRFeature> OGRSplitListFieldLayer::TranslateFeature(
     if (poFeatureDefn == nullptr)
         return poSrcFeature;
 
-    auto poFeature = std::make_unique<OGRFeature>(poFeatureDefn);
+    auto poFeature = std::make_unique<OGRFeature>(poFeatureDefn.get());
     poFeature->SetFID(poSrcFeature->GetFID());
     for (int i = 0; i < poFeature->GetGeomFieldCount(); i++)
     {
         poFeature->SetGeomFieldDirectly(i, poSrcFeature->StealGeometry(i));
     }
-    poFeature->SetStyleString(poFeature->GetStyleString());
+    poFeature->SetStyleString(poSrcFeature->GetStyleString());
 
     const OGRFeatureDefn *poSrcFieldDefn = poSrcLayer->GetLayerDefn();
     const int nSrcFields = poSrcFeature->GetFieldCount();
@@ -1113,7 +1113,7 @@ const OGRFeatureDefn *OGRSplitListFieldLayer::GetLayerDefn() const
 {
     if (poFeatureDefn == nullptr)
         return poSrcLayer->GetLayerDefn();
-    return poFeatureDefn;
+    return poFeatureDefn.get();
 }
 
 /************************************************************************/
@@ -1121,15 +1121,14 @@ const OGRFeatureDefn *OGRSplitListFieldLayer::GetLayerDefn() const
 /*                                                                      */
 /*      Apply GCP Transform to points                                   */
 /************************************************************************/
-
+namespace
+{
 class GCPCoordTransformation final : public OGRCoordinateTransformation
 {
     GCPCoordTransformation(const GCPCoordTransformation &other)
         : bUseTPS(other.bUseTPS), poSRS(other.poSRS)
     {
         hTransformArg.reset(GDALCloneTransformer(other.hTransformArg.get()));
-        if (poSRS)
-            poSRS->Reference();
     }
 
     GCPCoordTransformation &operator=(const GCPCoordTransformation &) = delete;
@@ -1138,11 +1137,13 @@ class GCPCoordTransformation final : public OGRCoordinateTransformation
     std::unique_ptr<void, decltype(&GDALDestroyTransformer)> hTransformArg{
         nullptr, GDALDestroyTransformer};
     const bool bUseTPS;
-    OGRSpatialReference *const poSRS;
+    const OGRSpatialReferenceRefCountedPtr poSRS;
 
     GCPCoordTransformation(int nGCPCount, const GDAL_GCP *pasGCPList,
-                           int nReqOrder, OGRSpatialReference *poSRSIn)
-        : bUseTPS(nReqOrder < 0), poSRS(poSRSIn)
+                           int nReqOrder, const OGRSpatialReference *poSRSIn)
+        : bUseTPS(nReqOrder < 0),
+          poSRS(const_cast<OGRSpatialReference *>(poSRSIn),
+                /* add_ref = */ true)
     {
         if (nReqOrder < 0)
         {
@@ -1154,8 +1155,6 @@ class GCPCoordTransformation final : public OGRCoordinateTransformation
             hTransformArg.reset(GDALCreateGCPTransformer(nGCPCount, pasGCPList,
                                                          nReqOrder, FALSE));
         }
-        if (poSRS)
-            poSRS->Reference();
     }
 
     OGRCoordinateTransformation *Clone() const override
@@ -1168,16 +1167,14 @@ class GCPCoordTransformation final : public OGRCoordinateTransformation
         return hTransformArg != nullptr;
     }
 
-    ~GCPCoordTransformation() override;
-
     const OGRSpatialReference *GetSourceCS() const override
     {
-        return poSRS;
+        return poSRS.get();
     }
 
     const OGRSpatialReference *GetTargetCS() const override
     {
-        return poSRS;
+        return poSRS.get();
     }
 
     virtual int Transform(size_t nCount, double *x, double *y, double *z,
@@ -1208,12 +1205,7 @@ class GCPCoordTransformation final : public OGRCoordinateTransformation
         return nullptr;
     }
 };
-
-GCPCoordTransformation::~GCPCoordTransformation()
-{
-    if (poSRS)
-        poSRS->Dereference();
-}
+}  // namespace
 
 /************************************************************************/
 /*                             CompositeCT                              */
@@ -1347,12 +1339,16 @@ class CompositeCT final : public OGRCoordinateTransformation
 
     OGRCoordinateTransformation *GetInverse() const override
     {
-        if (!poCT1 && !poCT2)
-            return nullptr;
-        if (!poCT2)
-            return poCT1->GetInverse();
         if (!poCT1)
-            return poCT2->GetInverse();
+        {
+            if (poCT2)
+                return poCT2->GetInverse();
+            return nullptr;
+        }
+        else if (!poCT2)
+        {
+            return poCT1->GetInverse();
+        }
         auto poInvCT1 =
             std::unique_ptr<OGRCoordinateTransformation>(poCT1->GetInverse());
         auto poInvCT2 =
@@ -1561,7 +1557,7 @@ static int GetFieldType(const char *pszArg, int *pnSubFieldType)
                     const char *pszFieldSubTypeName =
                         OGRFieldDefn::GetFieldSubTypeName(
                             static_cast<OGRFieldSubType>(iSubType));
-                    if (EQUAL(pszFieldSubTypeName, osArgSubType))
+                    if (cpl::equals_ci(pszFieldSubTypeName, osArgSubType))
                     {
                         *pnSubFieldType = iSubType;
                         break;
@@ -1620,7 +1616,7 @@ class GDALVectorTranslateWrappedDataset final : public GDALDataset
 class GDALVectorTranslateWrappedLayer final : public OGRLayerDecorator
 {
     std::vector<std::unique_ptr<OGRCoordinateTransformation>> m_apoCT{};
-    OGRFeatureDefn *m_poFDefn = nullptr;
+    OGRFeatureDefnRefCountedPtr m_poFDefn{};
 
     GDALVectorTranslateWrappedLayer(OGRLayer *poBaseLayer, bool bOwnBaseLayer);
     std::unique_ptr<OGRFeature>
@@ -1629,11 +1625,9 @@ class GDALVectorTranslateWrappedLayer final : public OGRLayerDecorator
     CPL_DISALLOW_COPY_ASSIGN(GDALVectorTranslateWrappedLayer)
 
   public:
-    ~GDALVectorTranslateWrappedLayer() override;
-
     const OGRFeatureDefn *GetLayerDefn() const override
     {
-        return m_poFDefn;
+        return m_poFDefn.get();
     }
 
     OGRFeature *GetNextFeature() override;
@@ -1658,8 +1652,7 @@ GDALVectorTranslateWrappedLayer::New(OGRLayer *poBaseLayer, bool bOwnBaseLayer,
 {
     auto poNew = std::unique_ptr<GDALVectorTranslateWrappedLayer>(
         new GDALVectorTranslateWrappedLayer(poBaseLayer, bOwnBaseLayer));
-    poNew->m_poFDefn = poBaseLayer->GetLayerDefn()->Clone();
-    poNew->m_poFDefn->Reference();
+    poNew->m_poFDefn.reset(poBaseLayer->GetLayerDefn()->Clone());
     if (!poOutputSRS)
         return poNew;
 
@@ -1716,12 +1709,6 @@ GDALVectorTranslateWrappedLayer::New(OGRLayer *poBaseLayer, bool bOwnBaseLayer,
     return poNew;
 }
 
-GDALVectorTranslateWrappedLayer::~GDALVectorTranslateWrappedLayer()
-{
-    if (m_poFDefn)
-        m_poFDefn->Release();
-}
-
 OGRFeature *GDALVectorTranslateWrappedLayer::GetNextFeature()
 {
     return TranslateFeature(
@@ -1741,7 +1728,7 @@ std::unique_ptr<OGRFeature> GDALVectorTranslateWrappedLayer::TranslateFeature(
 {
     if (poSrcFeat == nullptr)
         return nullptr;
-    auto poNewFeat = std::make_unique<OGRFeature>(m_poFDefn);
+    auto poNewFeat = std::make_unique<OGRFeature>(m_poFDefn.get());
     poNewFeat->SetFrom(poSrcFeat.get());
     poNewFeat->SetFID(poSrcFeat->GetFID());
     for (int i = 0; i < poNewFeat->GetGeomFieldCount(); i++)
@@ -1865,37 +1852,6 @@ void GDALVectorTranslateWrappedDataset::ReleaseResultSet(OGRLayer *poResultsSet)
 {
     delete poResultsSet;
 }
-
-/************************************************************************/
-/*                    OGR2OGRSpatialReferenceHolder                     */
-/************************************************************************/
-
-class OGR2OGRSpatialReferenceHolder
-{
-    OGRSpatialReference *m_poSRS = nullptr;
-
-    CPL_DISALLOW_COPY_ASSIGN(OGR2OGRSpatialReferenceHolder)
-
-  public:
-    OGR2OGRSpatialReferenceHolder() = default;
-
-    ~OGR2OGRSpatialReferenceHolder()
-    {
-        if (m_poSRS)
-            m_poSRS->Release();
-    }
-
-    void assignNoRefIncrease(OGRSpatialReference *poSRS)
-    {
-        CPLAssert(m_poSRS == nullptr);
-        m_poSRS = poSRS;
-    }
-
-    OGRSpatialReference *get()
-    {
-        return m_poSRS;
-    }
-};
 
 /************************************************************************/
 /*                   GDALVectorTranslateCreateCopy()                    */
@@ -2111,26 +2067,24 @@ GDALVectorTranslateCreateCopy(GDALDriver *poDriver, const char *pszDest,
 
     GDALDataset *poWrkSrcDS = poDS;
     std::unique_ptr<GDALDataset> poWrkSrcDSToFree;
-    OGR2OGRSpatialReferenceHolder oOutputSRSHolder;
+    OGRSpatialReferenceRefCountedPtr poOutputSRS;
 
     if (!psOptions->osOutputSRSDef.empty())
     {
-        oOutputSRSHolder.assignNoRefIncrease(new OGRSpatialReference());
-        oOutputSRSHolder.get()->SetAxisMappingStrategy(
-            OAMS_TRADITIONAL_GIS_ORDER);
-        if (oOutputSRSHolder.get()->SetFromUserInput(
-                psOptions->osOutputSRSDef.c_str()) != OGRERR_NONE)
+        poOutputSRS = OGRSpatialReferenceRefCountedPtr::makeInstance();
+        poOutputSRS->SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+        if (poOutputSRS->SetFromUserInput(psOptions->osOutputSRSDef.c_str()) !=
+            OGRERR_NONE)
         {
             CPLError(CE_Failure, CPLE_AppDefined,
                      "Failed to process SRS definition: %s",
                      psOptions->osOutputSRSDef.c_str());
             return nullptr;
         }
-        oOutputSRSHolder.get()->SetCoordinateEpoch(
-            psOptions->dfOutputCoordinateEpoch);
+        poOutputSRS->SetCoordinateEpoch(psOptions->dfOutputCoordinateEpoch);
 
         poWrkSrcDSToFree = GDALVectorTranslateWrappedDataset::New(
-            poDS, oOutputSRSHolder.get(), psOptions->bTransform);
+            poDS, poOutputSRS.get(), psOptions->bTransform);
         if (poWrkSrcDSToFree == nullptr)
             return nullptr;
         poWrkSrcDS = poWrkSrcDSToFree.get();
@@ -2235,8 +2189,9 @@ GDALVectorTranslateCreateCopy(GDALDriver *poDriver, const char *pszDest,
         if (hIdentifyingDriver != nullptr &&
             EQUAL(GDALGetDescription(hIdentifyingDriver), "GML"))
         {
-            VSIUnlink(pszDest);
-            VSIUnlink(CPLResetExtensionSafe(pszDest, "gfs").c_str());
+            CPL_IGNORE_RET_VAL(VSIUnlink(pszDest));
+            CPL_IGNORE_RET_VAL(
+                VSIUnlink(CPLResetExtensionSafe(pszDest, "gfs").c_str()));
         }
     }
 
@@ -2479,7 +2434,7 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
     /* -------------------------------------------------------------------- */
     /*      Parse spatial filter SRS if needed.                             */
     /* -------------------------------------------------------------------- */
-    std::unique_ptr<OGRSpatialReference, OGRSpatialReferenceReleaser> poSpatSRS;
+    OGRSpatialReferenceRefCountedPtr poSpatSRS;
     if (psOptions->poSpatialFilter && !psOptions->osSpatSRSDef.empty())
     {
         if (!psOptions->osSQLStatement.empty())
@@ -2490,7 +2445,7 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
         }
         OGREnvelope sEnvelope;
         psOptions->poSpatialFilter->getEnvelope(&sEnvelope);
-        poSpatSRS.reset(new OGRSpatialReference());
+        poSpatSRS = OGRSpatialReferenceRefCountedPtr::makeInstance();
         poSpatSRS->SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
         if (poSpatSRS->SetFromUserInput(psOptions->osSpatSRSDef.c_str()) !=
             OGRERR_NONE)
@@ -2533,28 +2488,35 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
             *pbUsageError = TRUE;
         return nullptr;
     }
-    if (psOptions->poClipSrc && !psOptions->poClipSrc->IsValid())
+
+    std::string osReason;
+    if (psOptions->poClipSrc && !psOptions->poClipSrc->IsValid(&osReason))
     {
         if (!psOptions->bMakeValid)
         {
-            CPLError(CE_Failure, CPLE_IllegalArg,
-                     "-clipsrc geometry is invalid. You can try to make it "
-                     "valid with -makevalid, but the results of the operation "
-                     "should be manually inspected.");
+            CPLError(
+                CE_Failure, CPLE_IllegalArg,
+                "-clipsrc geometry is invalid (%s). You can try to make it "
+                "valid with -makevalid, but the results of the operation "
+                "should be manually inspected.",
+                osReason.c_str());
             return nullptr;
         }
         auto poValid =
             std::unique_ptr<OGRGeometry>(psOptions->poClipSrc->MakeValid());
         if (!poValid)
         {
-            CPLError(CE_Failure, CPLE_IllegalArg,
-                     "-clipsrc geometry is invalid and cannot be made valid.");
+            CPLError(
+                CE_Failure, CPLE_IllegalArg,
+                "-clipsrc geometry is invalid (%s) and cannot be made valid.",
+                osReason.c_str());
             return nullptr;
         }
         CPLError(CE_Warning, CPLE_AppDefined,
-                 "-clipsrc geometry was invalid and has been made valid, "
+                 "-clipsrc geometry was invalid (%s) and has been made valid, "
                  "but the results of the operation "
-                 "should be manually inspected.");
+                 "should be manually inspected.",
+                 osReason.c_str());
         psOptions->poClipSrc = std::move(poValid);
     }
 
@@ -2571,28 +2533,34 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
             return nullptr;
         }
     }
-    if (psOptions->poClipDst && !psOptions->poClipDst->IsValid())
+
+    if (psOptions->poClipDst && !psOptions->poClipDst->IsValid(&osReason))
     {
         if (!psOptions->bMakeValid)
         {
-            CPLError(CE_Failure, CPLE_IllegalArg,
-                     "-clipdst geometry is invalid. You can try to make it "
-                     "valid with -makevalid, but the results of the operation "
-                     "should be manually inspected.");
+            CPLError(
+                CE_Failure, CPLE_IllegalArg,
+                "-clipdst geometry is invalid (%s). You can try to make it "
+                "valid with -makevalid, but the results of the operation "
+                "should be manually inspected.",
+                osReason.c_str());
             return nullptr;
         }
         auto poValid =
             std::unique_ptr<OGRGeometry>(psOptions->poClipDst->MakeValid());
         if (!poValid)
         {
-            CPLError(CE_Failure, CPLE_IllegalArg,
-                     "-clipdst geometry is invalid and cannot be made valid.");
+            CPLError(
+                CE_Failure, CPLE_IllegalArg,
+                "-clipdst geometry is invalid (%s) and cannot be made valid.",
+                osReason.c_str());
             return nullptr;
         }
         CPLError(CE_Warning, CPLE_AppDefined,
-                 "-clipdst geometry was invalid and has been made valid, "
+                 "-clipdst geometry was invalid (%s) and has been made valid, "
                  "but the results of the operation "
-                 "should be manually inspected.");
+                 "should be manually inspected.",
+                 osReason.c_str());
         psOptions->poClipDst = std::move(poValid);
     }
 
@@ -2657,8 +2625,8 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
     }
     else if (!bUpdate && strcmp(osDestFilename, poDS->GetDescription()) == 0 &&
              (psOptions->osFormat.empty() ||
-              (!EQUAL(psOptions->osFormat.c_str(), "MEM") &&
-               !EQUAL(psOptions->osFormat.c_str(), "Memory"))))
+              (!cpl::equals_ci(psOptions->osFormat, "MEM") &&
+               !cpl::equals_ci(psOptions->osFormat, "Memory"))))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "Source and destination datasets must be different "
@@ -2789,9 +2757,10 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
         // Other candidates could be VRT, SDTS and PDS, but they don't
         // have write capabilities. But do the substitution to get a sensible
         // error message
-        if (EQUAL(osOGRCompatFormat, "GMT") ||
-            EQUAL(osOGRCompatFormat, "VRT") ||
-            EQUAL(osOGRCompatFormat, "SDTS") || EQUAL(osOGRCompatFormat, "PDS"))
+        if (cpl::equals_ci(osOGRCompatFormat, "GMT") ||
+            cpl::equals_ci(osOGRCompatFormat, "VRT") ||
+            cpl::equals_ci(osOGRCompatFormat, "SDTS") ||
+            cpl::equals_ci(osOGRCompatFormat, "PDS"))
         {
             osOGRCompatFormat = "OGR_" + osOGRCompatFormat;
         }
@@ -2849,14 +2818,15 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
              psOptions->aosLayers.size() == 1 ||
              (psOptions->aosLayers.empty() && poDS->GetLayerCount() == 1));
 
-        bool bOutputDirectory = false;
-        if (!bSingleLayer && CPLGetExtensionSafe(osDestFilename).empty() &&
-            (EQUAL(poDriver->GetDescription(), "CSV") ||
-             EQUAL(poDriver->GetDescription(), "ESRI Shapefile") ||
-             EQUAL(poDriver->GetDescription(), "MapInfo File")))
-        {
-            bOutputDirectory = true;
-        }
+        bool bOutputDirectory =
+            !bSingleLayer && CPLGetExtensionSafe(osDestFilename).empty() &&
+            poDriver->GetMetadataItem(
+                GDAL_DCAP_MULTIPLE_VECTOR_LAYERS_IN_DIRECTORY);
+
+        const bool bShapefileZip =
+            EQUAL(poDriver->GetDescription(), "ESRI Shapefile") &&
+            (osDestFilename.endsWith(".shp.zip") ||
+             osDestFilename.endsWith(".SHP.ZIP"));
 
         /* ------------------------------------------------------------------ */
         /*   Special case to improve user experience when translating         */
@@ -2870,7 +2840,7 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
         VSIStatBufL sStat;
         if (EQUAL(poDriver->GetDescription(), "ESRI Shapefile") &&
             !bSingleLayer && psOptions->osNewLayerName.empty() &&
-            EQUAL(CPLGetExtensionSafe(osDestFilename).c_str(), "SHP") &&
+            cpl::equals_ci(CPLGetExtensionSafe(osDestFilename), "SHP") &&
             VSIStatL(osDestFilename, &sStat) != 0)
         {
             if (VSIMkdir(osDestFilename, 0755) != 0)
@@ -2882,6 +2852,16 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
                 return nullptr;
             }
             bOutputDirectory = true;
+        }
+
+        if (psOptions->bInvokedFromGdalAlgorithm && !bSingleLayer &&
+            !bOutputDirectory && !bShapefileZip &&
+            !poDriver->GetMetadataItem(GDAL_DCAP_MULTIPLE_VECTOR_LAYERS))
+        {
+            CPLError(CE_Failure, CPLE_AppDefined,
+                     "%s driver does not support multiple layers.",
+                     poDriver->GetDescription());
+            return nullptr;
         }
 
         CPLStringList aosDSCO(psOptions->aosDSCO);
@@ -2896,6 +2876,17 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
             {
                 aosDSCO.SetNameValue("SINGLE_LAYER", "YES");
             }
+        }
+
+        // For CSV driver, automatically set *dataset* creation option GEOMETRY=AS_WKT
+        // if *layer* creation option is requested. This is required for the
+        // CSV driver to expose the ODsCCreateGeomFieldAfterCreateLayer capability
+        if (EQUAL(poDriver->GetDescription(), "CSV") &&
+            !aosDSCO.FetchNameValue("GEOMETRY") &&
+            EQUAL(psOptions->aosLCO.FetchNameValueDef("GEOMETRY", ""),
+                  "AS_WKT"))
+        {
+            aosDSCO.SetNameValue("GEOMETRY", "AS_WKT");
         }
 
         /* --------------------------------------------------------------------
@@ -2913,18 +2904,6 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
             return nullptr;
         }
         bNewDataSource = true;
-
-        if (psOptions->bInvokedFromGdalAlgorithm && !bSingleLayer &&
-            !bOutputDirectory &&
-            (!poODS->TestCapability(ODsCCreateLayer) ||
-             !poDriver->GetMetadataItem(GDAL_DCAP_MULTIPLE_VECTOR_LAYERS)))
-        {
-            poDriver->Delete(osDestFilename);
-            CPLError(CE_Failure, CPLE_AppDefined,
-                     "%s driver does not support multiple layers.",
-                     poDriver->GetDescription());
-            return nullptr;
-        }
 
         if (psOptions->bCopyMD)
         {
@@ -2945,7 +2924,7 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
         // creation option to avoid the GeoJSON driver to potentially reuse
         // the source feature collection name if the input is also GeoJSON.
         if (!psOptions->osNewLayerName.empty() &&
-            EQUAL(psOptions->osFormat.c_str(), "GeoJSON"))
+            cpl::equals_ci(psOptions->osFormat, "GeoJSON"))
         {
             psOptions->aosLCO.SetNameValue("@NAME",
                                            psOptions->osNewLayerName.c_str());
@@ -2957,7 +2936,7 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
             poDriver->GetMetadataItem(GDAL_DCAP_UPSERT) == nullptr)
         {
             CPLError(CE_Failure, CPLE_NotSupported,
-                     "%s driver doest not support upsert",
+                     "%s driver does not support upsert",
                      poODS->GetDriver()->GetDescription());
             return nullptr;
         }
@@ -2992,11 +2971,10 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
     /* -------------------------------------------------------------------- */
     /*      For random reading                                              */
     /* -------------------------------------------------------------------- */
-    const bool bRandomLayerReading =
-        CPL_TO_BOOL(poDS->TestCapability(ODsCRandomLayerRead));
+    const bool bRandomLayerReading = poDS->TestCapability(ODsCRandomLayerRead);
     if (bRandomLayerReading && !poODS->TestCapability(ODsCRandomLayerWrite) &&
         psOptions->aosLayers.size() != 1 && psOptions->osSQLStatement.empty() &&
-        !psOptions->bQuiet)
+        poDS->GetLayerCount() > 1 && !psOptions->bQuiet)
     {
         CPLError(CE_Warning, CPLE_AppDefined,
                  "Input datasource uses random layer reading, but "
@@ -3019,22 +2997,20 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
     /* -------------------------------------------------------------------- */
     /*      Parse the output SRS definition if possible.                    */
     /* -------------------------------------------------------------------- */
-    OGR2OGRSpatialReferenceHolder oOutputSRSHolder;
+    OGRSpatialReferenceRefCountedPtr poOutputSRS;
     if (!psOptions->osOutputSRSDef.empty())
     {
-        oOutputSRSHolder.assignNoRefIncrease(new OGRSpatialReference());
-        oOutputSRSHolder.get()->SetAxisMappingStrategy(
-            OAMS_TRADITIONAL_GIS_ORDER);
-        if (oOutputSRSHolder.get()->SetFromUserInput(
-                psOptions->osOutputSRSDef.c_str()) != OGRERR_NONE)
+        poOutputSRS = OGRSpatialReferenceRefCountedPtr::makeInstance();
+        poOutputSRS->SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+        if (poOutputSRS->SetFromUserInput(psOptions->osOutputSRSDef.c_str()) !=
+            OGRERR_NONE)
         {
             CPLError(CE_Failure, CPLE_AppDefined,
                      "Failed to process SRS definition: %s",
                      psOptions->osOutputSRSDef.c_str());
             return nullptr;
         }
-        oOutputSRSHolder.get()->SetCoordinateEpoch(
-            psOptions->dfOutputCoordinateEpoch);
+        poOutputSRS->SetCoordinateEpoch(psOptions->dfOutputCoordinateEpoch);
     }
 
     /* -------------------------------------------------------------------- */
@@ -3067,7 +3043,7 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
         poGCPCoordTrans = std::make_unique<GCPCoordTransformation>(
             static_cast<int>(psOptions->asGCPs.size()),
             gdal::GCP::c_ptr(psOptions->asGCPs), psOptions->nTransformOrder,
-            poSourceSRS ? poSourceSRS : oOutputSRSHolder.get());
+            poSourceSRS ? poSourceSRS : poOutputSRS.get());
         if (!(poGCPCoordTrans->IsValid()))
         {
             return nullptr;
@@ -3081,7 +3057,7 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
     oSetup.m_poSrcDS = poDS;
     oSetup.m_poDstDS = poODS;
     oSetup.m_papszLCO = psOptions->aosLCO.List();
-    oSetup.m_poOutputSRS = oOutputSRSHolder.get();
+    oSetup.m_poOutputSRS = poOutputSRS.get();
     oSetup.m_bTransform = psOptions->bTransform;
     oSetup.m_bNullifyOutputSRS = psOptions->bNullifyOutputSRS;
     oSetup.m_poUserSourceSRS = poSourceSRS;
@@ -3124,7 +3100,7 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
     oTranslator.m_bWrapDateline = psOptions->bWrapDateline;
     oTranslator.m_osDateLineOffset =
         CPLOPrintf("%g", psOptions->dfDateLineOffset);
-    oTranslator.m_poOutputSRS = oOutputSRSHolder.get();
+    oTranslator.m_poOutputSRS = poOutputSRS.get();
     oTranslator.m_bNullifyOutputSRS = psOptions->bNullifyOutputSRS;
     oTranslator.m_poUserSourceSRS = poSourceSRS;
     oTranslator.m_poGCPCoordTrans = poGCPCoordTrans.get();
@@ -3255,9 +3231,9 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
                 psOptions->osNewLayerName.empty() &&
                 VSIStatL(osDestFilename, &sStat) == 0 &&
                 VSI_ISREG(sStat.st_mode) &&
-                (EQUAL(CPLGetExtensionSafe(osDestFilename).c_str(), "shp") ||
-                 EQUAL(CPLGetExtensionSafe(osDestFilename).c_str(), "shz") ||
-                 EQUAL(CPLGetExtensionSafe(osDestFilename).c_str(), "dbf")))
+                (cpl::equals_ci(CPLGetExtensionSafe(osDestFilename), "shp") ||
+                 cpl::equals_ci(CPLGetExtensionSafe(osDestFilename), "shz") ||
+                 cpl::equals_ci(CPLGetExtensionSafe(osDestFilename), "dbf")))
             {
                 psOptions->osNewLayerName = CPLGetBasenameSafe(osDestFilename);
             }
@@ -3336,9 +3312,9 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
             (psOptions->aosLayers.size() == 1 || nSrcLayerCount == 1) &&
             psOptions->osNewLayerName.empty() &&
             VSIStatL(osDestFilename, &sStat) == 0 && VSI_ISREG(sStat.st_mode) &&
-            (EQUAL(CPLGetExtensionSafe(osDestFilename).c_str(), "shp") ||
-             EQUAL(CPLGetExtensionSafe(osDestFilename).c_str(), "shz") ||
-             EQUAL(CPLGetExtensionSafe(osDestFilename).c_str(), "dbf")))
+            (cpl::equals_ci(CPLGetExtensionSafe(osDestFilename), "shp") ||
+             cpl::equals_ci(CPLGetExtensionSafe(osDestFilename), "shz") ||
+             cpl::equals_ci(CPLGetExtensionSafe(osDestFilename), "dbf")))
         {
             psOptions->osNewLayerName = CPLGetBasenameSafe(osDestFilename);
         }
@@ -3488,8 +3464,6 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
 
                         pasAssocLayers[iLayer].psInfo = std::move(psInfo);
                     }
-                    if (nRetCode)
-                        break;
                 }
 
                 int iLayer = oIter->second;
@@ -3633,9 +3607,9 @@ GDALDatasetH GDALVectorTranslate(const char *pszDest, GDALDatasetH hDstDS,
         if (EQUAL(poDriver->GetDescription(), "ESRI Shapefile") &&
             nLayerCount == 1 && psOptions->osNewLayerName.empty() &&
             VSIStatL(osDestFilename, &sStat) == 0 && VSI_ISREG(sStat.st_mode) &&
-            (EQUAL(CPLGetExtensionSafe(osDestFilename).c_str(), "shp") ||
-             EQUAL(CPLGetExtensionSafe(osDestFilename).c_str(), "shz") ||
-             EQUAL(CPLGetExtensionSafe(osDestFilename).c_str(), "dbf")))
+            (cpl::equals_ci(CPLGetExtensionSafe(osDestFilename), "shp") ||
+             cpl::equals_ci(CPLGetExtensionSafe(osDestFilename), "shz") ||
+             cpl::equals_ci(CPLGetExtensionSafe(osDestFilename), "dbf")))
         {
             psOptions->osNewLayerName = CPLGetBasenameSafe(osDestFilename);
         }
@@ -4253,26 +4227,22 @@ BuildGetArrowStreamOptions(OGRLayer *poSrcLayer, OGRLayer *poDstLayer,
 
     auto poSrcDS = poSrcLayer->GetDataset();
     auto poDstDS = poDstLayer->GetDataset();
-    if (poSrcDS && poDstDS)
+    auto poSrcDriver = poSrcDS ? poSrcDS->GetDriver() : nullptr;
+    auto poDstDriver = poDstDS ? poDstDS->GetDriver() : nullptr;
+
+    const auto IsArrowNativeDriver = [](GDALDriver *poDriver)
     {
-        auto poSrcDriver = poSrcDS->GetDriver();
-        auto poDstDriver = poDstDS->GetDriver();
+        return poDriver && (EQUAL(poDriver->GetDescription(), "ARROW") ||
+                            EQUAL(poDriver->GetDescription(), "PARQUET") ||
+                            EQUAL(poDriver->GetDescription(), "ADBC"));
+    };
 
-        const auto IsArrowNativeDriver = [](GDALDriver *poDriver)
-        {
-            return EQUAL(poDriver->GetDescription(), "ARROW") ||
-                   EQUAL(poDriver->GetDescription(), "PARQUET") ||
-                   EQUAL(poDriver->GetDescription(), "ADBC");
-        };
-
-        if (poSrcDriver && poDstDriver && !IsArrowNativeDriver(poSrcDriver) &&
-            !IsArrowNativeDriver(poDstDriver))
-        {
-            // For non-Arrow-native drivers, request DateTime as string, to
-            // allow mix of timezones
-            aosOptionsGetArrowStream.SetNameValue(GAS_OPT_DATETIME_AS_STRING,
-                                                  "YES");
-        }
+    if (!IsArrowNativeDriver(poSrcDriver) && !IsArrowNativeDriver(poDstDriver))
+    {
+        // For non-Arrow-native drivers, request DateTime as string, to
+        // allow mix of timezones
+        aosOptionsGetArrowStream.SetNameValue(GAS_OPT_DATETIME_AS_STRING,
+                                              "YES");
     }
 
     return aosOptionsGetArrowStream;
@@ -4285,10 +4255,8 @@ BuildGetArrowStreamOptions(OGRLayer *poSrcLayer, OGRLayer *poDstLayer,
 bool SetupTargetLayer::CanUseWriteArrowBatch(
     OGRLayer *poSrcLayer, OGRLayer *poDstLayer, bool bJustCreatedLayer,
     const GDALVectorTranslateOptions *psOptions, bool bPreserveFID,
-    bool &bError, OGRArrowArrayStream &streamSrc)
+    OGRArrowArrayStream &streamSrc)
 {
-    bError = false;
-
     // Check if we can use the Arrow interface to get and write features
     // as it will be faster if the input driver has a fast
     // implementation of GetArrowStream().
@@ -4557,7 +4525,17 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
     /* -------------------------------------------------------------------- */
     /*      Get other info.                                                 */
     /* -------------------------------------------------------------------- */
+
+    // Capture errors from VRT layers such as WFS
+    // (see issue GH # https://github.com/OSGeo/gdal/issues/14826)
+    const auto errorCount{CPLGetErrorCounter()};
     const OGRFeatureDefn *poSrcFDefn = poSrcLayer->GetLayerDefn();
+    if (CPLGetErrorCounter() != errorCount)
+    {
+        CPLError(CE_Failure, CPLE_AppDefined,
+                 "Error retrieving the source layer definition");
+        return nullptr;
+    }
 
     /* -------------------------------------------------------------------- */
     /*      Find requested geometry fields.                                 */
@@ -4678,8 +4656,7 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
                 eGType = wkbNone;
             }
 
-            bool bHasZ =
-                CPL_TO_BOOL(wkbHasZ(static_cast<OGRwkbGeometryType>(eGType)));
+            const bool bHasZ = wkbHasZ(static_cast<OGRwkbGeometryType>(eGType));
             eGType = ConvertType(m_eGeomTypeConversion,
                                  static_cast<OGRwkbGeometryType>(eGType));
 
@@ -5162,8 +5139,8 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
             const CPLStringList aosDomains(poSrcLayer->GetMetadataDomainList());
             for (const char *pszMD : aosDomains)
             {
-                if (!EQUAL(pszMD, "IMAGE_STRUCTURE") &&
-                    !EQUAL(pszMD, "SUBDATASETS"))
+                if (!EQUAL(pszMD, GDAL_MDD_IMAGE_STRUCTURE) &&
+                    !EQUAL(pszMD, GDAL_MDD_SUBDATASETS))
                 {
                     if (CSLConstList papszMD = poSrcLayer->GetMetadata(pszMD))
                     {
@@ -5209,9 +5186,10 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
                     poSrcFDefn->GetGeomFieldDefn(iSrcGeomField));
                 if (m_poOutputSRS != nullptr)
                 {
-                    auto poOutputSRSClone = m_poOutputSRS->Clone();
-                    oGFldDefn.SetSpatialRef(poOutputSRSClone);
-                    poOutputSRSClone->Release();
+                    auto poOutputSRSClone =
+                        OGRSpatialReferenceRefCountedPtr::makeClone(
+                            m_poOutputSRS);
+                    oGFldDefn.SetSpatialRef(poOutputSRSClone.get());
                 }
                 if (bForceGType)
                 {
@@ -5281,6 +5259,9 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
     const int nSrcFieldCount = poSrcFDefn->GetFieldCount();
     int iSrcFIDField = -1;
 
+    // Fixed-schema layers (e.g. DXF, DGN) cannot create fields
+    const bool bCanCreateField = poDstLayer->TestCapability(OLCCreateField);
+
     // Initialize the index-to-index map to -1's
     std::vector<int> anMap(nSrcFieldCount, -1);
 
@@ -5334,15 +5315,12 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
         iChangeWidthBy++;
     }
 
-    bool bError = false;
     OGRArrowArrayStream streamSrc;
 
     const bool bUseWriteArrowBatch =
         !EQUAL(m_poDstDS->GetDriver()->GetDescription(), "OCI") &&
         CanUseWriteArrowBatch(poSrcLayer, poDstLayer, bJustCreatedLayer,
-                              psOptions, bPreserveFID, bError, streamSrc);
-    if (bError)
-        return nullptr;
+                              psOptions, bPreserveFID, streamSrc);
 
     /* Caution : at the time of writing, the MapInfo driver */
     /* returns NULL until a field has been added */
@@ -5412,7 +5390,8 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
                 {
                     anMap[iSrcField] = iDstField;
                 }
-                else if (poDstLayer->CreateField(&oFieldDefn) == OGRERR_NONE)
+                else if (bCanCreateField &&
+                         poDstLayer->CreateField(&oFieldDefn) == OGRERR_NONE)
                 {
                     /* now that we've created a field, GetLayerDefn() won't
                      * return NULL */
@@ -5434,6 +5413,8 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
                         nDstFieldCount++;
                     }
                 }
+                else if (bCanCreateField && !psOptions->bSkipFailures)
+                    return nullptr;
             }
         }
 
@@ -5477,14 +5458,7 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
                 poDstFDefn->GetFieldDefn(iField)->GetNameRef();
             CPLString osUpperFieldName(formatName(pszFieldName));
             oSetDstFieldNames.insert(osUpperFieldName);
-            if (oMapPreExistingFields.find(osUpperFieldName) ==
-                oMapPreExistingFields.end())
-                oMapPreExistingFields[osUpperFieldName] = iField;
-            /*else
-                CPLError(CE_Warning, CPLE_AppDefined,
-                         "The target layer has already a duplicated field name
-               '%s' before " "adding the fields of the source layer",
-               pszFieldName); */
+            oMapPreExistingFields.try_emplace(osUpperFieldName, iField);
         }
 
         const char *pszFIDColumn = poDstLayer->GetFIDColumn();
@@ -5644,7 +5618,8 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
                 }
             }
 
-            if (poDstLayer->CreateField(&oFieldDefn) == OGRERR_NONE)
+            if (bCanCreateField &&
+                poDstLayer->CreateField(&oFieldDefn) == OGRERR_NONE)
             {
                 /* now that we've created a field, GetLayerDefn() won't return
                  * NULL */
@@ -5682,6 +5657,8 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
                     nDstFieldCount++;
                 }
             }
+            else if (bCanCreateField && !psOptions->bSkipFailures)
+                return nullptr;
 
             if (m_bResolveDomains && !osDomainName.empty())
             {
@@ -5692,7 +5669,8 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
                     OGRFieldDefn oResolvedField(
                         CPLSPrintf("%s_resolved", oFieldDefn.GetNameRef()),
                         OFTString);
-                    if (poDstLayer->CreateField(&oResolvedField) == OGRERR_NONE)
+                    if (bCanCreateField &&
+                        poDstLayer->CreateField(&oResolvedField) == OGRERR_NONE)
                     {
                         TargetLayerInfo::ResolvedInfo resolvedInfo;
                         resolvedInfo.nSrcField = iField;
@@ -5700,6 +5678,8 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
                         oMapResolved[nDstFieldCount] = resolvedInfo;
                         nDstFieldCount++;
                     }
+                    else if (bCanCreateField && !psOptions->bSkipFailures)
+                        return nullptr;
                 }
             }
         }
@@ -5866,8 +5846,9 @@ SetupTargetLayer::Setup(OGRLayer *poSrcLayer, const char *pszNewLayerName,
         }
     }
 
-    psInfo->m_bSupportCurves =
-        CPL_TO_BOOL(poDstLayer->TestCapability(OLCCurveGeometries));
+    psInfo->m_bSupportCurves = poDstLayer->TestCapability(OLCCurveGeometries);
+    psInfo->m_bSupportZ = poDstLayer->TestCapability(OLCZGeometries);
+    psInfo->m_bSupportM = poDstLayer->TestCapability(OLCMeasuredGeometries);
 
     psInfo->m_sArrowArrayStream = std::move(streamSrc);
 
@@ -6230,6 +6211,7 @@ bool LayerTranslator::TranslateArrow(
                      m_bWrapDateline, m_osDateLineOffset, m_poUserSourceSRS,
                      nullptr, m_poOutputSRS, m_poGCPCoordTrans, false))
         {
+            schema.release(&schema);
             return false;
         }
     }
@@ -6391,16 +6373,12 @@ bool LayerTranslator::TranslateArrow(
                 };
 
                 OGRWKBPointVisitor oVisitor(psInfo->m_aoReprojectionInfo[0]);
-                const GByte *pabyValidity =
-                    static_cast<const GByte *>(psGeomArray->buffers[0]);
-
                 for (size_t i = 0; i < static_cast<size_t>(nArrayLength); ++i)
                 {
-                    const size_t iShifted =
-                        static_cast<size_t>(i + psGeomArray->offset);
-                    if (!pabyValidity || (pabyValidity[iShifted >> 8] &
-                                          (1 << (iShifted % 8))) != 0)
+                    if (!OGRArrowArrayHelper::IsNull(psGeomArray, i))
                     {
+                        const size_t iShifted =
+                            static_cast<size_t>(i + psGeomArray->offset);
                         const auto nWKBSize =
                             panOffsets[iShifted + 1] - panOffsets[iShifted];
                         OGRWKBUpdatePoints(abyModifiedWKB.data() +
@@ -6427,19 +6405,16 @@ bool LayerTranslator::TranslateArrow(
                     return;
                 }
 
-                const GByte *pabyValidity =
-                    static_cast<const GByte *>(psGeomArray->buffers[0]);
                 const size_t iStart =
                     static_cast<size_t>(iThread * nArrayLength / nThreads);
                 const size_t iMax = static_cast<size_t>(
                     (iThread + 1) * nArrayLength / nThreads);
                 for (size_t i = iStart; i < iMax; ++i)
                 {
-                    const size_t iShifted =
-                        static_cast<size_t>(i + psGeomArray->offset);
-                    if (!pabyValidity || (pabyValidity[iShifted >> 8] &
-                                          (1 << (iShifted % 8))) != 0)
+                    if (!OGRArrowArrayHelper::IsNull(psGeomArray, i))
                     {
+                        const size_t iShifted =
+                            static_cast<size_t>(i + psGeomArray->offset);
                         const auto nWKBSize =
                             panOffsets[iShifted + 1] - panOffsets[iShifted];
                         if (!OGRWKBTransform(
@@ -7146,13 +7121,7 @@ bool LayerTranslator::Translate(
                         const auto eType = poDstGeometry->getGeometryType();
                         const auto eFlatType = wkbFlatten(eType);
 
-                        const auto IsValid = [](const OGRGeometry *poGeom)
-                        {
-                            CPLErrorHandlerPusher oErrorHandler(
-                                CPLQuietErrorHandler);
-                            return poGeom->IsValid();
-                        };
-
+                        std::string osReason;
                         if (iIter == 0 && bReprojCanInvalidateValidity &&
                             OGRGeometryFactory::haveGEOS() &&
                             (eFlatType == wkbCurvePolygon ||
@@ -7160,7 +7129,7 @@ bool LayerTranslator::Translate(
                              eFlatType == wkbMultiCurve ||
                              eFlatType == wkbMultiSurface) &&
                             poDstGeometry->hasCurveGeometry(TRUE) &&
-                            IsValid(poDstGeometry.get()))
+                            poDstGeometry->IsValid(&osReason))
                         {
                             OGRwkbGeometryType eTargetType = OGR_GT_GetLinear(
                                 poDstGeometry->getGeometryType());
@@ -7168,12 +7137,13 @@ bool LayerTranslator::Translate(
                                 std::unique_ptr<OGRGeometry>(
                                     poReprojectedGeom->clone()),
                                 eTargetType);
-                            if (!IsValid(poDstGeometryTmp.get()))
+                            if (!poDstGeometryTmp->IsValid(&osReason))
                             {
                                 CPLDebug("OGR2OGR",
-                                         "Curve geometry no longer valid after "
-                                         "reprojection: transforming it into "
-                                         "linear one before reprojecting");
+                                         "Curve geometry no longer valid (%s) "
+                                         "after reprojection: transforming it "
+                                         "into linear one before reprojecting",
+                                         osReason.c_str());
                                 poDstGeometry = OGRGeometryFactory::forceTo(
                                     std::move(poDstGeometry), eTargetType);
                                 poDstGeometry = OGRGeometryFactory::forceTo(
@@ -7320,6 +7290,41 @@ bool LayerTranslator::Translate(
                         poDstGeometry = OGRGeometryFactory::forceTo(
                             std::move(poDstGeometry),
                             static_cast<OGRwkbGeometryType>(eGType));
+                    }
+                }
+
+                if (poDstGeometry && !psOptions->bQuiet)
+                {
+                    if (!psInfo->m_bHasWarnedAboutCurves &&
+                        !psInfo->m_bSupportCurves &&
+                        OGR_GT_IsNonLinear(poDstGeometry->getGeometryType()))
+                    {
+                        CPLError(CE_Warning, CPLE_AppDefined,
+                                 "Attempt to write curve geometries to layer "
+                                 "%s that does not support them. They will be "
+                                 "linearized",
+                                 poDstLayer->GetDescription());
+                        psInfo->m_bHasWarnedAboutCurves = true;
+                    }
+                    if (!psInfo->m_bHasWarnedAboutZ && !psInfo->m_bSupportZ &&
+                        OGR_GT_HasZ(poDstGeometry->getGeometryType()))
+                    {
+                        CPLError(CE_Warning, CPLE_AppDefined,
+                                 "Attempt to write Z geometries to layer %s "
+                                 "that does not support them. Z component will "
+                                 "be discarded",
+                                 poDstLayer->GetDescription());
+                        psInfo->m_bHasWarnedAboutZ = true;
+                    }
+                    if (!psInfo->m_bHasWarnedAboutM && !psInfo->m_bSupportM &&
+                        OGR_GT_HasM(poDstGeometry->getGeometryType()))
+                    {
+                        CPLError(CE_Warning, CPLE_AppDefined,
+                                 "Attempt to write M geometries to layer %s "
+                                 "that does not support them. M component will "
+                                 "be discarded",
+                                 poDstLayer->GetDescription());
+                        psInfo->m_bHasWarnedAboutM = true;
                     }
                 }
 
@@ -7535,7 +7540,7 @@ LayerTranslator::GetSrcClipGeom(const OGRSpatialReference *poGeomSRS)
     ClipGeomDesc ret;
     ret.poGeom = poGeom;
     ret.poEnv = poGeom ? &m_oClipSrcEnv : nullptr;
-    ret.bGeomIsRectangle = m_bClipDstIsRectangle;
+    ret.bGeomIsRectangle = m_bClipSrcIsRectangle;
     return ret;
 }
 
@@ -7766,7 +7771,7 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
                     bIs3D = true;
                     osGeomName.pop_back();
                 }
-                if (EQUAL(osGeomName.c_str(), "NONE"))
+                if (cpl::equals_ci(osGeomName, "NONE"))
                 {
                     if (psOptions->eGType != GEOMTYPE_UNCHANGED)
                     {
@@ -7775,7 +7780,7 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
                     }
                     psOptions->eGType = wkbNone;
                 }
-                else if (EQUAL(osGeomName.c_str(), "GEOMETRY"))
+                else if (cpl::equals_ci(osGeomName, "GEOMETRY"))
                 {
                     if (psOptions->eGType != GEOMTYPE_UNCHANGED)
                     {
@@ -7784,7 +7789,7 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
                     }
                     psOptions->eGType = wkbUnknown;
                 }
-                else if (EQUAL(osGeomName.c_str(), "PROMOTE_TO_MULTI"))
+                else if (cpl::equals_ci(osGeomName, "PROMOTE_TO_MULTI"))
                 {
                     if (psOptions->eGeomTypeConversion == GTC_CONVERT_TO_LINEAR)
                         psOptions->eGeomTypeConversion =
@@ -7797,7 +7802,7 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
                             "Unsupported combination of -nlt arguments.");
                     }
                 }
-                else if (EQUAL(osGeomName.c_str(), "CONVERT_TO_LINEAR"))
+                else if (cpl::equals_ci(osGeomName, "CONVERT_TO_LINEAR"))
                 {
                     if (psOptions->eGeomTypeConversion == GTC_PROMOTE_TO_MULTI)
                         psOptions->eGeomTypeConversion =
@@ -7810,7 +7815,7 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
                             "Unsupported combination of -nlt arguments.");
                     }
                 }
-                else if (EQUAL(osGeomName.c_str(), "CONVERT_TO_CURVE"))
+                else if (cpl::equals_ci(osGeomName, "CONVERT_TO_CURVE"))
                 {
                     if (psOptions->eGeomTypeConversion == GTC_DEFAULT)
                         psOptions->eGeomTypeConversion = GTC_CONVERT_TO_CURVE;
@@ -7855,8 +7860,8 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
                 [psOptions](const std::string &osOutputSRSDef)
                 {
                     psOptions->osOutputSRSDef = osOutputSRSDef;
-                    if (EQUAL(psOptions->osOutputSRSDef.c_str(), "NULL") ||
-                        EQUAL(psOptions->osOutputSRSDef.c_str(), "NONE"))
+                    if (cpl::equals_ci(psOptions->osOutputSRSDef, "NULL") ||
+                        cpl::equals_ci(psOptions->osOutputSRSDef, "NONE"))
                     {
                         psOptions->osOutputSRSDef.clear();
                         psOptions->bNullifyOutputSRS = true;
@@ -7903,14 +7908,13 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
             {
                 psOptions->aosFieldTypesToString =
                     CSLTokenizeStringComplex(s.c_str(), " ,", FALSE, FALSE);
-                CSLConstList iter = psOptions->aosFieldTypesToString.List();
-                while (*iter)
+                for (const auto &pszStr : psOptions->aosFieldTypesToString)
                 {
-                    if (IsFieldType(*iter))
+                    if (IsFieldType(pszStr))
                     {
                         /* Do nothing */
                     }
-                    else if (EQUAL(*iter, "All"))
+                    else if (EQUAL(pszStr, "All"))
                     {
                         psOptions->aosFieldTypesToString.Clear();
                         psOptions->aosFieldTypesToString.AddString("All");
@@ -7920,9 +7924,8 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
                     {
                         throw std::invalid_argument(CPLSPrintf(
                             "Unhandled type for fieldTypeToString option : %s",
-                            *iter));
+                            pszStr));
                     }
-                    iter++;
                 }
             })
         .help(_("Converts any field of the specified type to a field of type "
@@ -7935,23 +7938,16 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
             {
                 psOptions->aosMapFieldType =
                     CSLTokenizeStringComplex(s.c_str(), " ,", FALSE, FALSE);
-                CSLConstList iter = psOptions->aosMapFieldType.List();
-                while (*iter)
+                for (const auto &[pszKey, pszValue] :
+                     cpl::IterateNameValue(psOptions->aosMapFieldType))
                 {
-                    char *pszKey = nullptr;
-                    const char *pszValue = CPLParseNameValue(*iter, &pszKey);
-                    if (pszKey && pszValue)
+                    if (!((IsFieldType(pszKey) || EQUAL(pszKey, "All")) &&
+                          IsFieldType(pszValue)))
                     {
-                        if (!((IsFieldType(pszKey) || EQUAL(pszKey, "All")) &&
-                              IsFieldType(pszValue)))
-                        {
-                            CPLFree(pszKey);
-                            throw std::invalid_argument(CPLSPrintf(
-                                "Invalid value for -mapFieldType : %s", *iter));
-                        }
+                        throw std::invalid_argument(CPLSPrintf(
+                            "Invalid value for -mapFieldType : %s=%s", pszKey,
+                            pszValue));
                     }
-                    CPLFree(pszKey);
-                    iter++;
                 }
             })
         .help(_("Converts any field of the specified type to another type."));
@@ -8074,17 +8070,17 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
         .action(
             [psOptions](const std::string &osDim)
             {
-                if (EQUAL(osDim.c_str(), "layer_dim"))
+                if (cpl::equals_ci(osDim, "layer_dim"))
                     psOptions->nCoordDim = COORD_DIM_LAYER_DIM;
-                else if (EQUAL(osDim.c_str(), "XY") ||
-                         EQUAL(osDim.c_str(), "2"))
+                else if (cpl::equals_ci(osDim, "XY") ||
+                         cpl::equals_ci(osDim, "2"))
                     psOptions->nCoordDim = 2;
-                else if (EQUAL(osDim.c_str(), "XYZ") ||
-                         EQUAL(osDim.c_str(), "3"))
+                else if (cpl::equals_ci(osDim, "XYZ") ||
+                         cpl::equals_ci(osDim, "3"))
                     psOptions->nCoordDim = 3;
-                else if (EQUAL(osDim.c_str(), "XYM"))
+                else if (cpl::equals_ci(osDim, "XYM"))
                     psOptions->nCoordDim = COORD_DIM_XYM;
-                else if (EQUAL(osDim.c_str(), "XYZM"))
+                else if (cpl::equals_ci(osDim, "XYZM"))
                     psOptions->nCoordDim = 4;
                 else
                 {
@@ -8409,7 +8405,7 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorTranslateOptionsGetParser(
                modify nGroupTransactions = 1  #2409 */
                                 if (!psOptions->bSkipFailures)
                                 {
-                                    if (EQUAL(s.c_str(), "unlimited"))
+                                    if (cpl::equals_ci(s, "unlimited"))
                                         psOptions->nGroupTransactions = -1;
                                     else
                                         psOptions->nGroupTransactions =
@@ -8558,109 +8554,119 @@ GDALVectorTranslateOptions *GDALVectorTranslateOptionsNew(
 {
     auto psOptions = std::make_unique<GDALVectorTranslateOptions>();
 
-    /* -------------------------------------------------------------------- */
-    /*      Pre-processing for custom syntax that ArgumentParser does not   */
-    /*      support.                                                        */
-    /* -------------------------------------------------------------------- */
-
-    CPLStringList aosArgv;
-    const int nArgc = CSLCount(papszArgv);
-    int nCountClipSrc = 0;
-    int nCountClipDst = 0;
-    for (int i = 0;
-         i < nArgc && papszArgv != nullptr && papszArgv[i] != nullptr; i++)
-    {
-        if (EQUAL(papszArgv[i], "-gcp"))
-        {
-            // repeated argument of varying size: not handled by argparse.
-
-            CHECK_HAS_ENOUGH_ADDITIONAL_ARGS(4);
-            char *endptr = nullptr;
-            /* -gcp pixel line easting northing [elev] */
-
-            psOptions->asGCPs.resize(psOptions->asGCPs.size() + 1);
-            auto &sGCP = psOptions->asGCPs.back();
-
-            sGCP.Pixel() = CPLAtof(papszArgv[++i]);
-            sGCP.Line() = CPLAtof(papszArgv[++i]);
-            sGCP.X() = CPLAtof(papszArgv[++i]);
-            sGCP.Y() = CPLAtof(papszArgv[++i]);
-            if (papszArgv[i + 1] != nullptr &&
-                (CPLStrtod(papszArgv[i + 1], &endptr) != 0.0 ||
-                 papszArgv[i + 1][0] == '0'))
-            {
-                /* Check that last argument is really a number and not a
-                 * filename */
-                /* looking like a number (see ticket #863) */
-                if (endptr && *endptr == 0)
-                    sGCP.Z() = CPLAtof(papszArgv[++i]);
-            }
-
-            /* should set id and info? */
-        }
-
-        else if (EQUAL(papszArgv[i], "-clipsrc"))
-        {
-            if (nCountClipSrc)
-            {
-                CPLError(CE_Failure, CPLE_AppDefined, "Duplicate argument %s",
-                         papszArgv[i]);
-                return nullptr;
-            }
-            // argparse doesn't handle well variable number of values
-            // just before the positional arguments, so we have to detect
-            // it manually and set the correct number.
-            nCountClipSrc = 1;
-            CHECK_HAS_ENOUGH_ADDITIONAL_ARGS(1);
-            if (CPLGetValueType(papszArgv[i + 1]) != CPL_VALUE_STRING &&
-                i + 4 < nArgc)
-            {
-                nCountClipSrc = 4;
-            }
-
-            for (int j = 0; j < 1 + nCountClipSrc; ++j)
-            {
-                aosArgv.AddString(papszArgv[i]);
-                ++i;
-            }
-            --i;
-        }
-
-        else if (EQUAL(papszArgv[i], "-clipdst"))
-        {
-            if (nCountClipDst)
-            {
-                CPLError(CE_Failure, CPLE_AppDefined, "Duplicate argument %s",
-                         papszArgv[i]);
-                return nullptr;
-            }
-            // argparse doesn't handle well variable number of values
-            // just before the positional arguments, so we have to detect
-            // it manually and set the correct number.
-            nCountClipDst = 1;
-            CHECK_HAS_ENOUGH_ADDITIONAL_ARGS(1);
-            if (CPLGetValueType(papszArgv[i + 1]) != CPL_VALUE_STRING &&
-                i + 4 < nArgc)
-            {
-                nCountClipDst = 4;
-            }
-
-            for (int j = 0; j < 1 + nCountClipDst; ++j)
-            {
-                aosArgv.AddString(papszArgv[i]);
-                ++i;
-            }
-            --i;
-        }
-
-        else
-        {
-            aosArgv.AddString(papszArgv[i]);
-        }
-    }
-
     try
     {
+        // Pre-processing for custom syntax that ArgumentParser does not support
+
+        CPLStringList aosArgv;
+        const int nArgc = CSLCount(papszArgv);
+        int nCountClipSrc = 0;
+        int nCountClipDst = 0;
+        for (int i = 0;
+             i < nArgc && papszArgv != nullptr && papszArgv[i] != nullptr; i++)
+        {
+            if (EQUAL(papszArgv[i], "-gcp"))
+            {
+                // repeated argument of varying size: not handled by argparse.
+
+                CHECK_HAS_ENOUGH_ADDITIONAL_ARGS(4);
+                char *endptr = nullptr;
+                /* -gcp pixel line easting northing [elev] */
+
+                psOptions->asGCPs.resize(psOptions->asGCPs.size() + 1);
+                auto &sGCP = psOptions->asGCPs.back();
+
+                const auto oPixel = cpl::strict_parse<double>(papszArgv[++i]);
+                const auto oLine = cpl::strict_parse<double>(papszArgv[++i]);
+                const auto oX = cpl::strict_parse<double>(papszArgv[++i]);
+                const auto oY = cpl::strict_parse<double>(papszArgv[++i]);
+
+                if (!oPixel.has_value() || !oLine.has_value() ||
+                    !oX.has_value() || !oY.has_value())
+                {
+                    CPLError(CE_Failure, CPLE_IllegalArg, "Invalid -gcp value");
+                    return nullptr;
+                }
+
+                sGCP.Pixel() = oPixel.value();
+                sGCP.Line() = oLine.value();
+                sGCP.X() = oX.value();
+                sGCP.Y() = oY.value();
+
+                if (papszArgv[i + 1] != nullptr &&
+                    (CPLStrtod(papszArgv[i + 1], &endptr) != 0.0 ||
+                     papszArgv[i + 1][0] == '0'))
+                {
+                    /* Check that last argument is really a number and not a
+                     * filename */
+                    /* looking like a number (see ticket #863) */
+                    if (endptr && *endptr == 0)
+                        sGCP.Z() = CPLAtof(papszArgv[++i]);
+                }
+
+                /* should set id and info? */
+            }
+
+            else if (EQUAL(papszArgv[i], "-clipsrc"))
+            {
+                if (nCountClipSrc)
+                {
+                    CPLError(CE_Failure, CPLE_AppDefined,
+                             "Duplicate argument %s", papszArgv[i]);
+                    return nullptr;
+                }
+                // argparse doesn't handle well variable number of values
+                // just before the positional arguments, so we have to detect
+                // it manually and set the correct number.
+                nCountClipSrc = 1;
+                CHECK_HAS_ENOUGH_ADDITIONAL_ARGS(1);
+                if (CPLGetValueType(papszArgv[i + 1]) != CPL_VALUE_STRING &&
+                    i + 4 < nArgc)
+                {
+                    nCountClipSrc = 4;
+                }
+
+                for (int j = 0; j < 1 + nCountClipSrc; ++j)
+                {
+                    aosArgv.AddString(papszArgv[i]);
+                    ++i;
+                }
+                --i;
+            }
+
+            else if (EQUAL(papszArgv[i], "-clipdst"))
+            {
+                if (nCountClipDst)
+                {
+                    CPLError(CE_Failure, CPLE_AppDefined,
+                             "Duplicate argument %s", papszArgv[i]);
+                    return nullptr;
+                }
+                // argparse doesn't handle well variable number of values
+                // just before the positional arguments, so we have to detect
+                // it manually and set the correct number.
+                nCountClipDst = 1;
+                CHECK_HAS_ENOUGH_ADDITIONAL_ARGS(1);
+                if (CPLGetValueType(papszArgv[i + 1]) != CPL_VALUE_STRING &&
+                    i + 4 < nArgc)
+                {
+                    nCountClipDst = 4;
+                }
+
+                for (int j = 0; j < 1 + nCountClipDst; ++j)
+                {
+                    aosArgv.AddString(papszArgv[i]);
+                    ++i;
+                }
+                --i;
+            }
+
+            else
+            {
+                aosArgv.AddString(papszArgv[i]);
+            }
+        }
+
         auto argParser = GDALVectorTranslateOptionsGetParser(
             psOptions.get(), psOptionsForBinary, nCountClipSrc, nCountClipDst);
 
@@ -8680,9 +8686,8 @@ GDALVectorTranslateOptions *GDALVectorTranslateOptionsNew(
             const double dfMaxX = (*oSpat)[2];
             const double dfMaxY = (*oSpat)[3];
 
-            auto poSpatialFilter =
+            psOptions->poSpatialFilter =
                 std::make_shared<OGRPolygon>(dfMinX, dfMinY, dfMaxX, dfMaxY);
-            psOptions->poSpatialFilter = poSpatialFilter;
         }
 
         if (auto oClipSrc =
@@ -8702,20 +8707,11 @@ GDALVectorTranslateOptions *GDALVectorTranslateOptionsNew(
                 const double dfMaxX = CPLAtofM((*oClipSrc)[2].c_str());
                 const double dfMaxY = CPLAtofM((*oClipSrc)[3].c_str());
 
-                OGRLinearRing oRing;
-
-                oRing.addPoint(dfMinX, dfMinY);
-                oRing.addPoint(dfMinX, dfMaxY);
-                oRing.addPoint(dfMaxX, dfMaxY);
-                oRing.addPoint(dfMaxX, dfMinY);
-                oRing.addPoint(dfMinX, dfMinY);
-
-                auto poPoly = std::make_shared<OGRPolygon>();
-                psOptions->poClipSrc = poPoly;
-                poPoly->addRing(&oRing);
+                psOptions->poClipSrc = std::make_shared<OGRPolygon>(
+                    dfMinX, dfMinY, dfMaxX, dfMaxY);
             }
-            else if ((STARTS_WITH_CI(osVal.c_str(), "POLYGON") ||
-                      STARTS_WITH_CI(osVal.c_str(), "MULTIPOLYGON")) &&
+            else if ((cpl::starts_with_ci(osVal, "POLYGON") ||
+                      cpl::starts_with_ci(osVal, "MULTIPOLYGON")) &&
                      VSIStatL(osVal.c_str(), &sStat) != 0)
             {
                 psOptions->poClipSrc =
@@ -8729,7 +8725,7 @@ GDALVectorTranslateOptions *GDALVectorTranslateOptionsNew(
                     return nullptr;
                 }
             }
-            else if (EQUAL(osVal.c_str(), "spat_extent"))
+            else if (cpl::equals_ci(osVal, "spat_extent"))
             {
                 // Nothing to do
             }
@@ -8759,8 +8755,8 @@ GDALVectorTranslateOptions *GDALVectorTranslateOptionsNew(
                                                            dfMaxX, dfMaxY);
                 psOptions->poClipDst = poPoly;
             }
-            else if ((STARTS_WITH_CI(osVal.c_str(), "POLYGON") ||
-                      STARTS_WITH_CI(osVal.c_str(), "MULTIPOLYGON")) &&
+            else if ((cpl::starts_with_ci(osVal, "POLYGON") ||
+                      cpl::starts_with_ci(osVal, "MULTIPOLYGON")) &&
                      VSIStatL(osVal.c_str(), &sStat) != 0)
             {
                 psOptions->poClipDst =

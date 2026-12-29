@@ -11,7 +11,6 @@
 # SPDX-License-Identifier: MIT
 ###############################################################################
 
-import os
 import shutil
 
 import gdaltest
@@ -66,7 +65,7 @@ def test_rpftoc_2():
 
 
 def test_rpftoc_force_rgba_open_option():
-    with gdal.OpenEx(
+    with gdal.Open(
         "NITF_TOC_ENTRY:CADRG_ONC_1,000,000_2_0:data/nitf/A.TOC",
         open_options=["FORCE_RGBA=YES"],
     ) as ds:
@@ -111,13 +110,13 @@ def test_rpftoc_zone9():
 # Add an overview
 
 
-def test_rpftoc_4():
+def test_rpftoc_4(tmp_path):
 
-    shutil.copyfile("data/nitf/A.TOC", "tmp/A.TOC")
-    shutil.copyfile("data/nitf/RPFTOC01.ON2", "tmp/RPFTOC01.ON2")
+    shutil.copyfile("data/nitf/A.TOC", tmp_path / "A.TOC")
+    shutil.copyfile("data/nitf/RPFTOC01.ON2", tmp_path / "RPFTOC01.ON2")
 
     with gdal.config_option("RPFTOC_FORCE_RGBA", "YES"):
-        ds = gdal.Open("NITF_TOC_ENTRY:CADRG_ONC_1,000,000_2_0:tmp/A.TOC")
+        ds = gdal.Open(f"NITF_TOC_ENTRY:CADRG_ONC_1,000,000_2_0:{tmp_path}/A.TOC")
         err = ds.BuildOverviews(overviewlist=[2, 4])
 
         assert err == 0, "BuildOverviews reports an error"
@@ -127,20 +126,16 @@ def test_rpftoc_4():
         ), "Overview missing on target file."
 
         ds = None
-        ds = gdal.Open("NITF_TOC_ENTRY:CADRG_ONC_1,000,000_2_0:tmp/A.TOC")
+        ds = gdal.Open(f"NITF_TOC_ENTRY:CADRG_ONC_1,000,000_2_0:{tmp_path}/A.TOC")
         assert (
             ds.GetRasterBand(1).GetOverviewCount() == 2
         ), "Overview missing on target file after re-open."
 
         ds = None
 
-    os.unlink("tmp/A.TOC")
-    os.unlink("tmp/A.TOC.1.ovr")
-    os.unlink("tmp/RPFTOC01.ON2")
-
 
 ###############################################################################
-# Create a A.TOC file
+# Create an A.TOC file
 
 
 def test_rpftoc_create_simple(tmp_vsimem):
@@ -162,7 +157,7 @@ def test_rpftoc_create_simple(tmp_vsimem):
         gdal.CE_Warning,
         match="appears to be an NITF file, but no image blocks were found on it",
     ):
-        with gdal.OpenEx(tmp_vsimem / "A.TOC", allowed_drivers=["NITF"]) as ds:
+        with gdal.Open(tmp_vsimem / "A.TOC", allowed_drivers=["NITF"]) as ds:
             tre = ds.GetMetadata("xml:TRE")[0]
 
         assert tre.startswith("""<tres>
@@ -333,7 +328,7 @@ def test_rpftoc_create_simple(tmp_vsimem):
 
 
 ###############################################################################
-# Test errors in creating a A.TOC file
+# Test errors in creating an A.TOC file
 
 
 def test_rpftoc_create_errors(tmp_vsimem):
@@ -403,9 +398,7 @@ def test_rpftoc_create_two_scales(tmp_vsimem):
         gdal.CE_Warning,
         match="appears to be an NITF file, but no image blocks were found on it",
     ):
-        with gdal.OpenEx(
-            tmp_vsimem / "final" / "A.TOC", allowed_drivers=["NITF"]
-        ) as ds:
+        with gdal.Open(tmp_vsimem / "final" / "A.TOC", allowed_drivers=["NITF"]) as ds:
             tre = ds.GetMetadata("xml:TRE")[0]
 
     # Check that 200K is before 100K

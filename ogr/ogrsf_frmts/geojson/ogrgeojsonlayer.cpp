@@ -49,9 +49,7 @@ OGRGeoJSONLayer::OGRGeoJSONLayer(const char *pszName,
                                  OGRwkbGeometryType eGType,
                                  OGRGeoJSONDataSource *poDS,
                                  OGRGeoJSONReader *poReader)
-    : OGRMemLayer(pszName, poSRSIn, eGType), poDS_(poDS), poReader_(poReader),
-      bHasAppendedFeatures_(false), bOriginalIdModified_(false),
-      nTotalFeatureCount_(0)
+    : OGRMemLayer(pszName, poSRSIn, eGType), poDS_(poDS), poReader_(poReader)
 {
     SetAdvertizeUTF8(true);
     SetUpdatable(poDS->IsUpdatable());
@@ -507,7 +505,7 @@ OGRErr OGRGeoJSONLayer::IGetExtent3D(int iGeomField, OGREnvelope3D *psExtent3D,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRGeoJSONLayer::TestCapability(const char *pszCap) const
+bool OGRGeoJSONLayer::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, OLCCurveGeometries))

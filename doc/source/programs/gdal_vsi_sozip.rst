@@ -1,5 +1,7 @@
 .. _gdal_vsi_sozip:
 
+.. program:: gdal_vsi_sozip
+
 ================================================================================
 ``gdal vsi sozip``
 ================================================================================
@@ -256,6 +258,11 @@ Options
 .. option:: -v, --verbose
 
     Turn on verbose mode.
+
+.. Return status code
+.. ------------------
+
+.. include:: return_code.rst
 
 Examples
 ++++++++

@@ -1,5 +1,7 @@
 #include <math.h>
 #include <float.h>
+#include <inttypes.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "grib2.h"
@@ -66,6 +68,26 @@ g2int specunpack(unsigned char *cpack,g2int *idrstmpl,g2int ndpts,g2int JJ,
       Ts=idrstmpl[8];
 
       if (idrstmpl[9] == 1) {           // unpacked floats are 32-bit IEEE
+
+         if (Ts > ndpts)
+         {
+             fprintf(stderr, "specunpack: invalid Ts=%d vs ndpts=%d.\n", Ts, ndpts);
+             for (j=0;j<ndpts;j++) fld[j]=0.0;
+             return -1;
+         }
+
+         const int64_t mMMJJ = MM < JJ ? MM : JJ;
+         // Compute the minimum size of fld[] required by the 2 loops below
+         const int64_t nCoeffs =
+            KK == JJ + MM
+                ? 2 * ((int64_t)(MM) + 1) * ((int64_t)(JJ) + 1)
+                : (mMMJJ + 1) * (2 * ((int64_t)(JJ) + 1) - mMMJJ);
+         if (nCoeffs > ndpts)
+         {
+             fprintf(stderr, "specunpack: ndpts=%d < nCoeffs=%" PRId64 ".\n", ndpts, nCoeffs);
+             for (j=0;j<ndpts;j++) fld[j]=0.0;
+             return -1;
+         }
 
          unpk=(g2float *)malloc(ndpts*sizeof(g2float));
          ifld=(g2int *)malloc(ndpts*sizeof(g2int));

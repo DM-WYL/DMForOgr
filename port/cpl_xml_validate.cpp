@@ -65,7 +65,7 @@
 #include "cpl_hash_set.h"
 #include "cpl_minixml.h"
 
-static xmlExternalEntityLoader pfnLibXMLOldExtranerEntityLoader = nullptr;
+static xmlExternalEntityLoader pfnLibXMLOldExternalEntityLoader = nullptr;
 
 /************************************************************************/
 /*                             CPLFixPath()                             */
@@ -626,7 +626,7 @@ static CPLString CPLFindLocalXSD(const char *pszXSDFilename)
         else
         {
             osTmp = pszSchemasOpenGIS;
-            osTmp += "/";
+            osTmp += '/';
             osTmp += pszXSDFilename;
         }
     }
@@ -634,7 +634,7 @@ static CPLString CPLFindLocalXSD(const char *pszXSDFilename)
              nullptr)
     {
         osTmp = pszSchemasOpenGIS;
-        osTmp += "/";
+        osTmp += '/';
         osTmp += pszXSDFilename;
     }
 
@@ -780,12 +780,12 @@ static xmlParserInputPtr CPLExternalEntityLoader(const char *URL,
         else if (!STARTS_WITH(URL, "http://schemas.opengis.net/"))
         {
             CPLDebug("CPL", "Loading %s", URL);
-            return pfnLibXMLOldExtranerEntityLoader(URL, ID, context);
+            return pfnLibXMLOldExternalEntityLoader(URL, ID, context);
         }
     }
     else if (STARTS_WITH(URL, "ftp://"))
     {
-        return pfnLibXMLOldExtranerEntityLoader(URL, ID, context);
+        return pfnLibXMLOldExternalEntityLoader(URL, ID, context);
     }
     else if (STARTS_WITH(URL, "file://"))
     {
@@ -806,7 +806,7 @@ static xmlParserInputPtr CPLExternalEntityLoader(const char *URL,
         }
         else
         {
-            return pfnLibXMLOldExtranerEntityLoader(URL, ID, context);
+            return pfnLibXMLOldExternalEntityLoader(URL, ID, context);
         }
     }
 
@@ -839,7 +839,7 @@ static xmlParserInputPtr CPLExternalEntityLoader(const char *URL,
             else
             {
                 osModURL = pszSchemasOpenGIS;
-                osModURL += "/";
+                osModURL += '/';
                 osModURL += pszAfterOpenGIS;
             }
         }
@@ -847,7 +847,7 @@ static xmlParserInputPtr CPLExternalEntityLoader(const char *URL,
                       CPLFindFile("gdal", "SCHEMAS_OPENGIS_NET")) != nullptr)
         {
             osModURL = pszSchemasOpenGIS;
-            osModURL += "/";
+            osModURL += '/';
             osModURL += pszAfterOpenGIS;
         }
         else if ((pszSchemasOpenGIS = CPLFindFile(
@@ -855,7 +855,7 @@ static xmlParserInputPtr CPLExternalEntityLoader(const char *URL,
         {
             osModURL = "/vsizip/";
             osModURL += pszSchemasOpenGIS;
-            osModURL += "/";
+            osModURL += '/';
             osModURL += pszAfterOpenGIS;
         }
         else
@@ -983,9 +983,9 @@ static CPLXMLSchemaPtr CPLLoadXMLSchema(const char *pszXSDFilename)
     if (pszStr == nullptr)
         return nullptr;
 
-    xmlExternalEntityLoader pfnLibXMLOldExtranerEntityLoaderLocal = nullptr;
-    pfnLibXMLOldExtranerEntityLoaderLocal = xmlGetExternalEntityLoader();
-    pfnLibXMLOldExtranerEntityLoader = pfnLibXMLOldExtranerEntityLoaderLocal;
+    xmlExternalEntityLoader pfnLibXMLOldExternalEntityLoaderLocal = nullptr;
+    pfnLibXMLOldExternalEntityLoaderLocal = xmlGetExternalEntityLoader();
+    pfnLibXMLOldExternalEntityLoader = pfnLibXMLOldExternalEntityLoaderLocal;
     xmlSetExternalEntityLoader(CPLExternalEntityLoader);
 
     xmlSchemaParserCtxtPtr pSchemaParserCtxt =
@@ -997,7 +997,7 @@ static CPLXMLSchemaPtr CPLLoadXMLSchema(const char *pszXSDFilename)
     xmlSchemaPtr pSchema = xmlSchemaParse(pSchemaParserCtxt);
     xmlSchemaFreeParserCtxt(pSchemaParserCtxt);
 
-    xmlSetExternalEntityLoader(pfnLibXMLOldExtranerEntityLoaderLocal);
+    xmlSetExternalEntityLoader(pfnLibXMLOldExternalEntityLoaderLocal);
 
     CPLFree(pszStr);
 
@@ -1145,7 +1145,7 @@ int CPLValidateXML(const char *pszXMLFilename, const char *pszXSDFilename,
     CPLXMLSchemaPtr pSchema = CPLLoadXMLSchema(
         !osTmpXSDFilename.empty() ? osTmpXSDFilename.c_str() : pszXSDFilename);
     if (!osTmpXSDFilename.empty())
-        VSIUnlink(osTmpXSDFilename);
+        CPL_IGNORE_RET_VAL(VSIUnlink(osTmpXSDFilename));
     if (pSchema == nullptr)
         return FALSE;
 

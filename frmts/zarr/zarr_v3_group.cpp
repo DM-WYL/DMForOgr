@@ -124,7 +124,7 @@ void ZarrV3Group::ExploreDirectory() const
             if (VSIStatL(osZarrJsonFilename.c_str(), &sStat) == 0)
             {
                 CPLJSONDocument oDoc;
-                if (oDoc.Load(osZarrJsonFilename.c_str()))
+                if (oDoc.Load(osZarrJsonFilename))
                 {
                     const auto oRoot = oDoc.GetRoot();
                     if (oRoot.GetInteger("zarr_format") != 3)
@@ -421,7 +421,7 @@ void ZarrV3Group::GenerateMultiscalesMetadata(const char *pszResampling)
         LoadAttributes();
 
     CPLJSONArray oZarrConventions;
-    auto poExistingConv = m_oAttrGroup.GetAttribute("zarr_conventions");
+    auto poExistingConv = GetAttribute("zarr_conventions");
     if (poExistingConv)
     {
         const char *pszExisting = poExistingConv->ReadAsString();
@@ -437,7 +437,7 @@ void ZarrV3Group::GenerateMultiscalesMetadata(const char *pszResampling)
                 }
             }
         }
-        m_oAttrGroup.DeleteAttribute("zarr_conventions");
+        DeleteAttribute("zarr_conventions");
     }
 
     {
@@ -453,20 +453,19 @@ void ZarrV3Group::GenerateMultiscalesMetadata(const char *pszResampling)
         oZarrConventions.Add(oConv);
     }
 
-    if (m_oAttrGroup.GetAttribute("multiscales"))
-        m_oAttrGroup.DeleteAttribute("multiscales");
+    if (GetAttribute("multiscales"))
+        DeleteAttribute("multiscales");
 
     const auto oJsonDT = GDALExtendedDataType::CreateString(0, GEDTST_JSON);
     {
-        auto poAttr =
-            m_oAttrGroup.CreateAttribute("zarr_conventions", {}, oJsonDT);
+        auto poAttr = CreateAttribute("zarr_conventions", {}, oJsonDT);
         if (poAttr)
             poAttr->Write(
                 oZarrConventions.Format(CPLJSONObject::PrettyFormat::Plain)
                     .c_str());
     }
     {
-        auto poAttr = m_oAttrGroup.CreateAttribute("multiscales", {}, oJsonDT);
+        auto poAttr = CreateAttribute("multiscales", {}, oJsonDT);
         if (poAttr)
             poAttr->Write(
                 oMultiscales.Format(CPLJSONObject::PrettyFormat::Plain)
@@ -486,6 +485,8 @@ bool ZarrV3Group::Close()
                      (m_bUpdatable && !m_bFileHasBeenWritten &&
                       m_poSharedResource->IsConsolidatedMetadataEnabled())))
     {
+        LoadAttributes();
+
         CPLJSONDocument oDoc;
         auto oRoot = oDoc.GetRoot();
         oRoot.Add("zarr_format", 3);
@@ -541,7 +542,6 @@ ZarrV3Group::GetOrCreateSubGroup(const std::string &osSubGroupFullname)
         CPLFormFilenameSafe(poBelongingGroup->m_osDirectoryName.c_str(),
                             poSubGroup->GetName().c_str(), nullptr));
     poSubGroup->m_bDirectoryExplored = true;
-    poSubGroup->m_bAttributesLoaded = true;
     poSubGroup->m_bReadFromConsolidatedMetadata = true;
     poSubGroup->m_bFileHasBeenWritten = true;
     poSubGroup->SetUpdatable(m_bUpdatable);
@@ -568,7 +568,7 @@ void ZarrV3Group::InitFromConsolidatedMetadata(
         return;
     }
     m_bDirectoryExplored = true;
-    m_bAttributesLoaded = true;
+    m_bAttributesLoaded = oRootAttributes.IsValid();
     m_bReadFromConsolidatedMetadata = true;
 
     if (oRootAttributes.IsValid())
@@ -593,6 +593,7 @@ void ZarrV3Group::InitFromConsolidatedMetadata(
         if (osNodeType == "group")
         {
             auto poGroup = GetOrCreateSubGroup("/" + osName);
+            poGroup->m_bAttributesLoaded = oRootAttributes.IsValid();
             auto oAttributes = child["attributes"];
             if (oAttributes.IsValid())
             {
@@ -710,7 +711,7 @@ ZarrV3Group::OpenZarrGroup(const std::string &osName, CSLConstList) const
     if (VSIStatL(osSubDirZarrJsonFilename.c_str(), &sStat) == 0)
     {
         CPLJSONDocument oDoc;
-        if (oDoc.Load(osSubDirZarrJsonFilename.c_str()))
+        if (oDoc.Load(osSubDirZarrJsonFilename))
         {
             const auto oRoot = oDoc.GetRoot();
             if (oRoot.GetInteger("zarr_format") != 3)
@@ -849,7 +850,8 @@ ZarrV3Group::CreateGroup(const std::string &osName,
     if (cpl::contains(m_oSetGroupNames, osName))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
-                 "A group with same name already exists");
+                 "A group with same name (%s) already exists in group %s",
+                 osName.c_str(), GetFullName().c_str());
         return nullptr;
     }
 
@@ -1063,7 +1065,8 @@ std::shared_ptr<GDALMDArray> ZarrV3Group::CreateMDArray(
     if (cpl::contains(m_oSetArrayNames, osName))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
-                 "An array with same name already exists");
+                 "An array with same name (%s) already exists in group %s",
+                 osName.c_str(), GetFullName().c_str());
         return nullptr;
     }
 
@@ -1286,9 +1289,9 @@ std::shared_ptr<GDALMDArray> ZarrV3Group::CreateMDArray(
     if (oCodecs.Size() > 0)
     {
         std::vector<GByte> abyNoData;
-        poCodecs = ZarrV3Array::SetupCodecs(oCodecs, anOuterBlockSize,
-                                            anInnerBlockSize,
-                                            aoDtypeElts.back(), abyNoData);
+        poCodecs = ZarrV3Array::SetupCodecs(
+            GetFullName() + "/" + osName, oCodecs, anOuterBlockSize,
+            anInnerBlockSize, aoDtypeElts.back(), abyNoData);
         if (!poCodecs)
         {
             return nullptr;
@@ -1307,7 +1310,7 @@ std::shared_ptr<GDALMDArray> ZarrV3Group::CreateMDArray(
     poArray->SetFilename(osFilename);
     poArray->SetDimSeparator(pszDimSeparator);
     poArray->SetDtype(dtype);
-    const auto osLastCodecName =
+    const std::string osLastCodecName =
         oCodecs.Size() > 0 ? oCodecs[oCodecs.Size() - 1].GetString("name")
                            : std::string();
     if (!osLastCodecName.empty() && osLastCodecName != "bytes" &&

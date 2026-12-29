@@ -252,7 +252,9 @@ OGROSMDataSource::~OGROSMDataSource()
     {
         const char *pszVal = CPLGetConfigOption("OSM_UNLINK_TMPFILE", "YES");
         if (!EQUAL(pszVal, "NOT_EVEN_AT_END"))
-            VSIUnlink(m_osTmpDBName);
+        {
+            VSIUnlinkOrEmit(m_osTmpDBName, CE_Warning);
+        }
     }
 
     CPLFree(m_panReqIds);
@@ -269,7 +271,7 @@ OGROSMDataSource::~OGROSMDataSource()
 
 #ifdef OSM_DEBUG
     FILE *f = fopen("keys.txt", "wt");
-    for (int i = 1; i < startic_cast<int>(asKeys.size()); i++)
+    for (int i = 1; i < static_cast<int>(asKeys.size()); i++)
     {
         KeyDesc *psKD = asKeys[i];
         if (psKD)
@@ -299,7 +301,9 @@ OGROSMDataSource::~OGROSMDataSource()
     {
         const char *pszVal = CPLGetConfigOption("OSM_UNLINK_TMPFILE", "YES");
         if (!EQUAL(pszVal, "NOT_EVEN_AT_END"))
-            VSIUnlink(m_osNodesFilename);
+        {
+            VSIUnlinkOrEmit(m_osNodesFilename, CE_Warning);
+        }
     }
 
     CPLFree(m_pabySector);
@@ -2930,7 +2934,7 @@ int OGROSMDataSource::Open(const char *pszFilename,
 
             VSIFCloseL(m_fpNodes);
             m_fpNodes = nullptr;
-            VSIUnlink(m_osNodesFilename);
+            CPL_IGNORE_RET_VAL(VSIUnlink(m_osNodesFilename));  // in-mem
 
             m_bInMemoryNodesFile = false;
             m_osNodesFilename = CPLGenerateTempFilenameSafe("osm_tmp_nodes");
@@ -3019,7 +3023,7 @@ bool OGROSMDataSource::CreateTempDB()
             {
                 CPLDebug("OSM", "Not enough memory for in-memory file. "
                                 "Using disk temporary file instead.");
-                VSIUnlink(m_osTmpDBName);
+                VSIUnlinkOrEmit(m_osTmpDBName, CE_Warning);
             }
         }
 
@@ -4119,12 +4123,12 @@ bool OGROSMDataSource::TransferToDiskIfNecesserary()
             {
                 CPLError(CE_Failure, CPLE_AppDefined, "Cannot copy %s to %s",
                          m_osNodesFilename.c_str(), osNewTmpDBName.c_str());
-                VSIUnlink(osNewTmpDBName.c_str());
+                VSIUnlinkOrEmit(osNewTmpDBName.c_str(), CE_Failure);
                 m_bStopParsing = true;
                 return false;
             }
 
-            VSIUnlink(m_osNodesFilename);
+            VSIUnlinkOrEmit(m_osNodesFilename, CE_Warning);
 
             if (m_bInMemoryTmpDB)
             {
@@ -4200,12 +4204,12 @@ bool OGROSMDataSource::TransferToDiskIfNecesserary()
             {
                 CPLError(CE_Failure, CPLE_AppDefined, "Cannot copy %s to %s",
                          m_osTmpDBName.c_str(), osNewTmpDBName.c_str());
-                VSIUnlink(osNewTmpDBName.c_str());
+                VSIUnlinkOrEmit(osNewTmpDBName.c_str(), CE_Failure);
                 m_bStopParsing = true;
                 return false;
             }
 
-            VSIUnlink(m_osTmpDBName);
+            CPL_IGNORE_RET_VAL(VSIUnlink(m_osTmpDBName));  // in-mem
 
             m_osTmpDBName = osNewTmpDBName;
 
@@ -4249,7 +4253,7 @@ bool OGROSMDataSource::TransferToDiskIfNecesserary()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGROSMDataSource::TestCapability(const char *pszCap) const
+bool OGROSMDataSource::TestCapability(const char *pszCap) const
 {
     return EQUAL(pszCap, ODsCRandomLayerRead);
 }
@@ -4321,7 +4325,7 @@ class OGROSMSingleFeatureLayer final : public OGRLayer
         return poFeatureDefn;
     }
 
-    int TestCapability(const char *) const override
+    bool TestCapability(const char *) const override
     {
         return FALSE;
     }
@@ -4534,7 +4538,7 @@ OGRLayer *OGROSMDataSource::ExecuteSQL(const char *pszSQLCommand,
                 if (oLayerDesc.osDSName.empty())
                 {
                     if (bLayerAlreadyAdded)
-                        osInterestLayers += ",";
+                        osInterestLayers += ',';
                     bLayerAlreadyAdded = true;
                     osInterestLayers += oLayerDesc.osLayerName;
                 }
@@ -4561,7 +4565,7 @@ OGRLayer *OGROSMDataSource::ExecuteSQL(const char *pszSQLCommand,
                         if (psTableDef->data_source == nullptr)
                         {
                             if (bLayerAlreadyAdded)
-                                osInterestLayers += ",";
+                                osInterestLayers += ',';
                             bLayerAlreadyAdded = true;
                             osInterestLayers += psTableDef->table_name;
                         }

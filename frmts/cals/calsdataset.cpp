@@ -131,7 +131,7 @@ class CALSWrapperSrcBand final : public GDALPamRasterBand
     explicit CALSWrapperSrcBand(GDALDataset *poSrcDSIn)
     {
         poSrcDS = poSrcDSIn;
-        SetMetadataItem("NBITS", "1", "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_NBITS, "1", GDAL_MDD_IMAGE_STRUCTURE);
         poSrcDS->GetRasterBand(1)->GetBlockSize(&nBlockXSize, &nBlockYSize);
         eDataType = GDT_UInt8;
         bInvertValues = true;
@@ -222,9 +222,9 @@ CALSDataset::~CALSDataset()
 {
     delete poUnderlyingDS;
     if (!osTIFFHeaderFilename.empty())
-        VSIUnlink(osTIFFHeaderFilename);
+        CPL_IGNORE_RET_VAL(VSIUnlink(osTIFFHeaderFilename));  // in-mem
     if (!osSparseFilename.empty())
-        VSIUnlink(osSparseFilename);
+        CPL_IGNORE_RET_VAL(VSIUnlink(osSparseFilename));  // in-mem
 }
 
 /************************************************************************/
@@ -439,9 +439,9 @@ GDALDataset *CALSDataset::CreateCopy(const char *pszFilename,
         return nullptr;
     }
     if (poSrcDS->GetRasterBand(1)->GetMetadataItem(
-            "NBITS", "IMAGE_STRUCTURE") == nullptr ||
-        !EQUAL(poSrcDS->GetRasterBand(1)->GetMetadataItem("NBITS",
-                                                          "IMAGE_STRUCTURE"),
+            GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE) == nullptr ||
+        !EQUAL(poSrcDS->GetRasterBand(1)->GetMetadataItem(
+                   GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE),
                "1"))
     {
         CPLError(bStrict ? CE_Failure : CE_Warning, CPLE_NotSupported,
@@ -474,7 +474,7 @@ GDALDataset *CALSDataset::CreateCopy(const char *pszFilename,
         VSIMemGenerateHiddenFilename("tmp_tif_header"));
     char **papszOptions = nullptr;
     papszOptions = CSLSetNameValue(papszOptions, "COMPRESS", "CCITTFAX4");
-    papszOptions = CSLSetNameValue(papszOptions, "NBITS", "1");
+    papszOptions = CSLSetNameValue(papszOptions, GDALMD_NBITS, "1");
     papszOptions = CSLSetNameValue(papszOptions, "BLOCKYSIZE",
                                    CPLSPrintf("%d", poSrcDS->GetRasterYSize()));
     papszOptions = CSLSetNameValue(papszOptions, "SPARSE_OK", "YES");
@@ -499,7 +499,7 @@ GDALDataset *CALSDataset::CreateCopy(const char *pszFilename,
         return nullptr;
     }
     int nTIFFHeaderSize = static_cast<int>(sStat.st_size);
-    VSIUnlink(osTmpFilename);
+    CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename));  // in-mem
 
     // Redo the same thing, but this time write it to the output file
     // and use a variable TIFF tag (TIFFTAG_DOCUMENTNAME) to enlarge the

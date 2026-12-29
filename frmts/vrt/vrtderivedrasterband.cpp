@@ -228,6 +228,39 @@ VRTDerivedRasterBand::~VRTDerivedRasterBand()
 }
 
 /************************************************************************/
+/*                     CopyForCloneWithoutSources()                     */
+/************************************************************************/
+
+void VRTDerivedRasterBand::CopyForCloneWithoutSources(
+    const VRTDerivedRasterBand *poSrcBand)
+{
+    VRTSourcedRasterBand::CopyForCloneWithoutSources(poSrcBand);
+    osFuncName = poSrcBand->osFuncName;
+    eSourceTransferType = poSrcBand->eSourceTransferType;
+    m_poPrivate->m_osCode = poSrcBand->m_poPrivate->m_osCode;
+    m_poPrivate->m_osLanguage = poSrcBand->m_poPrivate->m_osLanguage;
+    m_poPrivate->m_nBufferRadius = poSrcBand->m_poPrivate->m_nBufferRadius;
+    m_poPrivate->m_oFunctionArgs = poSrcBand->m_poPrivate->m_oFunctionArgs;
+    m_poPrivate->m_bSkipNonContributingSources =
+        poSrcBand->m_poPrivate->m_bSkipNonContributingSources;
+}
+
+/************************************************************************/
+/*                        CloneWithoutSources()                         */
+/************************************************************************/
+
+std::unique_ptr<VRTSourcedRasterBand>
+VRTDerivedRasterBand::CloneWithoutSources(GDALDataset *poNewDS, int nNewXSize,
+                                          int nNewYSize) const
+{
+    auto poClone = std::make_unique<VRTDerivedRasterBand>(
+        poNewDS, GetBand(), GetRasterDataType(), nNewXSize, nNewYSize,
+        nBlockXSize, nBlockYSize);
+    poClone->CopyForCloneWithoutSources(this);
+    return poClone;
+}
+
+/************************************************************************/
 /*                              Cleanup()                               */
 /************************************************************************/
 
@@ -532,7 +565,7 @@ bool VRTDerivedRasterBand::InitializePython()
     const CPLString osPythonEnabled(
         pszPythonEnabled ? pszPythonEnabled : GDAL_VRT_ENABLE_PYTHON_DEFAULT);
 
-    if (EQUAL(osPythonEnabled, "TRUSTED_MODULES"))
+    if (cpl::equals_ci(osPythonEnabled, "TRUSTED_MODULES"))
     {
         bool bIsTrustedModule = false;
         const CPLString osVRTTrustedModules(
@@ -626,7 +659,7 @@ bool VRTDerivedRasterBand::InitializePython()
 #ifdef disabled_because_this_is_probably_broken_by_design
     // See https://lwn.net/Articles/574215/
     // and http://nedbatchelder.com/blog/201206/eval_really_is_dangerous.html
-    else if (EQUAL(osPythonEnabled, "IF_SAFE"))
+    else if (cpl::equals_ci(osPythonEnabled, "IF_SAFE"))
     {
         bool bSafe = true;
         // If the function comes from another module, then we don't know
@@ -676,7 +709,7 @@ bool VRTDerivedRasterBand::InitializePython()
             "__"};
         for (size_t i = 0; i < CPL_ARRAYSIZE(apszUntrusted); ++i)
         {
-            if (osCode.find(apszUntrusted[i]) != std::string::npos)
+            if (cpl::contains(osCode, apszUntrusted[i]))
             {
                 CPLDebug("VRT", "Found '%s' word in Python code",
                          apszUntrusted[i]);
@@ -698,8 +731,9 @@ bool VRTDerivedRasterBand::InitializePython()
     }
 #endif  // disabled_because_this_is_probably_broken_by_design
 
-    else if (!EQUAL(osPythonEnabled, "YES") && !EQUAL(osPythonEnabled, "ON") &&
-             !EQUAL(osPythonEnabled, "TRUE"))
+    else if (!cpl::equals_ci(osPythonEnabled, "YES") &&
+             !cpl::equals_ci(osPythonEnabled, "ON") &&
+             !cpl::equals_ci(osPythonEnabled, "TRUE"))
     {
         if (pszPythonEnabled == nullptr)
         {
@@ -737,9 +771,8 @@ bool VRTDerivedRasterBand::InitializePython()
     // lock now and at first execution of function. Later executions seem to
     // be thread-safe. This problem doesn't seem to appear for code in
     // regular files
-    const bool bUseExclusiveLock =
-        m_poPrivate->m_bExclusiveLock ||
-        m_poPrivate->m_osCode.find("@jit") != std::string::npos;
+    const bool bUseExclusiveLock = m_poPrivate->m_bExclusiveLock ||
+                                   cpl::contains(m_poPrivate->m_osCode, "@jit");
     GIL_Holder oHolder(bUseExclusiveLock);
 
     // As we don't want to depend on numpy C API/ABI, we use a trick to build
@@ -929,7 +962,7 @@ CPLErr VRTDerivedRasterBand::GetPixelFunctionArguments(
 
                             if (iBuffer > 0)
                             {
-                                osVal += "|";
+                                osVal += '|';
                             }
 
                             const auto &osSourceName = poSource->GetName();
@@ -964,7 +997,7 @@ CPLErr VRTDerivedRasterBand::GetPixelFunctionArguments(
                         return CE_Failure;
                     }
 
-                    if (osVal.empty())
+                    if (osVal.empty() && osArgName != "source_names")
                     {
                         osVal = CPLSPrintf("%.17g", dfVal);
                     }
@@ -1239,7 +1272,7 @@ CPLErr VRTDerivedRasterBand::IRasterIO(
     const std::pair<PixelFunc, std::string> *poPixelFunc = nullptr;
     std::vector<std::pair<CPLString, CPLString>> oAdditionalArgs;
 
-    if (EQUAL(m_poPrivate->m_osLanguage, "C"))
+    if (cpl::equals_ci(m_poPrivate->m_osLanguage, "C"))
     {
         poPixelFunc =
             VRTDerivedRasterBand::GetPixelFunction(osFuncName.c_str());
@@ -1530,7 +1563,7 @@ CPLErr VRTDerivedRasterBand::IRasterIO(
 
     // Apply pixel function.
     const int nBufferCount = static_cast<int>(anMapBufferIdxToSourceIdx.size());
-    if (eErr == CE_None && EQUAL(m_poPrivate->m_osLanguage, "Python"))
+    if (eErr == CE_None && cpl::equals_ci(m_poPrivate->m_osLanguage, "Python"))
     {
         // numpy doesn't have native cint16/cint32/cfloat16
         if (eSrcType == GDT_CInt16 || eSrcType == GDT_CInt32 ||
@@ -1571,7 +1604,7 @@ CPLErr VRTDerivedRasterBand::IRasterIO(
             const bool bUseExclusiveLock =
                 m_poPrivate->m_bExclusiveLock ||
                 (m_poPrivate->m_bFirstTime &&
-                 m_poPrivate->m_osCode.find("@jit") != std::string::npos);
+                 cpl::contains(m_poPrivate->m_osCode, "@jit"));
             m_poPrivate->m_bFirstTime = false;
             GIL_Holder oHolder(bUseExclusiveLock);
 
@@ -1731,8 +1764,8 @@ CPLErr VRTDerivedRasterBand::XMLInit(const CPLXMLNode *psTree,
 
     m_poPrivate->m_osLanguage =
         CPLGetXMLValue(psTree, "PixelFunctionLanguage", "C");
-    if (!EQUAL(m_poPrivate->m_osLanguage, "C") &&
-        !EQUAL(m_poPrivate->m_osLanguage, "Python"))
+    if (!cpl::equals_ci(m_poPrivate->m_osLanguage, "C") &&
+        !cpl::equals_ci(m_poPrivate->m_osLanguage, "Python"))
     {
         CPLError(CE_Failure, CPLE_NotSupported,
                  "Unsupported PixelFunctionLanguage");
@@ -1741,7 +1774,7 @@ CPLErr VRTDerivedRasterBand::XMLInit(const CPLXMLNode *psTree,
 
     m_poPrivate->m_osCode = CPLGetXMLValue(psTree, "PixelFunctionCode", "");
     if (!m_poPrivate->m_osCode.empty() &&
-        !EQUAL(m_poPrivate->m_osLanguage, "Python"))
+        !cpl::equals_ci(m_poPrivate->m_osLanguage, "Python"))
     {
         CPLError(CE_Failure, CPLE_NotSupported,
                  "PixelFunctionCode can only be used with Python");
@@ -1756,7 +1789,7 @@ CPLErr VRTDerivedRasterBand::XMLInit(const CPLXMLNode *psTree,
         return CE_Failure;
     }
     if (m_poPrivate->m_nBufferRadius != 0 &&
-        !EQUAL(m_poPrivate->m_osLanguage, "Python"))
+        !cpl::equals_ci(m_poPrivate->m_osLanguage, "Python"))
     {
         CPLError(CE_Failure, CPLE_NotSupported,
                  "BufferRadius can only be used with Python");
@@ -1816,7 +1849,7 @@ CPLXMLNode *VRTDerivedRasterBand::SerializeToXML(const char *pszVRTPath,
                      CXT_Text, "VRTDerivedRasterBand");
 
     /* ---- Encode DerivedBand-specific fields ---- */
-    if (!EQUAL(m_poPrivate->m_osLanguage, "C"))
+    if (!cpl::equals_ci(m_poPrivate->m_osLanguage, "C"))
     {
         CPLSetXMLValue(psTree, "PixelFunctionLanguage",
                        m_poPrivate->m_osLanguage);
@@ -1838,7 +1871,7 @@ CPLXMLNode *VRTDerivedRasterBand::SerializeToXML(const char *pszVRTPath,
     }
     if (!m_poPrivate->m_osCode.empty())
     {
-        if (m_poPrivate->m_osCode.find("<![CDATA[") == std::string::npos)
+        if (!cpl::contains(m_poPrivate->m_osCode, "<![CDATA["))
         {
             CPLCreateXMLNode(
                 CPLCreateXMLNode(psTree, CXT_Element, "PixelFunctionCode"),
@@ -1903,12 +1936,13 @@ CPLErr VRTDerivedRasterBand::ComputeStatistics(int bApproxOK, double *pdfMin,
                                                double *pdfMax, double *pdfMean,
                                                double *pdfStdDev,
                                                GDALProgressFunc pfnProgress,
-                                               void *pProgressData)
+                                               void *pProgressData,
+                                               CSLConstList papszOptions)
 
 {
     return GDALRasterBand::ComputeStatistics(bApproxOK, pdfMin, pdfMax, pdfMean,
                                              pdfStdDev, pfnProgress,
-                                             pProgressData);
+                                             pProgressData, papszOptions);
 }
 
 /************************************************************************/

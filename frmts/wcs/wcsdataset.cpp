@@ -207,7 +207,7 @@ CPLErr WCSDataset::DirectRasterIO(CPL_UNUSED GDALRWFlag eRWFlag, int nXOff,
     // todo: in 2.0.1 the band list in this dataset may be user-defined
 
     int band_count = nBandCount;
-    if (EQUAL(CPLGetXMLValue(psService, "INTERLEAVE", ""), "PIXEL"))
+    if (EQUAL(CPLGetXMLValue(psService, GDALMD_INTERLEAVE, ""), "PIXEL"))
     {
         band_count = 0;
     }
@@ -318,7 +318,7 @@ CPLErr WCSDataset::GetCoverage(int nXOff, int nYOff, int nXSize, int nYSize,
         for (iBand = 0; iBand < nBandCount; iBand++)
         {
             if (iBand > 0)
-                osBandList += ",";
+                osBandList += ',';
             osBandList += CPLString().Printf("%d", panBandList[iBand]);
         }
     }
@@ -550,8 +550,8 @@ int WCSDataset::EstablishRasterDetails()
     {
         nMaxCols = atoi(pszCols);
         nMaxRows = atoi(pszRows);
-        SetMetadataItem("MAXNCOLS", pszCols, "IMAGE_STRUCTURE");
-        SetMetadataItem("MAXNROWS", pszRows, "IMAGE_STRUCTURE");
+        SetMetadataItem("MAXNCOLS", pszCols, GDAL_MDD_IMAGE_STRUCTURE);
+        SetMetadataItem("MAXNROWS", pszRows, GDAL_MDD_IMAGE_STRUCTURE);
     }
 
     /* -------------------------------------------------------------------- */
@@ -625,7 +625,7 @@ void WCSDataset::FlushMemoryResult()
 {
     if (!osResultFilename.empty())
     {
-        VSIUnlink(osResultFilename.c_str());
+        CPL_IGNORE_RET_VAL(VSIUnlink(osResultFilename.c_str()));
         osResultFilename = "";
     }
 
@@ -714,8 +714,8 @@ GDALDataset *WCSDataset::GDALOpenResult(CPLHTTPResult *psResult)
     /* -------------------------------------------------------------------- */
     /*      Try opening this result as a gdaldataset.                       */
     /* -------------------------------------------------------------------- */
-    GDALDataset *poDS =
-        (GDALDataset *)GDALOpen(osResultFilename.c_str(), GA_ReadOnly);
+    GDALDataset *poDS = GDALDataset::Open(
+        osResultFilename.c_str(), GDAL_OF_RASTER | GDAL_OF_VERBOSE_ERROR);
 
     /* -------------------------------------------------------------------- */
     /*      If opening it in memory didn't work, perhaps we need to         */
@@ -723,8 +723,8 @@ GDALDataset *WCSDataset::GDALOpenResult(CPLHTTPResult *psResult)
     /* -------------------------------------------------------------------- */
     if (poDS == nullptr)
     {
-        std::string osTempFilename =
-            CPLString().Printf("/tmp/%p_wcs.dat", this);
+        const std::string osTempFilename = CPLGenerateTempFilenameSafe(
+            CPLString().Printf("%p_wcs.dat", this).c_str());
         VSILFILE *fpTemp = VSIFOpenL(osTempFilename.c_str(), "wb");
         if (fpTemp == nullptr)
         {
@@ -740,12 +740,12 @@ GDALDataset *WCSDataset::GDALOpenResult(CPLHTTPResult *psResult)
                          "Failed to write temporary file:%s",
                          osTempFilename.c_str());
                 VSIFCloseL(fpTemp);
-                VSIUnlink(osTempFilename.c_str());
+                VSIUnlinkOrEmit(osTempFilename.c_str(), CE_Warning);
             }
             else
             {
                 VSIFCloseL(fpTemp);
-                VSIUnlink(osResultFilename.c_str());
+                VSIUnlinkOrEmit(osResultFilename.c_str(), CE_Warning);
                 osResultFilename = std::move(osTempFilename);
 
                 poDS =
@@ -1043,7 +1043,7 @@ static CPLXMLNode *CreateService(const std::string &base_url,
 #define WCS_TWEAK_OPTIONS                                                      \
     "OriginAtBoundary", "OuterExtents", "BufSizeAdjust", "OffsetsPositive",    \
         "NrOffsets", "GridCRSOptional", "NoGridAxisSwap", "GridAxisLabelSwap", \
-        "SubsetAxisSwap", "UseScaleFactor", "INTERLEAVE"
+        "SubsetAxisSwap", "UseScaleFactor", GDALMD_INTERLEAVE
 
 static bool UpdateService(CPLXMLNode *service, GDALOpenInfo *poOpenInfo)
 {
@@ -1102,7 +1102,7 @@ static WCSDataset *CreateFromCache(const std::string &cache)
         metadata = CSLSetNameValue(metadata, name.c_str(), value.c_str());
         index += 1;
     }
-    ds->SetMetadata(metadata, "SUBDATASETS");
+    ds->SetMetadata(metadata, GDAL_MDD_SUBDATASETS);
     CSLDestroy(metadata);
     return ds;
 }
@@ -1142,7 +1142,7 @@ static void ParseURL(std::string &url, std::string &version,
     size_t pos = url.find("?");
     if (pos == std::string::npos)
     {
-        url += "?";
+        url += '?';
         return;
     }
     parameters = url.substr(pos + 1, std::string::npos);
@@ -1285,7 +1285,7 @@ GDALDataset *WCSDataset::Open(GDALOpenInfo *poOpenInfo)
             CPLXMLTreeCloser doc(CPLParseXMLFile(global_meta.c_str()));
             CPLXMLNode *metadata = doc.getDocumentElement();
             CPLXMLNode *domain =
-                SearchChildWithValue(metadata, "domain", "SUBDATASETS");
+                SearchChildWithValue(metadata, "domain", GDAL_MDD_SUBDATASETS);
             if (domain != nullptr)
             {
                 CPLRemoveXMLChild(metadata, domain);
@@ -1521,8 +1521,7 @@ GDALDataset *WCSDataset::Open(GDALOpenInfo *poOpenInfo)
             for (const char *pszKeyValue : cpl::Iterate(md_from))
             {
                 std::vector<std::string> kv = Split(pszKeyValue, "=");
-                if (kv.size() > 1 &&
-                    STARTS_WITH(kv[0].c_str(), our_key.c_str()))
+                if (kv.size() > 1 && cpl::starts_with(kv[0], our_key.c_str()))
                 {
                     std::string key = kv[0];
                     std::string value = kv[1];
@@ -1586,7 +1585,8 @@ GDALDataset *WCSDataset::Open(GDALOpenInfo *poOpenInfo)
                                                osValue.c_str());
         }
 
-        poDS->GDALMajorObject::SetMetadata(papszSubdatasets, "SUBDATASETS");
+        poDS->GDALMajorObject::SetMetadata(papszSubdatasets,
+                                           GDAL_MDD_SUBDATASETS);
 
         CSLDestroy(papszSubdatasets);
     }

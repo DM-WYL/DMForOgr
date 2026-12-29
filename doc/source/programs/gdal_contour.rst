@@ -40,6 +40,8 @@ be on the right, i.e. a line string goes clockwise around a top.
 
 .. include:: options/help_and_help_general.rst
 
+.. include:: options/quiet.rst
+
 .. option:: -b <band>
 
     Picks a particular band to get the DEM from. Defaults to band 1.
@@ -138,9 +140,10 @@ be on the right, i.e. a line string goes clockwise around a top.
 
     .. versionadded:: 3.10
 
-.. option:: -q
+.. Return status code
+.. ------------------
 
-    Be quiet: do not print progress indicators.
+.. include:: return_code.rst
 
 C API
 -----

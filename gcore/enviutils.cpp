@@ -53,8 +53,8 @@ CPLStringList GDALReadENVIHeader(VSILFILE *fpHdr)
         osWorkingLine = pszNewLine;
 
         // Collect additional lines if we have open curly bracket.
-        if (osWorkingLine.find("{") != std::string::npos &&
-            osWorkingLine.find("}") == std::string::npos)
+        if (cpl::contains(osWorkingLine, "{") &&
+            !cpl::contains(osWorkingLine, "}"))
         {
             do
             {
@@ -205,7 +205,7 @@ void GDALApplyENVIHeaders(GDALDataset *poDS, const CPLStringList &aosHeaders,
                 osWavelength = aosWL[i];
                 if (pszWLUnits)
                 {
-                    osWavelength += " ";
+                    osWavelength += ' ';
                     osWavelength += pszWLUnits;
                 }
             }
@@ -221,7 +221,7 @@ void GDALApplyENVIHeaders(GDALDataset *poDS, const CPLStringList &aosHeaders,
                     {
                         osBandName += " (";
                         osBandName += osWavelength;
-                        osBandName += ")";
+                        osBandName += ')';
                     }
                 }
                 else
@@ -277,7 +277,8 @@ void GDALApplyENVIHeaders(GDALDataset *poDS, const CPLStringList &aosHeaders,
                             ConvertWaveLength(CPLAtof(aosWL[i])))
                     {
                         poDS->GetRasterBand(i + 1)->SetMetadataItem(
-                            "CENTRAL_WAVELENGTH_UM", pszVal, "IMAGERY");
+                            GDALMD_CENTRAL_WAVELENGTH_UM, pszVal,
+                            GDAL_MDD_IMAGERY);
                     }
                 }
             }
@@ -287,7 +288,7 @@ void GDALApplyENVIHeaders(GDALDataset *poDS, const CPLStringList &aosHeaders,
                 if (const char *pszVal = ConvertWaveLength(CPLAtof(aosFWHM[i])))
                 {
                     poDS->GetRasterBand(i + 1)->SetMetadataItem(
-                        "FWHM_UM", pszVal, "IMAGERY");
+                        GDALMD_FWHM_UM, pszVal, GDAL_MDD_IMAGERY);
                 }
             }
         }

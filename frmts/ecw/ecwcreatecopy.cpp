@@ -444,10 +444,9 @@ CPLErr GDALECWCompressor::Initialize(
     else
         fTargetCompression = 90.0;
 
-    if (CSLFetchNameValue(papszOptions, "TARGET") != nullptr)
+    if (const char *pszTarget = CSLFetchNameValue(papszOptions, "TARGET"))
     {
-        fTargetCompression =
-            (float)CPLAtof(CSLFetchNameValue(papszOptions, "TARGET"));
+        fTargetCompression = (float)CPLAtof(pszTarget);
 
         /* The max allowed value should be 100 - 100 / 65535 = 99.9984740978 */
         /* so that nCompressionRate fits on a uint16 (see below) */
@@ -588,7 +587,7 @@ CPLErr GDALECWCompressor::Initialize(
         (NCSFileBandInfo *)NCSMalloc(sizeof(NCSFileBandInfo) * nBands, true);
     for (iBand = 0; iBand < nBands; iBand++)
     {
-        const char *pszNBITS = CSLFetchNameValue(papszOptions, "NBITS");
+        const char *pszNBITS = CSLFetchNameValue(papszOptions, GDALMD_NBITS);
         if (pszNBITS && atoi(pszNBITS) > 0)
             psClient->pBands[iBand].nBits = (UINT8)atoi(pszNBITS);
         else
@@ -623,7 +622,7 @@ CPLErr GDALECWCompressor::Initialize(
 
         pszOption = CSLFetchNameValue(papszOptions, "CODESTREAM_ONLY");
         if (pszOption == nullptr &&
-            EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "j2k"))
+            cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "j2k"))
             pszOption = "YES";
         if (pszOption != nullptr)
             SetParameter(CNCSJP2FileView::JP2_COMPRESS_CODESTREAM_ONLY,
@@ -722,7 +721,7 @@ CPLErr GDALECWCompressor::Initialize(
     if (gt.xrot != 0.0 || gt.yrot != 0.0)
         CPLError(CE_Warning, CPLE_NotSupported,
                  "Rotational coefficients ignored, georeferencing of\n"
-                 "output ECW file will be incorrect.\n");
+                 "output ECW file will be incorrect.");
     else
     {
         psClient->fOriginX = gt.xorig;
@@ -882,7 +881,7 @@ CPLErr GDALECWCompressor::Initialize(
                 return CE_Failure;
             }
             VSIFCloseL(fpVSIL);
-            VSIUnlink(pszFilename);
+            VSIUnlinkOrEmit(pszFilename, CE_Failure);
             fpVSIL = nullptr;
         }
     }
@@ -1102,7 +1101,7 @@ static GDALDataset *ECWCreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
     {
         CPLError(
             CE_Failure, CPLE_NotSupported,
-            "ECW driver does not support source dataset with zero band.\n");
+            "ECW driver does not support source datasets with zero bands.");
         return nullptr;
     }
 
@@ -1163,7 +1162,7 @@ static GDALDataset *ECWCreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
                          "ECW version 2 does not support UInt16 data type, "
                          "truncating to Byte."
                          " Consider specifying ECW_FORMAT_VERSION=3 for full "
-                         "UInt16 support available in ECW version 3. \n");
+                         "UInt16 support available in ECW version 3. ");
             }
             else
 #endif
@@ -1208,7 +1207,8 @@ static GDALDataset *ECWCreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
             pszFilename, papszOptions, nXSize, nYSize, nBands,
             aosBandDescriptions.List(), bRGBColorSpace, eType, poSRS, gt,
             poSrcDS->GetGCPCount(), poSrcDS->GetGCPs(), bIsJPEG2000,
-            bPixelIsPoint, poSrcDS->GetMetadata("RPC"), poSrcDS) != CE_None)
+            bPixelIsPoint, poSrcDS->GetMetadata(GDAL_MDD_RPC),
+            poSrcDS) != CE_None)
     {
         return nullptr;
     }
@@ -1299,11 +1299,11 @@ GDALDataset *ECWCreateCopyECW(const char *pszFilename, GDALDataset *poSrcDS,
     {
         CPLError(
             CE_Failure, CPLE_NotSupported,
-            "ECW driver does not support source dataset with zero band.\n");
+            "ECW driver does not support source datasets with zero bands.");
         return nullptr;
     }
 
-    if (!EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "ecw"))
+    if (!cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "ecw"))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "ECW driver does not support creating ECW files\n"
@@ -1335,7 +1335,7 @@ GDALDataset *ECWCreateCopyECW(const char *pszFilename, GDALDataset *poSrcDS,
             CPLError(CE_Failure, CPLE_NotSupported,
                      "ECW v2 does not support UInt16 data type. Consider "
                      " specifying ECW_FORMAT_VERSION=3 for full UInt16 support "
-                     "available in ECW v3. \n");
+                     "available in ECW v3. ");
         }
         else
 #endif
@@ -1369,7 +1369,7 @@ GDALDataset *ECWCreateCopyECW(const char *pszFilename, GDALDataset *poSrcDS,
                  "ECW driver ignores color table. "
                  "The source raster band will be considered as grey level.\n"
                  "Consider using color table expansion (-expand option in "
-                 "gdal_translate)\n");
+                 "gdal_translate)");
         if (bStrict)
             return nullptr;
     }
@@ -1394,11 +1394,11 @@ GDALDataset *ECWCreateCopyJPEG2000(const char *pszFilename,
     {
         CPLError(
             CE_Failure, CPLE_NotSupported,
-            "JP2ECW driver does not support source dataset with zero band.\n");
+            "JP2ECW driver does not support source datasets with zero bands.");
         return nullptr;
     }
 
-    if (EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "ecw"))
+    if (cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "ecw"))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "JP2ECW driver does not support creating JPEG2000 files\n"
@@ -1428,7 +1428,7 @@ GDALDataset *ECWCreateCopyJPEG2000(const char *pszFilename,
                  "JP2ECW driver ignores color table. "
                  "The source raster band will be considered as grey level.\n"
                  "Consider using color table expansion (-expand option in "
-                 "gdal_translate)\n");
+                 "gdal_translate)");
         if (bStrict)
             return nullptr;
     }

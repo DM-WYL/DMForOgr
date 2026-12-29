@@ -83,12 +83,14 @@ changed in later versions.
 
 .. include:: options/help_and_help_general.rst
 
+.. include:: options/quiet.rst
+
 .. option:: -tileindex <field_name>
 
     Use the specified value as the tile index field, instead of the default
     value which is 'location'.
 
-.. option:: -resolution {highest|lowest|average|user|same}
+.. option:: -resolution {highest|lowest|average|user|same|common}
 
     In case the resolution of all input files is not the same, the :option:`-resolution` flag
     enables the user to control the way the output resolution is computed.
@@ -313,6 +315,11 @@ Examples
    .. code-block:: bash
 
        gdalbuildvrt -hidenodata -vrtnodata "0 0 255" doq_index.vrt doq/*.tif
+
+.. Return status code
+.. ------------------
+
+.. include:: return_code.rst
 
 C API
 -----

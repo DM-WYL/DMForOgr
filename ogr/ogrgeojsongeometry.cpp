@@ -103,7 +103,7 @@ bool OGRJSONFGHasMeasure(json_object *poObj, bool bUpperLevelMValue)
     {
         json_object *poEnabled =
             CPL_json_object_object_get(pojMeasures, "enabled");
-        bHasM = json_object_get_boolean(poEnabled);
+        bHasM = CPL_TO_BOOL(json_object_get_boolean(poEnabled));
     }
     return bHasM;
 }
@@ -1073,15 +1073,16 @@ OGRSpatialReference *OGRGeoJSONReadSpatialReference(json_object *poObj)
 
             const char *pszName = json_object_get_string(poNameURL);
 
-            if (EQUAL(pszName, "urn:ogc:def:crs:OGC:1.3:CRS84"))
-                pszName = "EPSG:4326";
-
             poSRS = new OGRSpatialReference();
             poSRS->SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
-            if (OGRERR_NONE !=
-                poSRS->SetFromUserInput(
-                    pszName,
-                    OGRSpatialReference::SET_FROM_USER_INPUT_LIMITATIONS_get()))
+            if (EQUAL(pszName, "urn:ogc:def:crs:OGC:1.3:CRS84"))
+            {
+                CPL_IGNORE_RET_VAL(poSRS->importFromEPSG(4326));
+            }
+            else if (OGRERR_NONE !=
+                     poSRS->SetFromUserInput(
+                         pszName, OGRSpatialReference::
+                                      SET_FROM_USER_INPUT_LIMITATIONS_get()))
             {
                 delete poSRS;
                 poSRS = nullptr;
@@ -1161,17 +1162,6 @@ OGRSpatialReference *OGRGeoJSONReadSpatialReference(json_object *poObj)
                 poSRS = nullptr;
             }
         }
-    }
-
-    // Strip AXIS, since geojson has (easting, northing) / (longitude, latitude)
-    // order.  According to http://www.geojson.org/geojson-spec.html#id2 :
-    // "Point coordinates are in x, y order (easting, northing for projected
-    // coordinates, longitude, latitude for geographic coordinates)".
-    if (poSRS != nullptr)
-    {
-        OGR_SRSNode *poGEOGCS = poSRS->GetAttrNode("GEOGCS");
-        if (poGEOGCS != nullptr)
-            poGEOGCS->StripNodes("AXIS");
     }
 
     return poSRS;

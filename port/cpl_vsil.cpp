@@ -739,6 +739,42 @@ int VSIUnlink(const char *pszFilename)
 }
 
 /************************************************************************/
+/*                          VSIUnlinkOrEmit()                           */
+/************************************************************************/
+
+/**
+ * \brief Delete a file.
+ *
+ * Deletes a file object from the file system.
+ *
+ * This method goes through the VSIFileHandler virtualization and may
+ * work on unusual filesystems such as in memory.
+ *
+ * In case of failure, CPLError() is called with the specified eErrClass,
+ * typically CE_Warning or CE_Failure.
+ *
+ * Analog of the POSIX unlink() function.
+ *
+ * @param pszFilename the path of the file to be deleted. UTF-8 encoded.
+ * @param eErrClass Error class. Typically CE_Warning or CE_Failure.
+ *
+ * @return 0 on success or -1 on an error.
+ *
+ * @since 3.14
+ */
+
+int VSIUnlinkOrEmit(const char *pszFilename, CPLErr eErrClass)
+
+{
+    const int ret = VSIUnlink(pszFilename);
+    if (ret != 0)
+    {
+        CPLError(eErrClass, CPLE_FileIO, "Cannot delete %s", pszFilename);
+    }
+    return ret;
+}
+
+/************************************************************************/
 /*                           VSIUnlinkBatch()                           */
 /************************************************************************/
 
@@ -859,7 +895,7 @@ int VSIMove(const char *oldpath, const char *newpath,
     VSIStatBufL sStat;
     if (VSIStatL(oldpath, &sStat) != 0)
     {
-        CPLDebug("VSI", "%s is not a object", oldpath);
+        CPLDebug("VSI", "%s is not an object", oldpath);
         errno = ENOENT;
         return -1;
     }
@@ -1087,7 +1123,7 @@ int VSICopyFileRestartable(const char *pszSource, const char *pszTarget,
 /**
  * \brief Synchronize a source file/directory with a target file/directory.
  *
- * This is a analog of the 'rsync' utility. In the current implementation,
+ * This is an analog of the 'rsync' utility. In the current implementation,
  * rsync would be more efficient for local file copying, but VSISync() main
  * interest is when the source or target is a remote
  * file system like /vsis3/ or /vsigs/, in which case it can take into account
@@ -2175,7 +2211,9 @@ int VSIFilesystemHandler::CopyFile(const char *pszSource, const char *pszTarget,
     }
 
     if (ret != 0)
-        VSIUnlink(pszTarget);
+    {
+        VSIUnlinkOrEmit(pszTarget, CE_Failure);
+    }
 
     return ret;
 }
@@ -2304,7 +2342,7 @@ bool VSIFilesystemHandler::Sync(const char *pszSource, const char *pszTarget,
             osTarget = CPLFormFilenameSafe(osTarget.c_str(),
                                            CPLGetFilename(pszSource), nullptr);
             bTargetIsFile = VSIStatL(osTarget.c_str(), &sTarget) == 0 &&
-                            !CPL_TO_BOOL(VSI_ISDIR(sTarget.st_mode));
+                            !VSI_ISDIR(sTarget.st_mode);
         }
         if (bTargetIsFile)
         {
@@ -3196,7 +3234,7 @@ size_t VSIFReadL(void *pBuffer, size_t nSize, size_t nCount, VSILFILE *fp)
  *
  * @param nRanges number of ranges to read.
  * @param ppData array of nRanges buffer into which the data should be read
- *               (ppData[i] must be at list panSizes[i] bytes).
+ *               (ppData[i] must be at least panSizes[i] bytes).
  * @param panOffsets array of nRanges offsets at which the data should be read.
  * @param panSizes array of nRanges sizes of objects to read (in bytes).
  * @param fp file handle opened with VSIFOpenL().
@@ -4029,7 +4067,7 @@ void VSISetCredential(const char *pszPathPrefix, const char *pszKey,
  * virtual file system.
  *
  * That option may also be set as a configuration option with
- * CPLSetConfigOption(), but this function allows to specify them with a
+ * CPLSetConfigOption(), but this function allows specifying them with a
  * granularity at the level of a file path, which makes it easier if using the
  * same virtual file system but with different credentials (e.g. different
  * credentials for bucket "/vsis3/foo" and "/vsis3/bar")
@@ -4170,7 +4208,7 @@ const char *VSIGetPathSpecificOption(const char *pszPath, const char *pszKey,
  * identical or close to popular ones (typically AWS S3), but with slightly
  * different settings (at the very least the endpoint).
  *
- * This functions allows to duplicate the source virtual file system handler
+ * This functions allows duplicating the source virtual file system handler
  * as a new one with a different prefix (when the source virtual file system
  * handler supports the duplication operation).
  *
@@ -4316,30 +4354,53 @@ char **VSIFileManager::GetPrefixes()
 VSIFilesystemHandler *VSIFileManager::GetHandler(const char *pszPath)
 
 {
-    VSIFileManager *poThis = Get();
-    const size_t nPathLen = strlen(pszPath);
-
-    for (auto &[key, handler] : poThis->m_apoHandlers)
+    void (*pfnLoader)(void) = nullptr;
     {
-        const char *pszIterKey = key.c_str();
-        const size_t nIterKeyLen = key.size();
-        if (strncmp(pszPath, pszIterKey, nIterKeyLen) == 0)
-            return handler.get();
+        CPLMutexHolder oHolder(&hVSIFileManagerMutex);
 
-        // "/vsimem\foo" should be handled as "/vsimem/foo".
-        if (nIterKeyLen && nPathLen > nIterKeyLen &&
-            pszIterKey[nIterKeyLen - 1] == '/' &&
-            pszPath[nIterKeyLen - 1] == '\\' &&
-            strncmp(pszPath, pszIterKey, nIterKeyLen - 1) == 0)
-            return handler.get();
+        VSIFileManager *poThis = Get();
+        const size_t nPathLen = strlen(pszPath);
 
-        // /vsimem should be treated as a match for /vsimem/.
-        if (nPathLen + 1 == nIterKeyLen &&
-            strncmp(pszPath, pszIterKey, nPathLen) == 0)
-            return handler.get();
+        for (auto &[key, handler] : poThis->m_apoHandlers)
+        {
+            const char *pszIterKey = key.c_str();
+            const size_t nIterKeyLen = key.size();
+            if (strncmp(pszPath, pszIterKey, nIterKeyLen) == 0)
+                return handler.get();
+
+            // "/vsimem\foo" should be handled as "/vsimem/foo".
+            if (nIterKeyLen && nPathLen > nIterKeyLen &&
+                pszIterKey[nIterKeyLen - 1] == '/' &&
+                pszPath[nIterKeyLen - 1] == '\\' &&
+                strncmp(pszPath, pszIterKey, nIterKeyLen - 1) == 0)
+                return handler.get();
+
+            // /vsimem should be treated as a match for /vsimem/.
+            if (nPathLen + 1 == nIterKeyLen &&
+                strncmp(pszPath, pszIterKey, nPathLen) == 0)
+                return handler.get();
+        }
+
+        if (pszPath[0] == '/' && !poThis->m_oMapHandlerLoader.empty())
+        {
+            const char *pszNextSlash = strchr(pszPath + 1, '/');
+            if (pszNextSlash)
+            {
+                auto oIter = poThis->m_oMapHandlerLoader.find(
+                    std::string(pszPath, pszNextSlash - pszPath + 1));
+                if (oIter != poThis->m_oMapHandlerLoader.end())
+                {
+                    pfnLoader = oIter->second;
+                }
+            }
+        }
+
+        if (!pfnLoader)
+            return poThis->m_poDefaultHandler.get();
     }
 
-    return poThis->m_poDefaultHandler.get();
+    pfnLoader();
+    return GetHandler(pszPath);
 }
 
 /************************************************************************/
@@ -4362,6 +4423,8 @@ void VSIFileManager::InstallHandler(
     const std::shared_ptr<VSIFilesystemHandler> &poHandler)
 
 {
+    CPLMutexHolder oHolder(&hVSIFileManagerMutex);
+
     if (osPrefix == "")
         Get()->m_poDefaultHandler = poHandler;
     else
@@ -4374,10 +4437,34 @@ void VSIFileManager::InstallHandler(
 
 void VSIFileManager::RemoveHandler(const std::string &osPrefix)
 {
+    CPLMutexHolder oHolder(&hVSIFileManagerMutex);
+
     if (osPrefix == "")
         Get()->m_poDefaultHandler.reset();
     else
         Get()->m_apoHandlers.erase(osPrefix);
+}
+
+/************************************************************************/
+/*                       RegisterHandlerLoader()                        */
+/************************************************************************/
+
+/** Register a callback function that will be called the first time a
+ * prefix is queried.
+ *
+ * This is typically used for deferred loaded driver plugins that want
+ * to register a file system.
+ *
+ * @since 3.14
+ */
+
+/* static */
+void VSIFileManager::RegisterHandlerLoader(const char *pszPrefix,
+                                           void (*pfnLoadHandler)(void))
+{
+    CPLMutexHolder oHolder(&hVSIFileManagerMutex);
+
+    Get()->m_oMapHandlerLoader[pszPrefix] = pfnLoadHandler;
 }
 
 /************************************************************************/

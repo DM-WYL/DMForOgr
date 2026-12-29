@@ -111,13 +111,12 @@ class GTiffDataset final : public GDALPamDataset
     friend void GTIFFSetZLevel(GDALDatasetH hGTIFFDS, int nZLevel);
     friend void GTIFFSetZSTDLevel(GDALDatasetH hGTIFFDS, int nZSTDLevel);
     friend void GTIFFSetMaxZError(GDALDatasetH hGTIFFDS, double dfMaxZError);
-#if HAVE_JXL
     friend void GTIFFSetJXLLossless(GDALDatasetH hGTIFFDS, bool bIsLossless);
     friend void GTIFFSetJXLEffort(GDALDatasetH hGTIFFDS, int nEffort);
     friend void GTIFFSetJXLDistance(GDALDatasetH hGTIFFDS, float fDistance);
     friend void GTIFFSetJXLAlphaDistance(GDALDatasetH hGTIFFDS,
                                          float fAlphaDistance);
-#endif
+    friend void GTIFFSetJPEG2000Ratio(GDALDatasetH hGTIFFDS, double dfRatio);
 
     TIFF *m_hTIFF = nullptr;
     VSILFILE *m_fpL = nullptr;
@@ -133,8 +132,8 @@ class GTiffDataset final : public GDALPamDataset
     GTiffDataset *m_poBaseDS = nullptr;
     // Used with MASK_OVERVIEW_DATASET open option
     std::unique_ptr<GDALDataset> m_poMaskExtOvrDS{};
-    std::vector<std::unique_ptr<GTiffJPEGOverviewDS>> m_apoJPEGOverviewDS{};
-    std::vector<std::unique_ptr<GTiffJPEGOverviewDS>> m_apoJPEGOverviewDSOld{};
+    std::vector<std::unique_ptr<GTiffJPEGOverviewDS>> m_apoJPEGOverviewDS;
+    std::vector<std::unique_ptr<GTiffJPEGOverviewDS>> m_apoJPEGOverviewDSOld;
     std::vector<gdal::GCP> m_aoGCPs{};
     std::unique_ptr<GDALColorTable> m_poColorTable{};
     char **m_papszMetadataFiles = nullptr;
@@ -165,12 +164,12 @@ class GTiffDataset final : public GDALPamDataset
     double m_dfMaxZError = 0.0;
     double m_dfMaxZErrorOverview = 0.0;
     uint32_t m_anLercAddCompressionAndVersion[2]{0, 0};
-#if HAVE_JXL
     bool m_bJXLLossless = true;
     float m_fJXLDistance = 1.0f;
     float m_fJXLAlphaDistance = -1.0f;  // -1 = same as non-alpha channel
     uint32_t m_nJXLEffort = 5;
-#endif
+    double m_dfJPEG2000Ratio = 0;  // lossless
+
     double m_dfNoDataValue = DEFAULT_NODATA_VALUE;
     int64_t m_nNoDataValueInt64 = GDAL_PAM_DEFAULT_NODATA_VALUE_INT64;
     uint64_t m_nNoDataValueUInt64 = GDAL_PAM_DEFAULT_NODATA_VALUE_UINT64;
@@ -391,6 +390,7 @@ class GTiffDataset final : public GDALPamDataset
     void DiscardLsb(GByte *pabyBuffer, GPtrDiff_t nBytes, int iBand) const;
     void GetDiscardLsbOption(CSLConstList papszOptions);
     void InitCompressionThreads(bool bUpdateMode, CSLConstList papszOptions);
+    void InitFromCreationOptions();
     void InitCreationOrOpenOptions(bool bUpdateMode, CSLConstList papszOptions);
     static void ThreadCompressionFunc(void *pData);
     void WaitCompletionForJobIdx(int i);

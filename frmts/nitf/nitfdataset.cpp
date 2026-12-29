@@ -44,9 +44,7 @@
 #include "ogr_core.h"
 #include "ogr_srs_api.h"
 
-#ifdef EMBED_RESOURCE_FILES
 #include "embedded_resources.h"
-#endif
 
 #include "offsetpatcher.h"
 #include "rpfframewriter.h"
@@ -625,7 +623,7 @@ NITFDataset *NITFDataset::OpenInternal(GDALOpenInfo *poOpenInfo,
             if (poDS->poJ2KDataset->GetMOFlags() & GMO_PAM_CLASS)
             {
                 cpl::down_cast<GDALPamDataset *>(poDS->poJ2KDataset.get())
-                    ->SetPamFlags(reinterpret_cast<GDALPamDataset *>(
+                    ->SetPamFlags(cpl::down_cast<GDALPamDataset *>(
                                       poDS->poJ2KDataset.get())
                                       ->GetPamFlags() |
                                   GPF_NOSAVE);
@@ -752,7 +750,7 @@ NITFDataset *NITFDataset::OpenInternal(GDALOpenInfo *poOpenInfo,
         if (poDS->poJPEGDataset->GetMOFlags() & GMO_PAM_CLASS)
         {
             (cpl::down_cast<GDALPamDataset *>(poDS->poJPEGDataset.get()))
-                ->SetPamFlags((reinterpret_cast<GDALPamDataset *>(
+                ->SetPamFlags((cpl::down_cast<GDALPamDataset *>(
                                    poDS->poJPEGDataset.get()))
                                   ->GetPamFlags() |
                               GPF_NOSAVE);
@@ -1164,7 +1162,8 @@ NITFDataset *NITFDataset::OpenInternal(GDALOpenInfo *poOpenInfo,
 
             char *pszAEQD = nullptr;
             oSRS_AEQD.exportToWkt(&(pszAEQD));
-            poDS->SetMetadataItem("GCPPROJECTIONX", pszAEQD, "IMAGE_STRUCTURE");
+            poDS->SetMetadataItem("GCPPROJECTIONX", pszAEQD,
+                                  GDAL_MDD_IMAGE_STRUCTURE);
             CPLFree(pszAEQD);
         }
     }
@@ -1192,8 +1191,8 @@ NITFDataset *NITFDataset::OpenInternal(GDALOpenInfo *poOpenInfo,
     {
         nGCPCount = 4;
 
-        psGCPs = reinterpret_cast<GDAL_GCP *>(
-            CPLMalloc(sizeof(GDAL_GCP) * nGCPCount));
+        psGCPs =
+            static_cast<GDAL_GCP *>(CPLMalloc(sizeof(GDAL_GCP) * nGCPCount));
         GDALInitGCPs(nGCPCount, psGCPs);
 
         if (psImage->bIsBoxCenterOfPixel)
@@ -1400,19 +1399,23 @@ NITFDataset *NITFDataset::OpenInternal(GDALOpenInfo *poOpenInfo,
     if (psImage == nullptr)
         /* do nothing */;
     else if (psImage->szIC[1] == '1')
-        poDS->SetMetadataItem("COMPRESSION", "BILEVEL", "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_COMPRESSION, "BILEVEL",
+                              GDAL_MDD_IMAGE_STRUCTURE);
     else if (psImage->szIC[1] == '2')
-        poDS->SetMetadataItem("COMPRESSION", "ARIDPCM", "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_COMPRESSION, "ARIDPCM",
+                              GDAL_MDD_IMAGE_STRUCTURE);
     else if (psImage->szIC[1] == '3')
-        poDS->SetMetadataItem("COMPRESSION", "JPEG", "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_COMPRESSION, "JPEG",
+                              GDAL_MDD_IMAGE_STRUCTURE);
     else if (psImage->szIC[1] == '4')
-        poDS->SetMetadataItem("COMPRESSION", "VECTOR QUANTIZATION",
-                              "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_COMPRESSION, "VECTOR QUANTIZATION",
+                              GDAL_MDD_IMAGE_STRUCTURE);
     else if (psImage->szIC[1] == '5')
-        poDS->SetMetadataItem("COMPRESSION", "LOSSLESS JPEG",
-                              "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_COMPRESSION, "LOSSLESS JPEG",
+                              GDAL_MDD_IMAGE_STRUCTURE);
     else if (psImage->szIC[1] == '8')
-        poDS->SetMetadataItem("COMPRESSION", "JPEG2000", "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_COMPRESSION, "JPEG2000",
+                              GDAL_MDD_IMAGE_STRUCTURE);
 
     /* -------------------------------------------------------------------- */
     /*      Do we have RPC info.                                            */
@@ -1447,7 +1450,7 @@ NITFDataset *NITFDataset::OpenInternal(GDALOpenInfo *poOpenInfo,
         if (papszMD != nullptr)
         {
             bHasLoadedRPCTXT = true;
-            poDS->SetMetadata(papszMD, "RPC");
+            poDS->SetMetadata(papszMD, GDAL_MDD_RPC);
             CSLDestroy(papszMD);
         }
         else
@@ -1461,84 +1464,84 @@ NITFDataset *NITFDataset::OpenInternal(GDALOpenInfo *poOpenInfo,
         char szValue[1280];
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.ERR_BIAS);
-        poDS->SetMetadataItem("ERR_BIAS", szValue, "RPC");
+        poDS->SetMetadataItem("ERR_BIAS", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.ERR_RAND);
-        poDS->SetMetadataItem("ERR_RAND", szValue, "RPC");
+        poDS->SetMetadataItem("ERR_RAND", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.LINE_OFF);
-        poDS->SetMetadataItem("LINE_OFF", szValue, "RPC");
+        poDS->SetMetadataItem("LINE_OFF", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.LINE_SCALE);
-        poDS->SetMetadataItem("LINE_SCALE", szValue, "RPC");
+        poDS->SetMetadataItem("LINE_SCALE", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.SAMP_OFF);
-        poDS->SetMetadataItem("SAMP_OFF", szValue, "RPC");
+        poDS->SetMetadataItem("SAMP_OFF", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.SAMP_SCALE);
-        poDS->SetMetadataItem("SAMP_SCALE", szValue, "RPC");
+        poDS->SetMetadataItem("SAMP_SCALE", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.LONG_OFF);
-        poDS->SetMetadataItem("LONG_OFF", szValue, "RPC");
+        poDS->SetMetadataItem("LONG_OFF", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.LONG_SCALE);
-        poDS->SetMetadataItem("LONG_SCALE", szValue, "RPC");
+        poDS->SetMetadataItem("LONG_SCALE", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.LAT_OFF);
-        poDS->SetMetadataItem("LAT_OFF", szValue, "RPC");
+        poDS->SetMetadataItem("LAT_OFF", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.LAT_SCALE);
-        poDS->SetMetadataItem("LAT_SCALE", szValue, "RPC");
+        poDS->SetMetadataItem("LAT_SCALE", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.HEIGHT_OFF);
-        poDS->SetMetadataItem("HEIGHT_OFF", szValue, "RPC");
+        poDS->SetMetadataItem("HEIGHT_OFF", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g", sRPCInfo.HEIGHT_SCALE);
-        poDS->SetMetadataItem("HEIGHT_SCALE", szValue, "RPC");
+        poDS->SetMetadataItem("HEIGHT_SCALE", szValue, GDAL_MDD_RPC);
 
         szValue[0] = '\0';
         for (int i = 0; i < 20; i++)
             CPLsnprintf(szValue + strlen(szValue),
                         sizeof(szValue) - strlen(szValue), "%.16g ",
                         sRPCInfo.LINE_NUM_COEFF[i]);
-        poDS->SetMetadataItem("LINE_NUM_COEFF", szValue, "RPC");
+        poDS->SetMetadataItem("LINE_NUM_COEFF", szValue, GDAL_MDD_RPC);
 
         szValue[0] = '\0';
         for (int i = 0; i < 20; i++)
             CPLsnprintf(szValue + strlen(szValue),
                         sizeof(szValue) - strlen(szValue), "%.16g ",
                         sRPCInfo.LINE_DEN_COEFF[i]);
-        poDS->SetMetadataItem("LINE_DEN_COEFF", szValue, "RPC");
+        poDS->SetMetadataItem("LINE_DEN_COEFF", szValue, GDAL_MDD_RPC);
 
         szValue[0] = '\0';
         for (int i = 0; i < 20; i++)
             CPLsnprintf(szValue + strlen(szValue),
                         sizeof(szValue) - strlen(szValue), "%.16g ",
                         sRPCInfo.SAMP_NUM_COEFF[i]);
-        poDS->SetMetadataItem("SAMP_NUM_COEFF", szValue, "RPC");
+        poDS->SetMetadataItem("SAMP_NUM_COEFF", szValue, GDAL_MDD_RPC);
 
         szValue[0] = '\0';
         for (int i = 0; i < 20; i++)
             CPLsnprintf(szValue + strlen(szValue),
                         sizeof(szValue) - strlen(szValue), "%.16g ",
                         sRPCInfo.SAMP_DEN_COEFF[i]);
-        poDS->SetMetadataItem("SAMP_DEN_COEFF", szValue, "RPC");
+        poDS->SetMetadataItem("SAMP_DEN_COEFF", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g",
                     sRPCInfo.LONG_OFF - sRPCInfo.LONG_SCALE);
-        poDS->SetMetadataItem("MIN_LONG", szValue, "RPC");
+        poDS->SetMetadataItem("MIN_LONG", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g",
                     sRPCInfo.LONG_OFF + sRPCInfo.LONG_SCALE);
-        poDS->SetMetadataItem("MAX_LONG", szValue, "RPC");
+        poDS->SetMetadataItem("MAX_LONG", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g",
                     sRPCInfo.LAT_OFF - sRPCInfo.LAT_SCALE);
-        poDS->SetMetadataItem("MIN_LAT", szValue, "RPC");
+        poDS->SetMetadataItem("MIN_LAT", szValue, GDAL_MDD_RPC);
 
         CPLsnprintf(szValue, sizeof(szValue), "%.16g",
                     sRPCInfo.LAT_OFF + sRPCInfo.LAT_SCALE);
-        poDS->SetMetadataItem("MAX_LAT", szValue, "RPC");
+        poDS->SetMetadataItem("MAX_LAT", szValue, GDAL_MDD_RPC);
     }
 
     /* -------------------------------------------------------------------- */
@@ -1663,7 +1666,8 @@ NITFDataset *NITFDataset::OpenInternal(GDALOpenInfo *poOpenInfo,
 
         if (nIMIndex == -1 && nSubDSCount > 1)
         {
-            poDS->GDALMajorObject::SetMetadata(papszSubdatasets, "SUBDATASETS");
+            poDS->GDALMajorObject::SetMetadata(papszSubdatasets,
+                                               GDAL_MDD_SUBDATASETS);
         }
 
         CSLDestroy(papszSubdatasets);
@@ -1806,7 +1810,7 @@ NITFDataset *NITFDataset::OpenInternal(GDALOpenInfo *poOpenInfo,
     /* overviews (in case of monoblock C3) */
     if (poDS->GetRasterCount() > 0 && poDS->GetRasterBand(1) != nullptr)
         poDS->bExposeUnderlyingJPEGDatasetOverviews =
-            (reinterpret_cast<GDALPamRasterBand *>(poDS->GetRasterBand(1)))
+            (cpl::down_cast<GDALPamRasterBand *>(poDS->GetRasterBand(1)))
                 ->GDALPamRasterBand::GetOverviewCount() == 0;
 
     if (CPLFetchBool(poOpenInfo->papszOpenOptions, "VALIDATE", false))
@@ -1862,28 +1866,33 @@ static OGRErr LoadDODDatum(OGRSpatialReference *poSRS, const char *pszDatumName)
     /*      (Geotrans datum file).                                          */
     /* -------------------------------------------------------------------- */
     char szExpanded[6];
-    const char *pszGTDatum = nullptr;
-    CPL_IGNORE_RET_VAL(pszGTDatum);
+    [[maybe_unused]] const char *pszGTDatum = nullptr;
 #ifndef USE_ONLY_EMBEDDED_RESOURCE_FILES
     pszGTDatum = CSVFilename("gt_datum.csv");
 #endif
+    [[maybe_unused]] std::string osTmpFilename;
 #ifdef EMBED_RESOURCE_FILES
-    std::string osTmpFilename;
-    // CSVFilename() returns the same content as pszFilename if it does not
-    // find the file.
-    if (!pszGTDatum || strcmp(pszGTDatum, "gt_datum.csv") == 0)
-    {
-        osTmpFilename = VSIMemGenerateHiddenFilename("gt_datum.csv");
-        const char *pszFileContent = NITFGetGTDatum();
-        VSIFCloseL(VSIFileFromMemBuffer(
-            osTmpFilename.c_str(),
-            const_cast<GByte *>(
-                reinterpret_cast<const GByte *>(pszFileContent)),
-            static_cast<int>(strlen(pszFileContent)),
-            /* bTakeOwnership = */ false));
-        pszGTDatum = osTmpFilename.c_str();
-    }
+    constexpr bool USE_EMBEDDED_RESOURCE_FILES = true;
+#else
+    constexpr bool USE_EMBEDDED_RESOURCE_FILES = false;
 #endif
+    if constexpr (USE_EMBEDDED_RESOURCE_FILES)
+    {
+        // CSVFilename() returns the same content as pszFilename if it does not
+        // find the file.
+        if (!pszGTDatum || strcmp(pszGTDatum, "gt_datum.csv") == 0)
+        {
+            osTmpFilename = VSIMemGenerateHiddenFilename("gt_datum.csv");
+            const char *pszFileContent = NITFGetGTDatum();
+            VSIFCloseL(VSIFileFromMemBuffer(
+                osTmpFilename.c_str(),
+                const_cast<GByte *>(
+                    reinterpret_cast<const GByte *>(pszFileContent)),
+                static_cast<int>(strlen(pszFileContent)),
+                /* bTakeOwnership = */ false));
+            pszGTDatum = osTmpFilename.c_str();
+        }
+    }
 
     strncpy(szExpanded, pszDatumName, 3);
     szExpanded[3] = '\0';
@@ -1904,13 +1913,14 @@ static OGRErr LoadDODDatum(OGRSpatialReference *poSRS, const char *pszDatumName)
                  "Failed to find datum %s/%s in gt_datum.csv.", pszDatumName,
                  szExpanded);
 
-#ifdef EMBED_RESOURCE_FILES
-        if (!osTmpFilename.empty())
+        if constexpr (USE_EMBEDDED_RESOURCE_FILES)
         {
-            CSVDeaccess(osTmpFilename.c_str());
-            VSIUnlink(osTmpFilename.c_str());
+            if (!osTmpFilename.empty())
+            {
+                CSVDeaccess(osTmpFilename.c_str());
+                CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
+            }
         }
-#endif
         return OGRERR_FAILURE;
     }
 
@@ -1923,40 +1933,41 @@ static OGRErr LoadDODDatum(OGRSpatialReference *poSRS, const char *pszDatumName)
     double dfDeltaZ = CPLAtof(
         CSVGetField(pszGTDatum, "CODE", szExpanded, CC_ApproxString, "DELTAZ"));
 
-#ifdef EMBED_RESOURCE_FILES
-    if (!osTmpFilename.empty())
+    if constexpr (USE_EMBEDDED_RESOURCE_FILES)
     {
-        CSVDeaccess(osTmpFilename.c_str());
-        VSIUnlink(osTmpFilename.c_str());
-        osTmpFilename.clear();
+        if (!osTmpFilename.empty())
+        {
+            CSVDeaccess(osTmpFilename.c_str());
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
+            osTmpFilename.clear();
+        }
     }
-#endif
 
     /* -------------------------------------------------------------------- */
     /*      Lookup the ellipse code.                                        */
     /* -------------------------------------------------------------------- */
-    const char *pszGTEllipse = nullptr;
-    CPL_IGNORE_RET_VAL(pszGTEllipse);
+    [[maybe_unused]] const char *pszGTEllipse = nullptr;
 #ifndef USE_ONLY_EMBEDDED_RESOURCE_FILES
     pszGTEllipse = CSVFilename("gt_ellips.csv");
 #endif
 
-#ifdef EMBED_RESOURCE_FILES
-    // CSVFilename() returns the same content as pszFilename if it does not
-    // find the file.
-    if (!pszGTEllipse || strcmp(pszGTEllipse, "gt_ellips.csv") == 0)
+    if constexpr (USE_EMBEDDED_RESOURCE_FILES)
     {
-        osTmpFilename = VSIMemGenerateHiddenFilename("gt_ellips");
-        const char *pszFileContent = NITFGetGTEllips();
-        VSIFCloseL(VSIFileFromMemBuffer(
-            osTmpFilename.c_str(),
-            const_cast<GByte *>(
-                reinterpret_cast<const GByte *>(pszFileContent)),
-            static_cast<int>(strlen(pszFileContent)),
-            /* bTakeOwnership = */ false));
-        pszGTEllipse = osTmpFilename.c_str();
+        // CSVFilename() returns the same content as pszFilename if it does not
+        // find the file.
+        if (!pszGTEllipse || strcmp(pszGTEllipse, "gt_ellips.csv") == 0)
+        {
+            osTmpFilename = VSIMemGenerateHiddenFilename("gt_ellips");
+            const char *pszFileContent = NITFGetGTEllips();
+            VSIFCloseL(VSIFileFromMemBuffer(
+                osTmpFilename.c_str(),
+                const_cast<GByte *>(
+                    reinterpret_cast<const GByte *>(pszFileContent)),
+                static_cast<int>(strlen(pszFileContent)),
+                /* bTakeOwnership = */ false));
+            pszGTEllipse = osTmpFilename.c_str();
+        }
     }
-#endif
 
     CPLString osEName = CSVGetField(pszGTEllipse, "CODE", osEllipseCode,
                                     CC_ApproxString, "NAME");
@@ -1967,13 +1978,15 @@ static OGRErr LoadDODDatum(OGRSpatialReference *poSRS, const char *pszDatumName)
                  "Failed to find datum %s in gt_ellips.csv.",
                  osEllipseCode.c_str());
 
-#ifdef EMBED_RESOURCE_FILES
-        if (!osTmpFilename.empty())
+        if constexpr (USE_EMBEDDED_RESOURCE_FILES)
         {
-            CSVDeaccess(osTmpFilename.c_str());
-            VSIUnlink(osTmpFilename.c_str());
+            if (!osTmpFilename.empty())
+            {
+                CSVDeaccess(osTmpFilename.c_str());
+                CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
+            }
         }
-#endif
+
         return OGRERR_FAILURE;
     }
 
@@ -1989,14 +2002,15 @@ static OGRErr LoadDODDatum(OGRSpatialReference *poSRS, const char *pszDatumName)
 
     poSRS->SetTOWGS84(dfDeltaX, dfDeltaY, dfDeltaZ);
 
-#ifdef EMBED_RESOURCE_FILES
-    if (!osTmpFilename.empty())
+    if constexpr (USE_EMBEDDED_RESOURCE_FILES)
     {
-        CSVDeaccess(osTmpFilename.c_str());
-        VSIUnlink(osTmpFilename.c_str());
-        osTmpFilename.clear();
+        if (!osTmpFilename.empty())
+        {
+            CSVDeaccess(osTmpFilename.c_str());
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
+            osTmpFilename.clear();
+        }
     }
-#endif
 
     return OGRERR_NONE;
 #endif
@@ -2423,7 +2437,7 @@ CPLErr NITFDataset::SetSpatialRef(const OGRSpatialReference *poSRS)
     if (poSRS->IsSameGeogCS(&oSRS_WGS84) == FALSE)
     {
         CPLError(CE_Failure, CPLE_NotSupported,
-                 "NITF only supports WGS84 geographic and UTM projections.\n");
+                 "NITF only supports WGS84 geographic and UTM projections.");
         return CE_Failure;
     }
 
@@ -2433,7 +2447,7 @@ CPLErr NITFDataset::SetSpatialRef(const OGRSpatialReference *poSRS)
         {
             CPLError(CE_Failure, CPLE_NotSupported,
                      "NITF file should have been created with creation option "
-                     "'ICORDS=G' (or 'ICORDS=D').\n");
+                     "'ICORDS=G' (or 'ICORDS=D').");
             return CE_Failure;
         }
     }
@@ -2443,14 +2457,14 @@ CPLErr NITFDataset::SetSpatialRef(const OGRSpatialReference *poSRS)
         {
             CPLError(CE_Failure, CPLE_NotSupported,
                      "NITF file should have been created with creation option "
-                     "'ICORDS=N'.\n");
+                     "'ICORDS=N'.");
             return CE_Failure;
         }
         else if (!bNorth && psImage->chICORDS != 'S')
         {
             CPLError(CE_Failure, CPLE_NotSupported,
                      "NITF file should have been created with creation option "
-                     "'ICORDS=S'.\n");
+                     "'ICORDS=S'.");
             return CE_Failure;
         }
 
@@ -2459,7 +2473,7 @@ CPLErr NITFDataset::SetSpatialRef(const OGRSpatialReference *poSRS)
     else
     {
         CPLError(CE_Failure, CPLE_NotSupported,
-                 "NITF only supports WGS84 geographic and UTM projections.\n");
+                 "NITF only supports WGS84 geographic and UTM projections.");
         return CE_Failure;
     }
 
@@ -3263,19 +3277,21 @@ char **NITFDataset::GetMetadataDomainList()
 
 void NITFDataset::InitializeImageStructureMetadata()
 {
-    if (oSpecialMD.GetMetadata("IMAGE_STRUCTURE") != nullptr)
+    if (oSpecialMD.GetMetadata(GDAL_MDD_IMAGE_STRUCTURE) != nullptr)
         return;
 
-    oSpecialMD.SetMetadata(GDALPamDataset::GetMetadata("IMAGE_STRUCTURE"),
-                           "IMAGE_STRUCTURE");
+    oSpecialMD.SetMetadata(
+        GDALPamDataset::GetMetadata(GDAL_MDD_IMAGE_STRUCTURE),
+        GDAL_MDD_IMAGE_STRUCTURE);
     if (poJ2KDataset)
     {
         const char *pszReversibility = poJ2KDataset->GetMetadataItem(
-            "COMPRESSION_REVERSIBILITY", "IMAGE_STRUCTURE");
+            "COMPRESSION_REVERSIBILITY", GDAL_MDD_IMAGE_STRUCTURE);
         if (pszReversibility)
         {
             oSpecialMD.SetMetadataItem("COMPRESSION_REVERSIBILITY",
-                                       pszReversibility, "IMAGE_STRUCTURE");
+                                       pszReversibility,
+                                       GDAL_MDD_IMAGE_STRUCTURE);
         }
     }
 }
@@ -3361,7 +3377,7 @@ CSLConstList NITFDataset::GetMetadata(const char *pszDomain)
         return oSpecialMD.GetMetadata(pszDomain);
     }
 
-    if (pszDomain != nullptr && EQUAL(pszDomain, "IMAGE_STRUCTURE") &&
+    if (pszDomain != nullptr && EQUAL(pszDomain, GDAL_MDD_IMAGE_STRUCTURE) &&
         poJ2KDataset)
     {
         InitializeImageStructureMetadata();
@@ -3442,7 +3458,7 @@ const char *NITFDataset::GetMetadataItem(const char *pszName,
         !osRSetVRT.empty())
         return osRSetVRT;
 
-    if (pszDomain != nullptr && EQUAL(pszDomain, "IMAGE_STRUCTURE") &&
+    if (pszDomain != nullptr && EQUAL(pszDomain, GDAL_MDD_IMAGE_STRUCTURE) &&
         poJ2KDataset && EQUAL(pszName, "COMPRESSION_REVERSIBILITY"))
     {
         InitializeImageStructureMetadata();
@@ -3507,7 +3523,7 @@ int NITFDataset::CheckForRSets(const char *pszNITFFilename,
                                char **papszSiblingFiles)
 
 {
-    bool isR0File = EQUAL(CPLGetExtensionSafe(pszNITFFilename).c_str(), "r0");
+    bool isR0File = cpl::equals_ci(CPLGetExtensionSafe(pszNITFFilename), "r0");
 
     /* -------------------------------------------------------------------- */
     /*      Check to see if we have RSets.                                  */
@@ -3952,8 +3968,8 @@ CPLErr NITFDataset::ReadJPEGBlock(int iBlockX, int iBlockY)
     osFilename.Printf("JPEG_SUBFILE:Q%d," CPL_FRMT_GUIB ",%d,%s", nQLevel,
                       panJPEGBlockOffset[iBlock], 0, osNITFFilename.c_str());
 
-    GDALDataset *poDS =
-        GDALDataset::FromHandle(GDALOpen(osFilename, GA_ReadOnly));
+    auto poDS = std::unique_ptr<GDALDataset>(
+        GDALDataset::Open(osFilename, GDAL_OF_RASTER | GDAL_OF_VERBOSE_ERROR));
     if (poDS == nullptr)
         return CE_Failure;
 
@@ -3962,7 +3978,6 @@ CPLErr NITFDataset::ReadJPEGBlock(int iBlockX, int iBlockY)
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "JPEG block %d not same size as NITF blocksize.", iBlock);
-        delete poDS;
         return CE_Failure;
     }
 
@@ -3970,7 +3985,6 @@ CPLErr NITFDataset::ReadJPEGBlock(int iBlockX, int iBlockY)
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "JPEG block %d has not enough bands.", iBlock);
-        delete poDS;
         return CE_Failure;
     }
 
@@ -3984,20 +3998,14 @@ CPLErr NITFDataset::ReadJPEGBlock(int iBlockX, int iBlockY)
             iBlock,
             GDALGetDataTypeName(poDS->GetRasterBand(1)->GetRasterDataType()),
             GDALGetDataTypeName(GetRasterBand(1)->GetRasterDataType()));
-        delete poDS;
         return CE_Failure;
     }
 
-    int anBands[3] = {1, 2, 3};
-    eErr = poDS->RasterIO(GF_Read, 0, 0, psImage->nBlockWidth,
+    return poDS->RasterIO(GF_Read, 0, 0, psImage->nBlockWidth,
                           psImage->nBlockHeight, pabyJPEGBlock,
                           psImage->nBlockWidth, psImage->nBlockHeight,
                           GetRasterBand(1)->GetRasterDataType(),
-                          psImage->nBands, anBands, 0, 0, 0, nullptr);
-
-    delete poDS;
-
-    return eErr;
+                          psImage->nBands, nullptr, 0, 0, 0, nullptr);
 }
 
 /************************************************************************/
@@ -4176,7 +4184,7 @@ static CPLStringList NITFJP2KAKOptions(const CPLStringList &aosOptionsIn,
         }
     }
 
-    aoJP2KAKOptions.SetNameValue("NBITS", CPLSPrintf("%d", nABPP));
+    aoJP2KAKOptions.SetNameValue(GDALMD_NBITS, CPLSPrintf("%d", nABPP));
 
     return aoJP2KAKOptions;
 }
@@ -4316,7 +4324,7 @@ static CPLStringList NITFJP2OPENJPEGOptions(GDALDriver *poJ2KDriver,
         aoJP2OJPOptions.AddString("PROFILE=UNRESTRICTED");
     }
 
-    aoJP2OJPOptions.SetNameValue("NBITS", CPLSPrintf("%d", nABPP));
+    aoJP2OJPOptions.SetNameValue(GDALMD_NBITS, CPLSPrintf("%d", nABPP));
 
     return aoJP2OJPOptions;
 }
@@ -4489,7 +4497,7 @@ GDALDataset *NITFDataset::NITFDatasetCreate(const char *pszFilename, int nXSize,
         aosOptions.SetNameValue("BLOCKYSIZE", pszBlockSize);
     }
 
-    if (const char *pszNBITS = aosOptions.FetchNameValue("NBITS"))
+    if (const char *pszNBITS = aosOptions.FetchNameValue(GDALMD_NBITS))
     {
         aosOptions.SetNameValue("ABPP", pszNBITS);
     }
@@ -4634,7 +4642,7 @@ NITFDataset::CreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
             return nullptr;
         }
 
-        if (EQUAL(pszIC, "NC"))
+        else if (EQUAL(pszIC, "NC"))
             /* ok */;
         else if (EQUAL(pszIC, "C8"))
         {
@@ -4943,7 +4951,7 @@ NITFDataset::CreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
             {
                 CPLError((bStrict) ? CE_Failure : CE_Warning, CPLE_NotSupported,
                          "NITF only supports WGS84 geographic and UTM "
-                         "projections.\n");
+                         "projections.");
                 if (bStrict)
                 {
                     return nullptr;
@@ -5233,7 +5241,7 @@ NITFDataset::CreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
         {
             CPLError(
                 (bStrict) ? CE_Failure : CE_Warning, CPLE_NotSupported,
-                "NITF only supports WGS84 geographic and UTM projections.\n");
+                "NITF only supports WGS84 geographic and UTM projections.");
             if (bStrict)
             {
                 return nullptr;
@@ -5247,7 +5255,7 @@ NITFDataset::CreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
     if (!bUseSrcNITFMetadata)
         nGCIFFlags &= ~GCIF_METADATA;
 
-    CSLConstList papszRPC = poSrcDS->GetMetadata("RPC");
+    CSLConstList papszRPC = poSrcDS->GetMetadata(GDAL_MDD_RPC);
     if (papszRPC != nullptr && bUseSrcNITFMetadata &&
         CPLFetchBool(aosOptions.List(), "RPC00B", true))
     {
@@ -5319,7 +5327,8 @@ NITFDataset::CreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
         nABPP = atoi(pszABPP);
     }
     else if (const char *pszNBITS = aosOptions.FetchNameValueDef(
-                 "NBITS", poBand1->GetMetadataItem("NBITS", "IMAGE_STRUCTURE")))
+                 GDALMD_NBITS, poBand1->GetMetadataItem(
+                                   GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE)))
     {
         aosOptions.SetNameValue("ABPP", pszNBITS);
         nABPP = atoi(pszNBITS);
@@ -7079,24 +7088,20 @@ static bool NITFWriteJPEGImage(GDALDataset *poSrcDS, VSILFILE *fp,
     /*      What options has the user selected?                             */
     /* -------------------------------------------------------------------- */
     int nQuality = 75;
-    if (CSLFetchNameValue(papszOptions, "QUALITY") != nullptr)
+    if (const char *pszQuality = CSLFetchNameValue(papszOptions, "QUALITY"))
     {
-        nQuality = atoi(CSLFetchNameValue(papszOptions, "QUALITY"));
+        nQuality = atoi(pszQuality);
         if (nQuality < 10 || nQuality > 100)
         {
             CPLError(CE_Failure, CPLE_IllegalArg,
                      "QUALITY=%s is not a legal value in the range 10-100.",
-                     CSLFetchNameValue(papszOptions, "QUALITY"));
+                     pszQuality);
             return false;
         }
     }
 
-    int nRestartInterval = -1;
-    if (CSLFetchNameValue(papszOptions, "RESTART_INTERVAL") != nullptr)
-    {
-        nRestartInterval =
-            atoi(CSLFetchNameValue(papszOptions, "RESTART_INTERVAL"));
-    }
+    const int nRestartInterval =
+        atoi(CSLFetchNameValueDef(papszOptions, "RESTART_INTERVAL", "-1"));
 
     const bool bProgressive = CPLFetchBool(papszOptions, "PROGRESSIVE", false);
 
@@ -7108,17 +7113,19 @@ static bool NITFWriteJPEGImage(GDALDataset *poSrcDS, VSILFILE *fp,
     int nNPPBH = nXSize;
     int nNPPBV = nYSize;
 
-    if (CSLFetchNameValue(papszOptions, "BLOCKXSIZE") != nullptr)
-        nNPPBH = atoi(CSLFetchNameValue(papszOptions, "BLOCKXSIZE"));
+    if (const char *pszBlockXSize =
+            CSLFetchNameValue(papszOptions, "BLOCKXSIZE"))
+        nNPPBH = atoi(pszBlockXSize);
 
-    if (CSLFetchNameValue(papszOptions, "BLOCKYSIZE") != nullptr)
-        nNPPBV = atoi(CSLFetchNameValue(papszOptions, "BLOCKYSIZE"));
+    if (const char *pszBlockYSize =
+            CSLFetchNameValue(papszOptions, "BLOCKYSIZE"))
+        nNPPBV = atoi(pszBlockYSize);
 
-    if (CSLFetchNameValue(papszOptions, "NPPBH") != nullptr)
-        nNPPBH = atoi(CSLFetchNameValue(papszOptions, "NPPBH"));
+    if (const char *pszNPPBH = CSLFetchNameValue(papszOptions, "NPPBH"))
+        nNPPBH = atoi(pszNPPBH);
 
-    if (CSLFetchNameValue(papszOptions, "NPPBV") != nullptr)
-        nNPPBV = atoi(CSLFetchNameValue(papszOptions, "NPPBV"));
+    if (const char *pszNPPBV = CSLFetchNameValue(papszOptions, "NPPBV"))
+        nNPPBV = atoi(pszNPPBV);
 
     if (nNPPBH <= 0 || nNPPBV <= 0 || nNPPBH > 9999 || nNPPBV > 9999)
     {

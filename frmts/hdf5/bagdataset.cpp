@@ -11,6 +11,10 @@
  * SPDX-License-Identifier: MIT
  ****************************************************************************/
 
+#ifdef _POSIX_C_SOURCE
+#undef _POSIX_C_SOURCE
+#endif
+
 #include "cpl_port.h"
 #include "hdf5dataset.h"
 #include "hdf5drivercore.h"
@@ -125,7 +129,7 @@ class BAGDataset final : public GDALPamDataset
     hid_t m_hVarresMetadataDataType = -1;
     hid_t m_hVarresMetadataDataspace = -1;
     hid_t m_hVarresMetadataNative = -1;
-    std::map<int, BAGRefinementGrid> m_oMapRefinemendGrids{};
+    std::map<int, BAGRefinementGrid> m_oMapRefinementGrids{};
 
     CPLStringList m_aosSubdatasets{};
 
@@ -532,17 +536,18 @@ bool BAGRasterBand::Initialize(hid_t hDatasetIDIn, const char *pszName)
             const H5Z_filter_t filter = H5Pget_filter(
                 listid, i, &flags, &cd_nelmts, cd_values, sizeof(name), name);
             if (filter == H5Z_FILTER_DEFLATE)
-                poDS->GDALDataset::SetMetadataItem("COMPRESSION", "DEFLATE",
-                                                   "IMAGE_STRUCTURE");
+                poDS->GDALDataset::SetMetadataItem(
+                    GDALMD_COMPRESSION, "DEFLATE", GDAL_MDD_IMAGE_STRUCTURE);
             else if (filter == H5Z_FILTER_NBIT)
-                poDS->GDALDataset::SetMetadataItem("COMPRESSION", "NBIT",
-                                                   "IMAGE_STRUCTURE");
+                poDS->GDALDataset::SetMetadataItem(GDALMD_COMPRESSION, "NBIT",
+                                                   GDAL_MDD_IMAGE_STRUCTURE);
             else if (filter == H5Z_FILTER_SCALEOFFSET)
-                poDS->GDALDataset::SetMetadataItem("COMPRESSION", "SCALEOFFSET",
-                                                   "IMAGE_STRUCTURE");
+                poDS->GDALDataset::SetMetadataItem(GDALMD_COMPRESSION,
+                                                   "SCALEOFFSET",
+                                                   GDAL_MDD_IMAGE_STRUCTURE);
             else if (filter == H5Z_FILTER_SZIP)
-                poDS->GDALDataset::SetMetadataItem("COMPRESSION", "SZIP",
-                                                   "IMAGE_STRUCTURE");
+                poDS->GDALDataset::SetMetadataItem(GDALMD_COMPRESSION, "SZIP",
+                                                   GDAL_MDD_IMAGE_STRUCTURE);
         }
 
         H5Pclose(listid);
@@ -1737,7 +1742,13 @@ CPLErr BAGInterpolatedBand::IReadBlock(int nBlockXOff, int nBlockYOff,
 
     // Maximum distance of candidate source nodes to the point to be
     // interpolated
-    const double dfMaxDistance = 0.5 * std::max(dfLowResResX, dfLowResResY);
+    const double dfBaseRes = std::max(dfLowResResX, dfLowResResY);
+    // Default 0.5 * dfBaseRes covers diagonal gaps up to 0.35 * dfBaseRes
+    // sqrt(0.35^2 + 0.35^2) ~= 0.495, for coarser grids (>0.35 spacing)
+    // expand to 1.2 * dfBaseRes to cover a (0.5, 1.0) spacing
+    // sqrt(0.5^2 + 1^2) ~= 1.118
+    const double dfDefaultMaxDistance = 0.5 * dfBaseRes;
+    const double dfExpandedMaxDistance = 1.2 * dfBaseRes;
 
     for (int y = 0; y < nReqCountY; ++y)
     {
@@ -1773,6 +1784,10 @@ CPLErr BAGInterpolatedBand::IReadBlock(int nBlockXOff, int nBlockYOff,
             {
                 continue;
             }
+            const double dfMaxDistance =
+                (static_cast<double>(gridRes) > 0.35 * dfBaseRes)
+                    ? dfExpandedMaxDistance
+                    : dfDefaultMaxDistance;
 
             // (dfMinRefinedX, dfMinRefinedY) is the georeferenced coordinate
             // of the bottom-left corner of the refinement grid
@@ -2480,7 +2495,7 @@ void BAGDataset::InitOverviewDS(BAGDataset *poParentDS, int nXSize, int nYSize)
     m_hVarresMetadataDataType = poParentDS->m_hVarresMetadataDataType;
     m_hVarresMetadataDataspace = poParentDS->m_hVarresMetadataDataspace;
     m_hVarresMetadataNative = poParentDS->m_hVarresMetadataNative;
-    // m_oMapRefinemendGrids;
+    // m_oMapRefinementGrids;
 
     // m_aosSubdatasets;
 
@@ -2497,7 +2512,8 @@ void BAGDataset::InitOverviewDS(BAGDataset *poParentDS, int nXSize, int nYSize)
 
     if (poParentDS->GetRasterCount() > 1)
     {
-        GDALDataset::SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+        GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                     GDAL_MDD_IMAGE_STRUCTURE);
     }
 }
 
@@ -3295,8 +3311,8 @@ bool BAGDataset::OpenRaster(GDALOpenInfo *poOpenInfo,
 
         if (GetRasterCount() > 1)
         {
-            GDALDataset::SetMetadataItem("INTERLEAVE", "PIXEL",
-                                         "IMAGE_STRUCTURE");
+            GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                         GDAL_MDD_IMAGE_STRUCTURE);
         }
 
         const bool bCanUseLowResAsOvr = nRasterXSize > m_nLowResWidth &&
@@ -3363,8 +3379,8 @@ bool BAGDataset::OpenRaster(GDALOpenInfo *poOpenInfo,
     }
     else if (bOpenSuperGrid)
     {
-        auto oIter = m_oMapRefinemendGrids.find(nY * m_nLowResWidth + nX);
-        if (oIter == m_oMapRefinemendGrids.end())
+        auto oIter = m_oMapRefinementGrids.find(nY * m_nLowResWidth + nX);
+        if (oIter == m_oMapRefinementGrids.end())
         {
             CPLError(CE_Failure, CPLE_AppDefined, "Invalid subdataset");
             return false;
@@ -3461,13 +3477,13 @@ bool BAGDataset::OpenRaster(GDALOpenInfo *poOpenInfo,
                                                     fNoDataValue));
             }
 
-            GDALDataset::SetMetadataItem("INTERLEAVE", "PIXEL",
-                                         "IMAGE_STRUCTURE");
+            GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                         GDAL_MDD_IMAGE_STRUCTURE);
         }
 
         SetPhysicalFilename(osFilename);
 
-        m_oMapRefinemendGrids.clear();
+        m_oMapRefinementGrids.clear();
     }
 
     // Setup/check for pam .aux.xml.
@@ -3518,7 +3534,7 @@ class BAGTrackingListLayer final
     void ResetReading() override;
     DEFINE_GET_NEXT_FEATURE_THROUGH_RAW(BAGTrackingListLayer)
 
-    int TestCapability(const char *) const override
+    bool TestCapability(const char *) const override
     {
         return false;
     }
@@ -4022,7 +4038,7 @@ bool BAGDataset::LookForRefinementGrids(CSLConstList l_papszOpenOptions,
     }
 
     // We could potentially go beyond but we'd need to make sure that
-    // m_oMapRefinemendGrids is indexed by a int64_t
+    // m_oMapRefinementGrids is indexed by a int64_t
     if (m_nLowResWidth > std::numeric_limits<int>::max() / m_nLowResHeight)
     {
         CPLError(CE_Failure, CPLE_NotSupported, "Too many refinement grids");
@@ -4428,7 +4444,7 @@ bool BAGDataset::LookForRefinementGrids(CSLConstList l_papszOpenOptions,
                             continue;
                         }
 
-                        if (static_cast<int>(m_oMapRefinemendGrids.size()) ==
+                        if (static_cast<int>(m_oMapRefinementGrids.size()) ==
                             nMaxSizeMap)
                         {
                             CPLError(
@@ -4444,7 +4460,7 @@ bool BAGDataset::LookForRefinementGrids(CSLConstList l_papszOpenOptions,
 
                         try
                         {
-                            m_oMapRefinemendGrids[y * m_nLowResWidth + x] =
+                            m_oMapRefinementGrids[y * m_nLowResWidth + x] =
                                 rgrid;
                         }
                         catch (const std::exception &e)
@@ -4526,10 +4542,10 @@ bool BAGDataset::LookForRefinementGrids(CSLConstList l_papszOpenOptions,
         }
     }
 
-    if (!bOK || m_oMapRefinemendGrids.empty())
+    if (!bOK || m_oMapRefinementGrids.empty())
     {
         m_aosSubdatasets.Clear();
-        m_oMapRefinemendGrids.clear();
+        m_oMapRefinementGrids.clear();
         return false;
     }
 
@@ -4560,10 +4576,19 @@ void BAGDataset::LoadMetadata()
     {
         H5Sget_simple_extent_dims(dataspace, dims, maxdims);
 
-        pszXMLMetadata =
-            static_cast<char *>(CPLCalloc(static_cast<int>(dims[0] + 1), 1));
+        if (dims[0] > 10 * 1024 * 1024)
+        {
+            CPLError(CE_Failure, CPLE_AppDefined,
+                     "Too large size for /BAG_root/metadata");
+        }
+        else
+        {
+            pszXMLMetadata = static_cast<char *>(
+                CPLCalloc(static_cast<int>(dims[0] + 1), 1));
 
-        H5Dread(hMDDS, native, H5S_ALL, dataspace, H5P_DEFAULT, pszXMLMetadata);
+            H5Dread(hMDDS, native, H5S_ALL, dataspace, H5P_DEFAULT,
+                    pszXMLMetadata);
+        }
     }
 
     H5Tclose(native);
@@ -4993,7 +5018,7 @@ CSLConstList BAGDataset::GetMetadata(const char *pszDomain)
         return apszMDList;
     }
 
-    if (pszDomain != nullptr && EQUAL(pszDomain, "SUBDATASETS"))
+    if (pszDomain != nullptr && EQUAL(pszDomain, GDAL_MDD_SUBDATASETS))
     {
         return m_aosSubdatasets.List();
     }
@@ -5028,7 +5053,7 @@ bool BAGCreator::Close()
     bool ret = true;
     if (m_bagRoot >= 0)
     {
-        ret = (H5_CHECK(H5Gclose(m_bagRoot)) >= 0) && ret;
+        ret = H5_CHECK(H5Gclose(m_bagRoot)) >= 0;
         m_bagRoot = -1;
     }
     if (m_hdf5 >= 0)

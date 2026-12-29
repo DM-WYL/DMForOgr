@@ -35,9 +35,10 @@ GDALRasterReprojectAlgorithm::GDALRasterReprojectAlgorithm(bool standaloneStep)
                                       standaloneStep)
 {
 
-    AddArg("src-crs", 's', _("Source CRS"), &m_srsCrs)
+    AddArg(GDAL_ARG_NAME_INPUT_CRS, 's', _("Input CRS"), &m_srcCrs)
         .SetIsCRSArg()
-        .AddHiddenAlias("s_srs");
+        .AddHiddenAlias("s_srs")
+        .AddHiddenAlias("src-crs");
 
     AddArg("like", 0,
            _("Dataset to use as a template for target bounds, CRS, size and "
@@ -45,9 +46,10 @@ GDALRasterReprojectAlgorithm::GDALRasterReprojectAlgorithm(bool standaloneStep)
            &m_likeDataset, GDAL_OF_RASTER)
         .SetMetaVar("DATASET");
 
-    AddArg("dst-crs", 'd', _("Destination CRS"), &m_dstCrs)
+    AddArg(GDAL_ARG_NAME_OUTPUT_CRS, 'd', _("Output CRS"), &m_dstCrs)
         .SetIsCRSArg()
-        .AddHiddenAlias("t_srs");
+        .AddHiddenAlias("t_srs")
+        .AddHiddenAlias("dst-crs");
 
     GDALRasterReprojectUtils::AddResamplingArg(this, m_resampling);
 
@@ -99,16 +101,18 @@ GDALRasterReprojectAlgorithm::GDALRasterReprojectAlgorithm(bool standaloneStep)
            &m_targetAlignedPixels)
         .AddHiddenAlias("tap")
         .SetCategory(GAAC_ADVANCED);
-    AddArg("src-nodata", 0,
+    AddArg("input-nodata", 0,
            _("Set nodata values for input bands ('None' to unset)."),
            &m_srcNoData)
         .SetMinCount(1)
+        .AddHiddenAlias("src-nodata")
         .SetRepeatedArgAllowed(false)
         .SetCategory(GAAC_ADVANCED);
-    AddArg("dst-nodata", 0,
+    AddArg("output-nodata", 0,
            _("Set nodata values for output bands ('None' to unset)."),
            &m_dstNoData)
         .SetMinCount(1)
+        .AddHiddenAlias("dst-nodata")
         .SetRepeatedArgAllowed(false)
         .SetCategory(GAAC_ADVANCED);
     AddArg("add-alpha", 0,
@@ -216,6 +220,8 @@ bool GDALRasterReprojectAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     CPLStringList aosOptions;
     std::string outputFilename;
 
+    aosOptions.AddString("--invoked-from-gdal-algorithm");
+
     // --like provide defaults: override if not explicitly set
     if (auto poLikeDS = m_likeDataset.GetDatasetRef())
     {
@@ -282,7 +288,7 @@ bool GDALRasterReprojectAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
              ctxt.m_poNextUsableStep->GetCreationOptions())
         {
             aosOptions.AddString("-co");
-            if (STARTS_WITH_CI(co.c_str(), "NUM_THREADS="))
+            if (cpl::starts_with_ci(co, "NUM_THREADS="))
                 bFoundNumThreads = true;
             aosOptions.AddString(co.c_str());
         }
@@ -290,10 +296,10 @@ bool GDALRasterReprojectAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
         // Forward m_numThreads to GeoTIFF driver if --co NUM_THREADS not
         // specified
         if (!bFoundNumThreads && m_numThreads > 1 &&
-            (EQUAL(format.c_str(), "GTIFF") || EQUAL(format.c_str(), "COG") ||
+            (cpl::equals_ci(format, "GTIFF") || cpl::equals_ci(format, "COG") ||
              (format.empty() &&
-              EQUAL(CPLGetExtensionSafe(outputFilename.c_str()).c_str(),
-                    "tif"))))
+              cpl::equals_ci(CPLGetExtensionSafe(outputFilename.c_str()),
+                             "tif"))))
         {
             aosOptions.AddString("-co");
             aosOptions.AddString(CPLSPrintf("NUM_THREADS=%d", m_numThreads));
@@ -304,10 +310,10 @@ bool GDALRasterReprojectAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
         aosOptions.AddString("-of");
         aosOptions.AddString("VRT");
     }
-    if (!m_srsCrs.empty())
+    if (!m_srcCrs.empty())
     {
         aosOptions.AddString("-s_srs");
-        aosOptions.AddString(m_srsCrs.c_str());
+        aosOptions.AddString(m_srcCrs.c_str());
     }
     if (!m_dstCrs.empty())
     {
@@ -322,8 +328,8 @@ bool GDALRasterReprojectAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     if (!m_resolution.empty())
     {
         aosOptions.AddString("-tr");
-        aosOptions.AddString(CPLSPrintf("%.17g", m_resolution[0]));
-        aosOptions.AddString(CPLSPrintf("%.17g", m_resolution[1]));
+        aosOptions.AddString(m_resolution[0]);
+        aosOptions.AddString(m_resolution[1]);
     }
     if (!m_size.empty())
     {
@@ -334,10 +340,10 @@ bool GDALRasterReprojectAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     if (!m_bbox.empty())
     {
         aosOptions.AddString("-te");
-        aosOptions.AddString(CPLSPrintf("%.17g", m_bbox[0]));
-        aosOptions.AddString(CPLSPrintf("%.17g", m_bbox[1]));
-        aosOptions.AddString(CPLSPrintf("%.17g", m_bbox[2]));
-        aosOptions.AddString(CPLSPrintf("%.17g", m_bbox[3]));
+        aosOptions.AddString(m_bbox[0]);
+        aosOptions.AddString(m_bbox[1]);
+        aosOptions.AddString(m_bbox[2]);
+        aosOptions.AddString(m_bbox[3]);
     }
     if (!m_bboxCrs.empty())
     {
@@ -381,7 +387,7 @@ bool GDALRasterReprojectAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     for (const std::string &opt : m_warpOptions)
     {
         aosOptions.AddString("-wo");
-        if (STARTS_WITH_CI(opt.c_str(), "NUM_THREADS="))
+        if (cpl::starts_with_ci(opt, "NUM_THREADS="))
             bFoundNumThreads = true;
         aosOptions.AddString(opt.c_str());
     }
@@ -409,7 +415,7 @@ bool GDALRasterReprojectAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     if (std::isfinite(m_errorThreshold))
     {
         aosOptions.AddString("-et");
-        aosOptions.AddString(CPLSPrintf("%.17g", m_errorThreshold));
+        aosOptions.AddString(m_errorThreshold);
     }
 
     bool bOK = false;

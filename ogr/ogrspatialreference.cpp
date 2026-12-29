@@ -141,7 +141,7 @@ struct OGRSpatialReference::Private
     void setRoot(OGR_SRSNode *poRoot);
     void refreshProjObj();
     void nodesChanged();
-    void refreshRootFromProjObj();
+    void refreshRootFromProjObj(bool bForceWKT2);
     void invalidateNodes();
 
     void setMorphToESRI(bool b);
@@ -392,7 +392,7 @@ void OGRSpatialReference::Private::refreshProjObj()
     }
 }
 
-void OGRSpatialReference::Private::refreshRootFromProjObj()
+void OGRSpatialReference::Private::refreshRootFromProjObj(bool bForceWKT2)
 {
     CPLAssert(m_poRoot == nullptr);
 
@@ -406,7 +406,8 @@ void OGRSpatialReference::Private::refreshRootFromProjObj()
         }
         aosOptions.SetNameValue("STRICT", "NO");
 
-        const char *pszWKT;
+        const char *pszWKT = nullptr;
+        if (!bForceWKT2)
         {
             CPLErrorStateBackuper oErrorStateBackuper(CPLQuietErrorHandler);
             pszWKT = proj_as_wkt(getPROJContext(), m_pj_crs,
@@ -1181,7 +1182,7 @@ OGR_SRSNode *OGRSpatialReference::GetRoot()
 
     if (!d->m_poRoot)
     {
-        d->refreshRootFromProjObj();
+        d->refreshRootFromProjObj(false);
     }
     return d->m_poRoot;
 }
@@ -1192,7 +1193,7 @@ const OGR_SRSNode *OGRSpatialReference::GetRoot() const
 
     if (!d->m_poRoot)
     {
-        d->refreshRootFromProjObj();
+        d->refreshRootFromProjObj(false);
     }
     return d->m_poRoot;
 }
@@ -1246,6 +1247,12 @@ void OGRSpatialReference::SetRoot(OGR_SRSNode *poNewRoot)
 OGR_SRSNode *OGRSpatialReference::GetAttrNode(const char *pszNodePath)
 
 {
+    if (strstr(pszNodePath, "CONVERSION") && !d->m_bNodesWKT2)
+    {
+        d->invalidateNodes();
+        d->refreshRootFromProjObj(/* bForceWKT2 = */ true);
+    }
+
     if (strchr(pszNodePath, '|') == nullptr)
     {
         // Fast path
@@ -1464,7 +1471,7 @@ const char *OGRSpatialReference::GetCelestialBodyName() const
     if (std::fabs(GetSemiMajor(nullptr) - SRS_WGS84_SEMIMAJOR) <=
         0.05 * SRS_WGS84_SEMIMAJOR)
         return "Earth";
-    const char *pszAuthName = GetAuthorityName(nullptr);
+    const char *pszAuthName = GetAuthorityName();
     if (pszAuthName && EQUAL(pszAuthName, "EPSG"))
         return "Earth";
     return nullptr;
@@ -3806,8 +3813,30 @@ OGRErr OSRSetWellKnownGeogCS(OGRSpatialReferenceH hSRS, const char *pszName)
  *
  * @return OGRERR_NONE on success or an error code.
  */
-
 OGRErr OGRSpatialReference::CopyGeogCSFrom(const OGRSpatialReference *poSrcSRS)
+
+{
+    return CopyGeogCSFrom(poSrcSRS, false);
+}
+
+/**
+ * \brief Copy GEOGCS from another OGRSpatialReference.
+ *
+ * The GEOGCS information is copied into this OGRSpatialReference from another.
+ * If this object has a PROJCS root already, the GEOGCS is installed within
+ * it, otherwise it is installed as the root.
+ *
+ * @param poSrcSRS the spatial reference to copy the GEOGCS information from.
+ * @param bInnerMostGeogCRS Whether the inner-most geographic CRS must be used.
+ *                          This setting makes a difference if this CRS is a
+ *                          derived geographic CRS. Setting bInnerMostGeogCRS
+ *                          to true will then extract its base CRS.
+ *
+ * @return OGRERR_NONE on success or an error code.
+ * @since 3.13.2
+ */
+OGRErr OGRSpatialReference::CopyGeogCSFrom(const OGRSpatialReference *poSrcSRS,
+                                           bool bInnerMostGeogCRS)
 
 {
     TAKE_OPTIONAL_LOCK();
@@ -3829,6 +3858,15 @@ OGRErr OGRSpatialReference::CopyGeogCSFrom(const OGRSpatialReference *poSrcSRS)
     if (!geodCRS)
     {
         return OGRERR_FAILURE;
+    }
+
+    if (bInnerMostGeogCRS && poSrcSRS->IsDerivedGeographic())
+    {
+        auto baseCRS = proj_get_source_crs(d->getPROJContext(), geodCRS);
+        if (!baseCRS)
+            return OGRERR_FAILURE;
+        proj_destroy(geodCRS);
+        geodCRS = baseCRS;
     }
 
     /* -------------------------------------------------------------------- */
@@ -4145,6 +4183,12 @@ OGRErr OGRSpatialReference::SetFromUserInput(const char *pszDefinition,
 
     if (STARTS_WITH_CI(pszDefinition, "DICT:") && strstr(pszDefinition, ","))
     {
+        if (!CPLTestBool(
+                CSLFetchNameValueDef(papszOptions, "ALLOW_FILE_ACCESS", "YES")))
+        {
+            return OGRERR_CORRUPT_DATA;
+        }
+
         char *pszFile = CPLStrdup(pszDefinition + 5);
         char *pszCode = strstr(pszFile, ",") + 1;
 
@@ -4186,7 +4230,7 @@ OGRErr OGRSpatialReference::SetFromUserInput(const char *pszDefinition,
         if (strstr(pszDefinition, "datum_ensemble") != nullptr)
         {
             // PROJ < 9.0.1 doesn't like a datum_ensemble whose member have
-            // a unknown id.
+            // an unknown id.
             CPLJSONDocument oCRSDoc;
             if (!oCRSDoc.LoadMemory(pszDefinition))
                 return OGRERR_CORRUPT_DATA;
@@ -4297,7 +4341,7 @@ OGRErr OGRSpatialReference::SetFromUserInput(const char *pszDefinition,
                 }
                 // Deal with "IAU_2015" as authority in the list and input
                 // "IAU:2015:code"
-                else if (osPrefix.find(':') != std::string::npos &&
+                else if (cpl::contains(osPrefix, ':') &&
                          osPrefix.size() == strlen(*iter) &&
                          CPLString(osPrefix).replaceAll(':', '_') == *iter)
                 {
@@ -4327,22 +4371,11 @@ OGRErr OGRSpatialReference::SetFromUserInput(const char *pszDefinition,
     }
 
     /* -------------------------------------------------------------------- */
-    /*      Try to open it as a file.                                       */
+    /*      Try to open it as a file, if allowed.                           */
     /* -------------------------------------------------------------------- */
     if (!CPLTestBool(
             CSLFetchNameValueDef(papszOptions, "ALLOW_FILE_ACCESS", "YES")))
     {
-        VSIStatBufL sStat;
-        if (STARTS_WITH(pszDefinition, "/vsi") ||
-            VSIStatExL(pszDefinition, &sStat, VSI_STAT_EXISTS_FLAG) == 0)
-        {
-            CPLError(CE_Failure, CPLE_AppDefined,
-                     "Cannot import %s due to ALLOW_FILE_ACCESS=NO",
-                     pszDefinition);
-            return OGRERR_FAILURE;
-        }
-        // We used to silently return an error without a CE_Failure message
-        // Cf https://github.com/Toblerity/Fiona/issues/1063
         return OGRERR_CORRUPT_DATA;
     }
 
@@ -4499,9 +4532,7 @@ OGRErr OGRSpatialReference::importFromUrl(const char *pszUrl)
         }
     }
 
-    const char *pszTimeout = "TIMEOUT=10";
-    char *apszOptions[] = {const_cast<char *>(pszTimeout), nullptr};
-
+    const char *const apszOptions[] = {"TIMEOUT=10", nullptr};
     CPLHTTPResult *psResult = CPLHTTPFetch(osUrl.c_str(), apszOptions);
 
     /* -------------------------------------------------------------------- */
@@ -5766,6 +5797,40 @@ OGRErr OSRSetCompoundCS(OGRSpatialReferenceH hSRS, const char *pszName,
 
     return ToPointer(hSRS)->SetCompoundCS(pszName, ToPointer(hHorizSRS),
                                           ToPointer(hVertSRS));
+}
+
+/************************************************************************/
+/*                        GetCompoundComponent()                        */
+/************************************************************************/
+
+/**
+ * \brief Get a CRS component from a CompoundCRS
+ *
+ * @param iComponent Index of the CRS component (typically 0 = horizontal, 1 =
+ * vertical)
+ * @return new OGRSpatialReference object, or NULL in case of error.
+ *
+ * @since 3.14
+ */
+
+std::unique_ptr<OGRSpatialReference>
+OGRSpatialReference::GetCompoundComponent(int iComponent) const
+{
+    std::unique_ptr<OGRSpatialReference> poSRS;
+    d->refreshProjObj();
+    d->demoteFromBoundCRS();
+    if (d->m_pjType == PJ_TYPE_COMPOUND_CRS)
+    {
+        auto subCrs =
+            proj_crs_get_sub_crs(d->getPROJContext(), d->m_pj_crs, iComponent);
+        if (subCrs)
+        {
+            poSRS = std::make_unique<OGRSpatialReference>();
+            poSRS->d->setPjCRS(subCrs);
+        }
+    }
+    d->undoDemoteFromBoundCRS();
+    return poSRS;
 }
 
 /************************************************************************/
@@ -8894,8 +8959,8 @@ char *OGRSpatialReference::GetOGCURN() const
 {
     TAKE_OPTIONAL_LOCK();
 
-    const char *pszAuthName = GetAuthorityName(nullptr);
-    const char *pszAuthCode = GetAuthorityCode(nullptr);
+    const char *pszAuthName = GetAuthorityName();
+    const char *pszAuthCode = GetAuthorityCode();
     if (pszAuthName && pszAuthCode)
         return CPLStrdup(
             CPLSPrintf("urn:ogc:def:crs:%s::%s", pszAuthName, pszAuthCode));
@@ -10363,16 +10428,14 @@ OGRSpatialReference::FindBestMatch(int nMinimumMatchConfidence,
             const char *pszBaseAuthorityCode = nullptr;
             const char *pszBaseName = poBaseGeogCRS->GetName();
             if (adfTOWGS84 == std::vector<double>(7) &&
-                (pszAuthorityName = poSRS->GetAuthorityName(nullptr)) !=
-                    nullptr &&
+                (pszAuthorityName = poSRS->GetAuthorityName()) != nullptr &&
                 EQUAL(pszAuthorityName, "EPSG") &&
-                (pszAuthorityCode = poSRS->GetAuthorityCode(nullptr)) !=
+                (pszAuthorityCode = poSRS->GetAuthorityCode()) != nullptr &&
+                (pszBaseAuthorityName = poBaseGeogCRS->GetAuthorityName()) !=
                     nullptr &&
-                (pszBaseAuthorityName =
-                     poBaseGeogCRS->GetAuthorityName(nullptr)) != nullptr &&
                 EQUAL(pszBaseAuthorityName, "EPSG") &&
-                (pszBaseAuthorityCode =
-                     poBaseGeogCRS->GetAuthorityCode(nullptr)) != nullptr &&
+                (pszBaseAuthorityCode = poBaseGeogCRS->GetAuthorityCode()) !=
+                    nullptr &&
                 (EQUAL(pszBaseAuthorityCode, "4326") ||
                  EQUAL(pszBaseAuthorityCode, "4258") ||
                  // For ETRS89-XXX [...] new CRS added in EPSG 12.033+
@@ -10398,7 +10461,7 @@ OGRSpatialReference::FindBestMatch(int nMinimumMatchConfidence,
             {
                 const char *pszAuthName =
                     OGRSpatialReference::FromHandle(pahSRS[i])
-                        ->GetAuthorityName(nullptr);
+                        ->GetAuthorityName();
                 if (pszAuthName != nullptr &&
                     EQUAL(pszAuthName, pszPreferredAuthority))
                 {
@@ -11597,12 +11660,12 @@ OGRErr OGRSpatialReference::importFromProj4(const char *pszProj4)
     Clear();
 
     CPLString osProj4(pszProj4);
-    if (osProj4.find("type=crs") == std::string::npos)
+    if (!cpl::contains(osProj4, "type=crs"))
     {
         osProj4 += " +type=crs";
     }
 
-    if (osProj4.find("+init=epsg:") != std::string::npos &&
+    if (cpl::contains(osProj4, "+init=epsg:") &&
         getenv("PROJ_USE_PROJ4_INIT_RULES") == nullptr)
     {
         CPLErrorOnce(CE_Warning, CPLE_AppDefined,

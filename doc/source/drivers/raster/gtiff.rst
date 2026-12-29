@@ -14,7 +14,7 @@ and somewhat less varieties can be written.
 GDAL also supports reading and writing BigTIFF files (evolution of the TIFF format
 to support files larger than 4 GB).
 
-Currently band types of Byte, UInt16, Int16, UInt32, Int32, Float32,
+Currently band types of Byte, Int8, UInt16, Int16, UInt32, Int32, Float32,
 Float64, CInt16, CInt32, CFloat32 and CFloat64 are supported for reading
 and writing. Paletted images will return palette information associated
 with the band. The compression formats listed below should be supported
@@ -55,7 +55,7 @@ pixel size, a transformation matrix, or a list of GCPs.
 If no georeferencing information is available in the TIFF file itself,
 GDAL will also check for, and use an ESRI :ref:`world
 file <raster.wld>` with the extension .tfw, .tifw/.tiffw or
-.wld, as well as a MapInfo .tab file.
+.wld, as well as a :ref:`MapInfo .tab file <raster.mirastertab>`.
 
 By default, information is fetched in following order (first listed is
 the highest priority): PAM (Persistent Auxiliary metadata) .aux.xml
@@ -148,7 +148,7 @@ suffix to the option name, but this is now considered a legacy behavior.
         is selected.
 
 -  .. oco:: COMPRESS
-      :choices: JPEG, LZW, PACKBITS, DEFLATE, CCITTRLE, CCITTFAX3, CCITTFAX4, LZMA, ZSTD, LERC, LERC_DEFLATE, LERC_ZSTD, WEBP, JXL, NONE
+      :choices: JPEG, LZW, PACKBITS, DEFLATE, CCITTRLE, CCITTFAX3, CCITTFAX4, LZMA, ZSTD, LERC, LERC_DEFLATE, LERC_ZSTD, WEBP, JXL, JPEG2000, NONE
 
       Set the compression to use. By default, ``NONE``, unless the dataset
       to update is a (Geo)TIFF file, in which case the compression method
@@ -168,9 +168,12 @@ suffix to the option name, but this is now considered a legacy behavior.
 
       * ``LERC_ZSTD`` is available when ``LERC`` and ``ZSTD`` are available.
 
-      * ``JXL`` is for JPEG-XL, and is only available when using internal libtiff and building GDAL against
-        https://github.com/libjxl/libjxl . Supported data types are ``Byte``,
-        ``UInt16`` and ``Float32`` only.
+      * ``JPEG2000`` (GDAL >= 3.14) is available in GDAL builds against openjpeg
+        when using internal libtiff, or libtiff with JPEG2000 support when using external libtiff.
+
+      * ``JXL`` is for JPEG-XL, and is available when using internal libtiff and building GDAL against
+        https://github.com/libjxl/libjxl, or libtiff with JXL support when using external libtiff.
+        Supported data types are ``Byte``, ``UInt16`` and ``Float32`` only.
 
 -  .. oco:: BLOCKSIZE
       :choices: <integer>
@@ -285,6 +288,15 @@ suffix to the option name, but this is now considered a legacy behavior.
       :since: 3.4.1
 
       Maximum error threshold on values for LERC/LERC_DEFLATE/LERC_ZSTD compression.
+
+-  .. oco:: JPEG2000_RATIO
+      :default: 0 (lossless)
+      :since: 3.14
+
+      JPEG2000 compression ratio, that is the factor such that
+      ``compressed_size`` = ``uncompressed_size`` / ratio.
+      0 for lossless, or greater than one for lossy compression.
+      Values of 5 to 10 are typical for lossy compression of aerial images.
 
 -  .. oco:: JXL_LOSSLESS
       :choices: YES, NO
@@ -513,7 +525,7 @@ In the case where :co:`SPARSE_OK` is **not** defined
 value is not set, or set to 0, in Create() and CreateCopy() mode, the
 driver will delay the allocation of 0-blocks until file closing, so as
 to be able to write them at the very end of the file, and in a way
-compatible of the filesystem sparse file mechanisms (to be distinguished
+compatible with the filesystem sparse file mechanisms (to be distinguished
 from the TIFF sparse file extension discussed earlier). That is that all
 the empty blocks will be seen as properly allocated from the TIFF point
 of view (corresponding strips/tiles will have valid offsets and byte
@@ -651,7 +663,7 @@ This driver supports the following creation options:
 -  .. co:: INTERLEAVE
       :choices: BAND, PIXEL
 
-      Set the interleaving to use
+      Set the interleaving to use. See :ref:`raster_data_model_interleave_mode` for more details.
 
       * ``PIXEL``: for each spatial block, one TIFF tile/strip gathering values for
         all bands is used . This matches the ``contiguous`` planar configuration in
@@ -1058,7 +1070,7 @@ This driver supports the following creation options:
       information. The STANDARD way (default choice) will use the general
       accepted formulations of GeoTIFF keys, including extensions of the
       values accepted for ProjectedCSTypeGeoKey to new EPSG codes. The
-      ESRI_PE flavor will write formulations that are (more) compatible of
+      ESRI_PE flavor will write formulations that are (more) compatible with
       ArcGIS. At the time of writing, the ESRI_PE choice has mostly an
       effect when writing the EPSG:3857 (Web Mercator) SRS. For other SRS,
       the standard way will be used, with the addition of a ESRI_PE WKT
@@ -1137,15 +1149,18 @@ if all the following conditions are met:
 The generation of a tiled JPEG-in-TIFF from the original JPEG image is possible.
 Explicit assignment of target SRS and bounds are also possible.
 
+Exact preservation of pixel values is guaranteed only if a single strip image is
+generated, or said otherwise, if the block height is the image height.
+
 So, the following commands will use the lossless copy method :
 
 ::
 
-    gdal_translate in.jpg out.tif -co COMPRESS=JPEG
+    gdal_translate in.jpg out.tif -co COMPRESS=JPEG -co BLOCKYSIZE=<image-height>
 
-    gdal_translate in.jpg out.tif -co COMPRESS=JPEG -co TILED=YES
+    gdal_translate in.jpg out.tif -co COMPRESS=JPEG -co TILED=YES       # some decompression differences possible
 
-    gdal_translate in.jpg out.tif -co COMPRESS=JPEG -a_srs EPSG:4326 -a_ullr -180 90 180 -90
+    gdal_translate in.jpg out.tif -co COMPRESS=JPEG -co BLOCKYSIZE=<image-height> -a_srs EPSG:4326 -a_ullr -180 90 180 -90
 
 
 whereas the following commands will *not* (and thus cause JPEG decompression and
@@ -1153,9 +1168,9 @@ compression):
 
 ::
 
-    gdal_translate in.jpg out.tif -co COMPRESS=JPEG -co JPEG_QUALITY=60
+    gdal_translate in.jpg out.tif -co COMPRESS=JPEG -co JPEG_QUALITY=60 -co BLOCKYSIZE=<image-height>
 
-    gdal_translate in.jpg out.tif -srcwin 0 0 500 500 -co COMPRESS=JPEG
+    gdal_translate in.jpg out.tif -srcwin 0 0 500 500 -co COMPRESS=JPEG -co BLOCKYSIZE=<image-height>
 
 
 Streaming operations
@@ -1366,7 +1381,7 @@ the default behavior of the GTiff driver.
       :default: TRUE
 
       Can be set to FALSE to avoid
-      all-in-one-strip files being presented as having.
+      all-in-one-strip files being presented as having a one-line block height.
 
 -  .. config:: GDAL_TIFF_OVR_BLOCKSIZE
 
@@ -1378,13 +1393,6 @@ the default behavior of the GTiff driver.
       have false easting/northing improperly set in meters when it ought to
       be in coordinate system linear units. (`Ticket
       #3901 <http://trac.osgeo.org/gdal/ticket/3901>`__).
-
--  .. config:: TAB_APPROX_GEOTRANSFORM
-      :choices: YES, NO
-      :default: NO
-
-      To decide if an approximate geotransform is acceptable when reading a .tab
-      file.
 
 -  .. config:: GTIFF_DIRECT_IO
       :choices: YES, NO

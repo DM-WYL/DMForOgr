@@ -118,19 +118,27 @@ def verify_geojson_copy(fname, fids, names):
     lyr = None
 
 
-def copy_shape_to_geojson(gjname, compress=None):
+def copy_shape_to_geojson(tmp_path, gjname, compress=None):
+
+    real_path = os.path.join(tmp_path, gjname + ".geojson")
 
     if compress is not None:
         if compress[0:5] == "/vsig":
-            dst_name = os.path.join("/vsigzip/", "tmp", gjname + ".geojson" + ".gz")
+            dst_name = "/vsigzip/" + os.path.join(tmp_path, gjname + ".geojson" + ".gz")
+            real_path += ".gz"
         elif compress[0:4] == "/vsiz":
-            dst_name = os.path.join("/vsizip/", "tmp", gjname + ".geojson" + ".zip")
+            dst_name = "/vsizip/" + os.path.join(tmp_path, gjname + ".geojson" + ".zip")
+            real_path += ".zip"
         elif compress == "/vsistdout/":
             dst_name = compress
         else:
             return False, None
     else:
-        dst_name = os.path.join("tmp", gjname + ".geojson")
+        dst_name = real_path
+
+    # Remove the file if it already exists
+    if os.path.exists(real_path):
+        os.unlink(real_path)
 
     ds = gdal.GetDriverByName("GeoJSON").Create(dst_name, 0, 0, 0, gdal.GDT_Unknown)
     if ds is None:
@@ -340,7 +348,7 @@ def test_ogr_geojson_8():
 # Test translation of data/gjpoint.shp to GeoJSON file
 
 
-def test_ogr_geojson_9():
+def test_ogr_geojson_9(tmp_path):
 
     tests = [
         ["gjpoint", [1], ["Point 1"]],
@@ -353,7 +361,7 @@ def test_ogr_geojson_9():
 
     for test in tests:
 
-        rc, dstname = copy_shape_to_geojson(test[0])
+        rc, dstname = copy_shape_to_geojson(tmp_path, test[0])
         try:
             assert rc, "Failed making copy of " + test[0] + ".shp"
 
@@ -367,7 +375,7 @@ def test_ogr_geojson_9():
 # Test translation of data/gjpoint.shp to GZip compressed GeoJSON file
 
 
-def test_ogr_geojson_10():
+def test_ogr_geojson_10(tmp_path):
 
     tests = [
         ["gjpoint", [1], ["Point 1"]],
@@ -380,7 +388,7 @@ def test_ogr_geojson_10():
 
     for test in tests:
 
-        rc, dstname = copy_shape_to_geojson(test[0], "/vsigzip/")
+        rc, dstname = copy_shape_to_geojson(tmp_path, test[0], "/vsigzip/")
         try:
             assert rc, "Failed making copy of " + test[0] + ".shp"
 
@@ -450,11 +458,11 @@ def test_ogr_geojson_12():
 # Test writing to stdout (#3381)
 
 
-def test_ogr_geojson_13():
+def test_ogr_geojson_13(tmp_path):
 
     test = ["gjpoint", [1], ["Point 1"]]
 
-    rc, _ = copy_shape_to_geojson(test[0], "/vsistdout/")
+    rc, _ = copy_shape_to_geojson(tmp_path, test[0], "/vsistdout/")
     assert rc, "Failed making copy of " + test[0] + ".shp"
 
 
@@ -991,7 +999,7 @@ def test_ogr_geojson_37(tmp_vsimem):
 def test_ogr_geojson_38(tmp_vsimem):
 
     # Test read support
-    ds = gdal.OpenEx("""{"type": "FeatureCollection", "features": [
+    ds = gdal.Open("""{"type": "FeatureCollection", "features": [
 { "type": "Feature", "properties": { "dt": "2014-11-20 12:34:56+0100", "dt2": "2014\\/11\\/20", "date":"2014\\/11\\/20", "time":"12:34:56", "no_dt": "2014-11-20 12:34:56+0100", "no_dt2": "2014-11-20 12:34:56+0100", "no_date": "2022/05/12 blah" }, "geometry": null },
 { "type": "Feature", "properties": { "dt": "2014\\/11\\/20", "dt2": "2014\\/11\\/20T12:34:56Z", "date":"2014-11-20", "time":"12:34:56", "no_dt": "foo", "no_dt2": 1 }, "geometry": null }
 ] }""")
@@ -1055,7 +1063,7 @@ def test_ogr_geojson_38(tmp_vsimem):
         in data
     ), data
 
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         """{"type": "FeatureCollection", "features": [
 { "type": "Feature", "properties": { "dt": "2014-11-20 12:34:56+0100", "dt2": "2014\\/11\\/20", "date":"2014\\/11\\/20", "time":"12:34:56", "no_dt": "2014-11-20 12:34:56+0100", "no_dt2": "2014-11-20 12:34:56+0100" }, "geometry": null }
 ] }""",
@@ -1260,7 +1268,7 @@ def test_ogr_geojson_39():
 
 def test_ogr_geojson_40():
 
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         """{
   "type": "FeatureCollection",
   "features" :
@@ -1374,17 +1382,20 @@ def test_ogr_geojson_44():
 # Test native data support
 
 
-def test_ogr_geojson_45(tmp_vsimem):
+@pytest.mark.parametrize(
+    "mediatype", ["application/geo+json", "application/vnd.geo+json"]
+)
+def test_ogr_geojson_45(tmp_vsimem, mediatype):
 
     # Test read support
     content = """{"type": "FeatureCollection", "foo": "bar", "bar": "baz",
     "features":[ { "type": "Feature", "foo": ["bar", "baz", 1.0, true, false,[],{}], "properties": { "myprop": "myvalue" }, "geometry": null } ]}"""
     for i in range(2):
         if i == 0:
-            ds = gdal.OpenEx(content, gdal.OF_VECTOR, open_options=["NATIVE_DATA=YES"])
+            ds = gdal.Open(content, gdal.OF_VECTOR, open_options=["NATIVE_DATA=YES"])
         else:
             gdal.FileFromMemBuffer(tmp_vsimem / "ogr_geojson_45.json", content)
-            ds = gdal.OpenEx(
+            ds = gdal.Open(
                 tmp_vsimem / "ogr_geojson_45.json",
                 gdal.OF_VECTOR,
                 open_options=["NATIVE_DATA=YES"],
@@ -1393,7 +1404,7 @@ def test_ogr_geojson_45(tmp_vsimem):
         native_data = lyr.GetMetadataItem("NATIVE_DATA", "NATIVE_DATA")
         assert native_data == '{ "foo": "bar", "bar": "baz" }'
         native_media_type = lyr.GetMetadataItem("NATIVE_MEDIA_TYPE", "NATIVE_DATA")
-        assert native_media_type == "application/vnd.geo+json"
+        assert native_media_type == "application/geo+json"
         f = lyr.GetNextFeature()
         native_data = f.GetNativeData()
         if i == 0:
@@ -1407,7 +1418,7 @@ def test_ogr_geojson_45(tmp_vsimem):
             ]
         assert native_data in expected
         native_media_type = f.GetNativeMediaType()
-        assert native_media_type == "application/vnd.geo+json"
+        assert native_media_type == "application/geo+json"
         ds = None
         if i == 1:
             gdal.Unlink(tmp_vsimem / "ogr_geojson_45.json")
@@ -1435,7 +1446,7 @@ def test_ogr_geojson_45(tmp_vsimem):
         '{ "type": "ignored", "bbox": "ignored", "properties" : "ignored", "foo_feature": "bar_feature", "geometry": %s }'
         % json_geom
     )
-    f.SetNativeMediaType("application/vnd.geo+json")
+    f.SetNativeMediaType(mediatype)
     with gdal.quiet_errors():  # will warn about "coordinates": [0,1,2, 3]
         f.SetGeometry(ogr.CreateGeometryFromJson(json_geom))
     lyr.CreateFeature(f)
@@ -1467,7 +1478,7 @@ def test_ogr_geojson_45(tmp_vsimem):
     )
 
     # Test native support with string id
-    src_ds = gdal.OpenEx(
+    src_ds = gdal.Open(
         """{
 "type": "FeatureCollection",
 "features": [
@@ -1495,7 +1506,7 @@ def test_ogr_geojson_45(tmp_vsimem):
     assert json.loads(got) == json.loads(expected)
 
     # Test native support with numeric id
-    src_ds = gdal.OpenEx(
+    src_ds = gdal.Open(
         """{
 "type": "FeatureCollection",
 "features": [
@@ -1793,7 +1804,7 @@ def test_ogr_geojson_49(tmp_vsimem):
     )
 
     # Test read support
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         tmp_vsimem / "ogr_geojson_49.json", open_options=["ARRAY_AS_STRING=YES"]
     )
     lyr = ds.GetLayer(0)
@@ -2095,7 +2106,7 @@ def test_ogr_geojson_55(tmp_vsimem):
     assert json.loads(got) == json.loads(expected)
 
     # Test foreign member
-    src_ds = gdal.OpenEx(
+    src_ds = gdal.Open(
         """{
 "type": "FeatureCollection",
 "coordinates": "should not be found in output",
@@ -2671,6 +2682,13 @@ def test_ogr_geojson_57(tmp_vsimem):
 { "type": "Feature", "properties": { }, "bbox": [ 135.0, 88.6984598, -135.0, 90.0 ], "geometry": { "type": "MultiPolygon", "coordinates": [ [ [ [ 135.0, 88.6984598 ], [ 180.0, 89.0796531 ], [ 180.0, 90.0 ], [ 135.0, 88.6984598 ] ] ], [ [ [ -135.0, 88.6984598 ], [ -180.0, 90.0 ], [ -180.0, 89.0796531 ], [ -135.0, 88.6984598 ] ] ] ] } }
 ]
 }"""
+    expected_geos_3_15 = """{
+  "type": "FeatureCollection",
+  "bbox": [ 135.0000000, 88.6984598, -135.0000000, 90.0000000 ],
+  "features": [
+  {"type":"Feature","properties":{},"bbox":[135.0,88.6984598,-135.0,90.0],"geometry":{"type":"MultiPolygon","coordinates":[[[[180.0,89.0796531],[180.0,90.0],[135.0,88.6984598],[180.0,89.0796531]]],[[[-135.0,88.6984598],[-180.0,90.0],[-180.0,89.0796531],[-135.0,88.6984598]]]]}}
+  ]
+  }"""
     if (
         ogr.GetGEOSVersionMajor() * 10000
         + ogr.GetGEOSVersionMinor() * 100
@@ -2681,6 +2699,7 @@ def test_ogr_geojson_57(tmp_vsimem):
             json.loads(got) == json.loads(expected)
             or json.loads(got) == json.loads(expected_geos_overlay_ng)
             or json.loads(got) == json.loads(expected_geos_3_9_1)
+            or json.loads(got) == json.loads(expected_geos_3_15)
         ), got
 
     # Polar case: EPSG:3031: WGS 84 / Antarctic Polar Stereographic
@@ -2885,7 +2904,7 @@ def test_ogr_geojson_59(tmp_vsimem):
 
 def test_ogr_geojson_60(tmp_vsimem):
 
-    ds = gdal.OpenEx("""{ "type": "FeatureCollection", "features": [
+    ds = gdal.Open("""{ "type": "FeatureCollection", "features": [
 { "type": "Feature", "properties" : { "foo" : "bar" } },
 { "type": "Feature", "properties" : { "foo": null } },
 { "type": "Feature", "properties" : {  } } ] }""")
@@ -2929,19 +2948,19 @@ def test_ogr_geojson_61(tmp_vsimem):
         """{ "type": "FeatureCollection", "features": [""",
     )
     with pytest.raises(Exception):
-        ds = gdal.OpenEx(tmp_vsimem / "ogr_geojson_61.json")
+        ds = gdal.Open(tmp_vsimem / "ogr_geojson_61.json")
     gdal.Unlink(tmp_vsimem / "ogr_geojson_61.json")
 
     # Invalid single geometry
     with pytest.raises(Exception):
-        ds = gdal.OpenEx("""{ "type": "Point", "x" : { "coordinates" : null } } """)
+        ds = gdal.Open("""{ "type": "Point", "x" : { "coordinates" : null } } """)
 
     # Empty property name
     gdal.FileFromMemBuffer(
         tmp_vsimem / "ogr_geojson_61.json",
         """{ "type": "FeatureCollection", "features": [ { "type": "Feature", "properties": {"": 1}, "geometry": null }] }""",
     )
-    ds = gdal.OpenEx(tmp_vsimem / "ogr_geojson_61.json")
+    ds = gdal.Open(tmp_vsimem / "ogr_geojson_61.json")
     lyr = ds.GetLayer(0)
     f = lyr.GetNextFeature()
     assert f.GetField("") == 1
@@ -2956,75 +2975,75 @@ def test_ogr_geojson_61(tmp_vsimem):
 def test_ogr_geojson_62():
 
     # crs type=name tests
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"name" }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"name", "properties":null }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"name", "properties":1 }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"name", "properties":{"name":null} }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"name", "properties":{"name":1} }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"name", "properties":{"name":"x"} }, "features":[] }"""
     )
 
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"name", "properties":{"name": "urn:ogc:def:crs:EPSG::32631"} }, "features":[] }"""
     )
     lyr = ds.GetLayer(0)
     srs = lyr.GetSpatialRef()
-    assert srs.GetAuthorityCode(None) == "32631"
+    assert srs.GetAuthorityCode() == "32631"
     assert srs.GetDataAxisToSRSAxisMapping() == [1, 2]
 
     # See https://github.com/OSGeo/gdal/issues/2035
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"name", "properties":{"name": "urn:ogc:def:crs:OGC:1.3:CRS84"} }, "features":[] }"""
     )
     lyr = ds.GetLayer(0)
     srs = lyr.GetSpatialRef()
-    assert srs.GetAuthorityCode(None) == "4326"
+    assert srs.GetAuthorityCode() == "4326"
     assert srs.GetDataAxisToSRSAxisMapping() == [2, 1]
 
     # crs type=EPSG (not even documented in GJ2008 spec!) tests. Just for coverage completeness
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"EPSG" }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"EPSG", "properties":null }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"EPSG", "properties":1 }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"EPSG", "properties":{"code":null} }, "features":[] }"""
     )
 
     with gdal.quiet_errors():
-        gdal.OpenEx(
+        gdal.Open(
             """{ "type": "FeatureCollection", "crs": { "type":"EPSG", "properties":{"code":1} }, "features":[] }"""
         )
 
     with gdal.quiet_errors():
-        gdal.OpenEx(
+        gdal.Open(
             """{ "type": "FeatureCollection", "crs": { "type":"EPSG", "properties":{"code":"x"} }, "features":[] }"""
         )
 
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"EPSG", "properties":{"code": 32631} }, "features":[] }"""
     )
     lyr = ds.GetLayer(0)
@@ -3032,60 +3051,60 @@ def test_ogr_geojson_62():
     assert srs.ExportToWkt().find("32631") >= 0
 
     # crs type=link tests
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"link" }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"link", "properties":null }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"link", "properties":1 }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"link", "properties":{"href":null} }, "features":[] }"""
     )
 
     with gdal.quiet_errors():
-        gdal.OpenEx(
+        gdal.Open(
             """{ "type": "FeatureCollection", "crs": { "type":"link", "properties":{"href":1} }, "features":[] }"""
         )
 
     with gdal.quiet_errors():
-        gdal.OpenEx(
+        gdal.Open(
             """{ "type": "FeatureCollection", "crs": { "type":"link", "properties":{"href": "1"} }, "features":[] }"""
         )
 
     # crs type=OGC (not even documented in GJ2008 spec!) tests. Just for coverage completeness
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"OGC" }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"OGC", "properties":null }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"OGC", "properties":1 }, "features":[] }"""
     )
 
-    gdal.OpenEx(
+    gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"OGC", "properties":{"urn":null} }, "features":[] }"""
     )
 
     with gdal.quiet_errors():
-        gdal.OpenEx(
+        gdal.Open(
             """{ "type": "FeatureCollection", "crs": { "type":"OGC", "properties":{"urn":1} }, "features":[] }"""
         )
 
     with gdal.quiet_errors():
-        gdal.OpenEx(
+        gdal.Open(
             """{ "type": "FeatureCollection", "crs": { "type":"OGC", "properties":{"urn":"x"} }, "features":[] }"""
         )
 
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         """{ "type": "FeatureCollection", "crs": { "type":"OGC", "properties":{"urn": "urn:ogc:def:crs:EPSG::32631"} }, "features":[] }"""
     )
     lyr = ds.GetLayer(0)
@@ -3235,14 +3254,14 @@ def test_ogr_geojson_id_field_and_id_type(tmp_vsimem):
     got = read_file(tmp_vsimem / "out.json")
     assert '"id":168,"properties":{"AREA":215229.266,"PRFEDEA":"35043411"}' in got
 
-    src_ds = gdal.OpenEx(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
+    src_ds = gdal.Open(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
     gdal.VectorTranslate(tmp_vsimem / "out2.json", src_ds, format="GeoJSON")
     src_ds = None
     got = read_file(tmp_vsimem / "out2.json")
     gdal.Unlink(tmp_vsimem / "out2.json")
     assert '"id":168,"properties":{"AREA":215229.266,"PRFEDEA":"35043411"}' in got
 
-    src_ds = gdal.OpenEx(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
+    src_ds = gdal.Open(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
     gdal.VectorTranslate(
         tmp_vsimem / "out2.json",
         src_ds,
@@ -3254,7 +3273,7 @@ def test_ogr_geojson_id_field_and_id_type(tmp_vsimem):
     gdal.Unlink(tmp_vsimem / "out2.json")
     assert '"id":"168","properties":{"AREA":215229.266,"PRFEDEA":"35043411"}' in got
 
-    src_ds = gdal.OpenEx(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
+    src_ds = gdal.Open(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
     gdal.VectorTranslate(
         tmp_vsimem / "out2.json",
         src_ds,
@@ -3278,14 +3297,14 @@ def test_ogr_geojson_id_field_and_id_type(tmp_vsimem):
     got = read_file(tmp_vsimem / "out.json")
     assert '"id":"168","properties":{"AREA":215229.266,"PRFEDEA":"35043411"}' in got
 
-    src_ds = gdal.OpenEx(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
+    src_ds = gdal.Open(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
     gdal.VectorTranslate(tmp_vsimem / "out2.json", src_ds, format="GeoJSON")
     src_ds = None
     got = read_file(tmp_vsimem / "out2.json")
     gdal.Unlink(tmp_vsimem / "out2.json")
     assert '"id":"168","properties":{"AREA":215229.266,"PRFEDEA":"35043411"}' in got
 
-    src_ds = gdal.OpenEx(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
+    src_ds = gdal.Open(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
     gdal.VectorTranslate(
         tmp_vsimem / "out2.json",
         src_ds,
@@ -3297,7 +3316,7 @@ def test_ogr_geojson_id_field_and_id_type(tmp_vsimem):
     gdal.Unlink(tmp_vsimem / "out2.json")
     assert '"id":"168","properties":{"AREA":215229.266,"PRFEDEA":"35043411"}' in got
 
-    src_ds = gdal.OpenEx(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
+    src_ds = gdal.Open(tmp_vsimem / "out.json", open_options=["NATIVE_DATA=YES"])
     gdal.VectorTranslate(
         tmp_vsimem / "out2.json",
         src_ds,
@@ -3757,7 +3776,7 @@ def test_ogr_geojson_update_in_loop(tmp_vsimem):
         tmpfilename,
         '{"type": "FeatureCollection", "name": "test", "features": [{ "type": "Feature", "properties": { "foo": 1 }, "geometry": null }, { "type": "Feature", "properties": { "foo": 2 }, "geometry": null }]}',
     )
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR | gdal.GA_Update)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR | gdal.GA_Update)
     layer = ds.GetLayer()
     fids = []
     for feature in layer:
@@ -3772,7 +3791,7 @@ def test_ogr_geojson_update_in_loop(tmp_vsimem):
         '{"type": "FeatureCollection", "name": "test", "features": [{ "type": "Feature", "id": 0, "properties": { "foo": 1 }, "geometry": null }, { "type": "Feature", "properties": { "foo": 2 }, "id": 1, "geometry": null }]}',
     )
 
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR | gdal.GA_Update)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR | gdal.GA_Update)
     layer = ds.GetLayer()
     fids = []
     for feature in layer:
@@ -3786,7 +3805,7 @@ def test_ogr_geojson_update_in_loop(tmp_vsimem):
         tmpfilename,
         '{"type": "FeatureCollection", "name": "test", "features": [{ "type": "Feature", "id": 1, "properties": { "foo": 1 }, "geometry": null }, { "type": "Feature", "properties": { "foo": 2 }, "id": 3, "geometry": null }]}',
     )
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR | gdal.GA_Update)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR | gdal.GA_Update)
     layer = ds.GetLayer()
     fids = []
     for feature in layer:
@@ -3806,7 +3825,7 @@ def test_ogr_geojson_starting_with_coordinates(tmp_vsimem):
     gdal.FileFromMemBuffer(
         tmpfilename, '{ "coordinates": [' + (" " * 10000) + '2,49], "type": "Point"}'
     )
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR)
     assert ds is not None
 
 
@@ -3823,7 +3842,7 @@ def test_ogr_geojson_starting_with_geometry_coordinates(tmp_vsimem):
         + (" " * 10000)
         + '2,49], "type": "Point"}, "type": "Feature", "properties": {} }',
     )
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR)
     assert ds is not None
 
 
@@ -3854,7 +3873,7 @@ def test_ogr_geojson_starting_with_geometry_type(tmp_vsimem, start, end):
         + end
         + ', "type":"Feature","properties":{}}',
     )
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR)
     assert ds is not None
 
 
@@ -4026,7 +4045,7 @@ def test_ogr_geojson_crs_4326(filename):
     ds = ogr.Open("data/geojson/" + filename)
     lyr = ds.GetLayer(0)
     srs = lyr.GetSpatialRef()
-    assert srs.GetAuthorityCode(None) == "4326"
+    assert srs.GetAuthorityCode() == "4326"
     assert srs.GetDataAxisToSRSAxisMapping() == [2, 1]
 
 
@@ -4039,7 +4058,7 @@ def test_ogr_geojson_crs_4979(filename):
     ds = ogr.Open("data/geojson/" + filename)
     lyr = ds.GetLayer(0)
     srs = lyr.GetSpatialRef()
-    assert srs.GetAuthorityCode(None) == "4979"
+    assert srs.GetAuthorityCode() == "4979"
     assert srs.GetDataAxisToSRSAxisMapping() == [2, 1, 3]
 
 
@@ -4132,6 +4151,42 @@ def test_ogr_geojson_read_from_http():
         assert ds is not None
         lyr = ds.GetLayer(0)
         assert lyr.GetFeatureCount() == 1
+    finally:
+        webserver.server_stop(webserver_process, webserver_port)
+
+
+###############################################################################
+# Test that the result of a successful HTTP retry is used
+
+
+@pytest.mark.require_curl()
+def test_ogr_geojson_http_retry():
+
+    import webserver
+
+    webserver_process, webserver_port = webserver.launch(
+        handler=webserver.DispatcherHttpHandler
+    )
+    if webserver_port == 0:
+        pytest.skip()
+
+    handler = webserver.SequentialHandler()
+    handler.add("GET", "/foo", 503)
+    handler.add(
+        "GET",
+        "/foo",
+        200,
+        {},
+        b'{"type":"Feature","geometry":{"type":"Point","coordinates":[2,49]},"properties":{}}',
+    )
+
+    try:
+        with webserver.install_http_handler(handler), gdal.config_options(
+            {"GDAL_HTTP_MAX_RETRY": "1", "GDAL_HTTP_RETRY_DELAY": "0.01"}
+        ), gdal.quiet_errors():
+            ds = ogr.Open("http://localhost:%d/foo" % webserver_port)
+        assert ds is not None
+        assert ds.GetLayer(0).GetFeatureCount() == 1
     finally:
         webserver.server_stop(webserver_process, webserver_port)
 
@@ -4441,7 +4496,7 @@ def test_ogr_geojson_mixed_type_promotion(tmp_vsimem, properties):
         json.dumps(jdata),
     )
 
-    ds = gdal.OpenEx(tmpfilename, gdal.OF_VECTOR)
+    ds = gdal.Open(tmpfilename, gdal.OF_VECTOR)
     assert ds is not None
 
     lyr = ds.GetLayer(0)
@@ -4498,7 +4553,7 @@ def test_ogr_geojson_field_types(tmp_vsimem):
         ]}
         """
 
-    srcds = gdal.OpenEx(
+    srcds = gdal.Open(
         test_data,
         gdal.OF_VECTOR,
         open_options=["NATIVE_DATA=TRUE"],
@@ -4566,7 +4621,8 @@ def test_ogr_geojson_write_geometry_validity_fixing_rfc7946(tmp_vsimem):
     lyr = ds.GetLayer(0)
     f = lyr.GetNextFeature()
     assert f.GetGeometryRef().IsValid()
-    assert "((6.3889058 51.3181847," in f.GetGeometryRef().ExportToWkt()
+    wkt = f.GetGeometryRef().ExportToWkt()
+    assert "((6.3889058 51.3181847," in wkt or "((6.3889005 51.3181831," in wkt
 
 
 ###############################################################################
@@ -4924,7 +4980,7 @@ def test_ogr_json_getextent3d(tmp_vsimem):
     )
 
     gdal.ErrorReset()
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         tmp_vsimem / "test.json",
         gdal.OF_VECTOR,
     )
@@ -4943,7 +4999,7 @@ def test_ogr_json_getextent3d(tmp_vsimem):
         jdata % ("Point", "[1, 1]", "Point", "[2, 2]"),
     )
 
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         tmp_vsimem / "test.json",
         gdal.OF_VECTOR,
     )
@@ -4991,7 +5047,7 @@ def test_ogr_json_getextent3d(tmp_vsimem):
         jdata % ("Point", "[1, 1, 1]", "Point", "[2, 2]"),
     )
 
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         tmp_vsimem / "test.json",
         gdal.OF_VECTOR,
     )
@@ -5011,7 +5067,7 @@ def test_ogr_json_getextent3d(tmp_vsimem):
         jdata % ("Point", "[1, 1, 1]", "LineString", "[[2, 2, 2], [3, 3, 3]]"),
     )
 
-    ds = gdal.OpenEx(tmp_vsimem / "test.json", gdal.OF_VECTOR)
+    ds = gdal.Open(tmp_vsimem / "test.json", gdal.OF_VECTOR)
 
     assert gdal.GetLastErrorMsg() == ""
 
@@ -5039,7 +5095,7 @@ def test_ogr_json_getextent3d(tmp_vsimem):
         }""",
     )
 
-    ds = gdal.OpenEx(tmp_vsimem / "test.json", gdal.OF_VECTOR)
+    ds = gdal.Open(tmp_vsimem / "test.json", gdal.OF_VECTOR)
 
     assert gdal.GetLastErrorMsg() == ""
 
@@ -5069,7 +5125,7 @@ def test_ogr_json_getextent3d(tmp_vsimem):
         }""",
     )
 
-    ds = gdal.OpenEx(tmp_vsimem / "test.json", gdal.OF_VECTOR)
+    ds = gdal.Open(tmp_vsimem / "test.json", gdal.OF_VECTOR)
 
     assert gdal.GetLastErrorMsg() == ""
 
@@ -5123,7 +5179,7 @@ def test_ogr_json_getextent3d(tmp_vsimem):
         }""",
     )
 
-    ds = gdal.OpenEx(tmp_vsimem / "test.json", gdal.OF_VECTOR)
+    ds = gdal.Open(tmp_vsimem / "test.json", gdal.OF_VECTOR)
 
     assert gdal.GetLastErrorMsg() == ""
 
@@ -5175,7 +5231,7 @@ def test_ogr_json_getextent3d(tmp_vsimem):
         }""",
     )
 
-    ds = gdal.OpenEx(tmp_vsimem / "test.json", gdal.OF_VECTOR)
+    ds = gdal.Open(tmp_vsimem / "test.json", gdal.OF_VECTOR)
 
     assert gdal.GetLastErrorMsg() == ""
 
@@ -5208,7 +5264,7 @@ def test_ogr_json_getextent3d(tmp_vsimem):
         """,
     )
 
-    ds = gdal.OpenEx(tmp_vsimem / "test.json", gdal.OF_VECTOR)
+    ds = gdal.Open(tmp_vsimem / "test.json", gdal.OF_VECTOR)
 
     assert gdal.GetLastErrorMsg() == ""
 
@@ -5330,7 +5386,7 @@ def test_ogr_geojson_geom_coord_precision_RFC7946(tmp_vsimem):
 
 def test_ogr_geojson_open_with_featureType_non_jsonfg():
 
-    ds = gdal.OpenEx("data/geojson/featuretype.json")
+    ds = gdal.Open("data/geojson/featuretype.json")
     assert ds.GetDriver().GetDescription() == "GeoJSON"
 
 
@@ -5340,14 +5396,14 @@ def test_ogr_geojson_open_with_featureType_non_jsonfg():
 
 def test_ogr_geojson_open_jsonfg_with_geojson():
 
-    ds = gdal.OpenEx("data/jsonfg/crs_none.json", allowed_drivers=["GeoJSON"])
+    ds = gdal.Open("data/jsonfg/crs_none.json", allowed_drivers=["GeoJSON"])
     assert ds.GetDriver().GetDescription() == "GeoJSON"
 
     if gdal.GetDriverByName("JSONFG"):
-        ds = gdal.OpenEx("data/jsonfg/crs_none.json")
+        ds = gdal.Open("data/jsonfg/crs_none.json")
         assert ds.GetDriver().GetDescription() == "JSONFG"
 
-        ds = gdal.OpenEx(
+        ds = gdal.Open(
             "data/jsonfg/crs_none.json", allowed_drivers=["GeoJSON", "JSONFG"]
         )
         assert ds.GetDriver().GetDescription() == "JSONFG"
@@ -5380,7 +5436,7 @@ def test_ogr_geojson_identify_jsonfg_with_geojson():
 
 def test_ogr_geojson_feature_with_type_Topology_property():
 
-    ds = gdal.OpenEx("data/geojson/feature_with_type_Topology_property.json")
+    ds = gdal.Open("data/geojson/feature_with_type_Topology_property.json")
     assert ds.GetDriver().GetDescription() == "GeoJSON"
 
 
@@ -5400,9 +5456,9 @@ def test_ogr_geojson_force_opening(tmp_vsimem):
         )
 
     with pytest.raises(Exception):
-        gdal.OpenEx(filename)
+        gdal.Open(filename)
 
-    ds = gdal.OpenEx(filename, allowed_drivers=["GeoJSON"])
+    ds = gdal.Open(filename, allowed_drivers=["GeoJSON"])
     assert ds.GetDriver().GetDescription() == "GeoJSON"
 
     drv = gdal.IdentifyDriverEx("http://example.com", allowed_drivers=["GeoJSON"])
@@ -5416,10 +5472,10 @@ def test_ogr_geojson_force_opening(tmp_vsimem):
 def test_ogr_geojson_force_opening_stacta():
 
     if gdal.GetDriverByName("STACTA"):
-        ds = gdal.OpenEx("../gdrivers/data/stacta/test.json")
+        ds = gdal.Open("../gdrivers/data/stacta/test.json")
         assert ds.GetDriver().GetDescription() == "STACTA"
 
-    ds = gdal.OpenEx("../gdrivers/data/stacta/test.json", allowed_drivers=["GeoJSON"])
+    ds = gdal.Open("../gdrivers/data/stacta/test.json", allowed_drivers=["GeoJSON"])
     assert ds.GetDriver().GetDescription() == "GeoJSON"
 
 
@@ -5608,7 +5664,7 @@ def test_ogr_geojson_schema_override(
         # Check error if expected_field_types is empty
         if not expected_field_types:
             with gdaltest.disable_exceptions():
-                ds = gdal.OpenEx(
+                ds = gdal.Open(
                     tmp_path / "test_point.json",
                     gdal.OF_VECTOR | gdal.OF_READONLY,
                     open_options=open_options,
@@ -5620,7 +5676,7 @@ def test_ogr_geojson_schema_override(
                 assert ds is None
         else:
 
-            ds = gdal.OpenEx(
+            ds = gdal.Open(
                 tmp_path / "test_point.json",
                 gdal.OF_VECTOR | gdal.OF_READONLY,
                 open_options=open_options,
@@ -5706,7 +5762,7 @@ def test_ogr_geojson_foreign_members(foreign_members_option):
     open_options = {}
     if foreign_members_option:
         open_options["FOREIGN_MEMBERS"] = foreign_members_option
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         "data/geojson/stac_item.json", gdal.OF_VECTOR, open_options=open_options
     )
     lyr = ds.GetLayer(0)

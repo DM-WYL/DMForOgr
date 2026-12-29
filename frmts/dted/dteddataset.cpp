@@ -54,6 +54,7 @@ class DTEDDataset final : public GDALPamDataset
 
     void SetFileName(const char *pszFilename);
 
+    static GDALPamDataset *OpenPAM(GDALOpenInfo *);
     static GDALDataset *Open(GDALOpenInfo *);
     static int Identify(GDALOpenInfo *);
 };
@@ -312,6 +313,11 @@ int DTEDDataset::Identify(GDALOpenInfo *poOpenInfo)
 /************************************************************************/
 
 GDALDataset *DTEDDataset::Open(GDALOpenInfo *poOpenInfo)
+{
+    return OpenPAM(poOpenInfo);
+}
+
+GDALPamDataset *DTEDDataset::OpenPAM(GDALOpenInfo *poOpenInfo)
 
 {
     if (!Identify(poOpenInfo) || poOpenInfo->fpL == nullptr)
@@ -332,7 +338,7 @@ GDALDataset *DTEDDataset::Open(GDALOpenInfo *poOpenInfo)
     /* -------------------------------------------------------------------- */
     /*      Create a corresponding GDALDataset.                             */
     /* -------------------------------------------------------------------- */
-    DTEDDataset *poDS = new DTEDDataset();
+    auto poDS = std::make_unique<DTEDDataset>();
     poDS->SetFileName(poOpenInfo->pszFilename);
 
     poDS->eAccess = poOpenInfo->eAccess;
@@ -346,7 +352,6 @@ GDALDataset *DTEDDataset::Open(GDALOpenInfo *poOpenInfo)
 
     if (!GDALCheckDatasetDimensions(poDS->nRasterXSize, poDS->nRasterYSize))
     {
-        delete poDS;
         return nullptr;
     }
 
@@ -355,7 +360,7 @@ GDALDataset *DTEDDataset::Open(GDALOpenInfo *poOpenInfo)
     /* -------------------------------------------------------------------- */
     poDS->nBands = 1;
     for (int i = 0; i < poDS->nBands; i++)
-        poDS->SetBand(i + 1, new DTEDRasterBand(poDS, i + 1));
+        poDS->SetBand(i + 1, new DTEDRasterBand(poDS.get(), i + 1));
 
     /* -------------------------------------------------------------------- */
     /*      Collect any metadata available.                                 */
@@ -485,7 +490,7 @@ GDALDataset *DTEDDataset::Open(GDALOpenInfo *poOpenInfo)
         if (bTryAux)
         {
             GDALDataset *poAuxDS = GDALFindAssociatedAuxFile(
-                poOpenInfo->pszFilename, GA_ReadOnly, poDS);
+                poOpenInfo->pszFilename, GA_ReadOnly, poDS.get());
             if (poAuxDS)
             {
                 const auto poSRS = poAuxDS->GetSpatialRef();
@@ -502,9 +507,9 @@ GDALDataset *DTEDDataset::Open(GDALOpenInfo *poOpenInfo)
     /* -------------------------------------------------------------------- */
     /*      Support overviews.                                              */
     /* -------------------------------------------------------------------- */
-    poDS->oOvManager.Initialize(poDS, poOpenInfo->pszFilename,
+    poDS->oOvManager.Initialize(poDS.get(), poOpenInfo->pszFilename,
                                 poOpenInfo->GetSiblingFiles());
-    return poDS;
+    return poDS.release();
 }
 
 /************************************************************************/
@@ -672,14 +677,14 @@ static GDALDataset *DTEDCreateCopy(const char *pszFilename,
     {
         CPLError(
             CE_Failure, CPLE_NotSupported,
-            "DTED driver does not support source dataset with zero band.\n");
+            "DTED driver does not support source datasets with zero bands.");
         return nullptr;
     }
 
     if (nBands != 1)
     {
         CPLError((bStrict) ? CE_Failure : CE_Warning, CPLE_NotSupported,
-                 "DTED driver only uses the first band of the dataset.\n");
+                 "DTED driver only uses the first band of the dataset.");
         if (bStrict)
             return nullptr;
     }
@@ -966,7 +971,8 @@ static GDALDataset *DTEDCreateCopy(const char *pszFilename,
     /* -------------------------------------------------------------------- */
     /*      Reopen and copy missing information into a PAM file.            */
     /* -------------------------------------------------------------------- */
-    GDALPamDataset *poDS = (GDALPamDataset *)GDALOpen(pszFilename, GA_ReadOnly);
+    GDALOpenInfo oOpenInfo(pszFilename, GA_ReadOnly);
+    GDALPamDataset *poDS = DTEDDataset::OpenPAM(&oOpenInfo);
 
     if (poDS)
         poDS->CloneInfo(poSrcDS, GCIF_PAM_DEFAULT);

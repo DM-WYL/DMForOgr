@@ -247,6 +247,14 @@ AS float))) FROM test GROUP BY way_id"* will return :
      way_id (String) = 2
      LINESTRING (-2 49,-3 50)
 
+In fact we can get the same output with simply:
+
+::
+
+    ogrinfo -sql "SELECT MakeLine(geometry) FROM test GROUP BY way_id" \
+    -oo X_POSSIBLE_NAMES=x -oo Y_POSSIBLE_NAMES=y -dialect SQLite test.csv
+
+
 VSI Virtual File System API support
 -----------------------------------
 
@@ -259,7 +267,7 @@ Writing to /dev/stdout or /vsistdout/ is also supported.
 
 Reading from /vsistdin/ is supported using the ``CSV:/vsistdin/`` connection
 string and provided that none of the open options whose name starts with ``AUTODETECT_``
-is used.
+is used. The layer name in this case is "layer".
 
 Open options
 ------------
@@ -300,7 +308,7 @@ The following open options are supported:
       original columns where the guessing is active, and the guessed type
       is different from string. The name of the original columns will be
       suffixed with "_original". This flag should be used only when
-      ..oo::`AUTODETECT_TYPE=YES`.
+      :oo:`AUTODETECT_TYPE=YES`.
 
 -  .. oo:: AUTODETECT_WIDTH
       :choices: YES, NO, STRING_ONLY
@@ -448,7 +456,8 @@ The following layer creation options are supported:
       value of **CRLF** (DOS format) or **LF** (Unix format).
 
 -  .. lco:: GEOMETRY
-      :choices: AS_WKT, AS_XYZ, AS_XY, AS_YZ
+      :choices: AS_WKT, AS_XYZ, AS_XY, AS_YX, NONE
+      :default: NONE
 
       By default, the geometry of
       a feature written to a .csv file is discarded. It is possible to
@@ -538,14 +547,14 @@ Examples
 
    .. code-block:: bash
 
-      ogr2ogr -f CSV output.csv input.shp -lco GEOMETRY=AS_XYZ
+      ogr2ogr output.csv input.shp -lco GEOMETRY=AS_XYZ
 
 .. example::
    :title: Converting a shapefile to `.csv` with file with geometry field formatted as GeoJSON
 
    .. code-block:: bash
 
-      ogr2ogr -f CSV output.csv input.shp -dialect sqlite -sql \
+      ogr2ogr output.csv input.shp -dialect sqlite -sql \
           "select AsGeoJSON(geometry) AS geom, * from input"
 
 .. example::
@@ -556,7 +565,7 @@ Examples
    .. code-block:: bash
 
      ogr2ogr \
-       -f GPKG output.gpkg \
+       output.gpkg \
        input.csv \
        -oo X_POSSIBLE_NAMES=longitude \
        -oo Y_POSSIBLE_NAMES=latitude \

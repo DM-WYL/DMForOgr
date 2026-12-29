@@ -40,13 +40,11 @@ GDALRasterUpdateAlgorithm::GDALRasterUpdateAlgorithm(bool standaloneStep)
                                       ConstructorOptions()
                                           .SetStandaloneStep(standaloneStep)
                                           .SetInputDatasetMaxCount(1)
-                                          .SetAddDefaultArguments(false)
-                                          .SetInputDatasetAlias("dataset"))
+                                          .SetAddDefaultArguments(false))
 {
-    AddProgressArg();
-
     if (standaloneStep)
     {
+        AddProgressArg();
         AddRasterInputArgs(/* openForMixedRasterVector = */ false,
                            /* hiddenForCLI = */ false);
     }
@@ -133,7 +131,7 @@ bool GDALRasterUpdateAlgorithm::RunStep(GDALPipelineStepRunContext &stepCtxt)
     if (std::isfinite(m_errorThreshold))
     {
         aosOptions.AddString("-et");
-        aosOptions.AddString(CPLSPrintf("%.17g", m_errorThreshold));
+        aosOptions.AddString(m_errorThreshold);
     }
 
     if (poClipGeom)

@@ -62,8 +62,6 @@ OGROCITableLayer::OGROCITableLayer(OGROCIDataSource *poDSIn,
         nSRID = LookupTableSRID();
 
     poSRS = poDSIn->FetchSRS(nSRID);
-    if (poSRS != nullptr)
-        poSRS->Reference();
 
     hOrdVARRAY = nullptr;
     hElemInfoVARRAY = nullptr;
@@ -122,9 +120,6 @@ OGROCITableLayer::~OGROCITableLayer()
 
     CPLFree(pszQuery);
     CPLFree(pszWHERE);
-
-    if (poSRS != nullptr && poSRS->Dereference() == 0)
-        delete poSRS;
 }
 
 /************************************************************************/
@@ -181,7 +176,7 @@ OGRFeatureDefn *OGROCITableLayer::ReadTableDefinition(const char *pszTable)
                              OCI_OTYPE_NAME, OCI_DEFAULT, OCI_PTYPE_TABLE,
                              poSession->hDescribe);
 
-    if (poSession->Failed(nStatus, "OCIDescribeAny"))
+    if (nStatus != OCI_SUCCESS && nStatus != OCI_SUCCESS_WITH_INFO)
     {
         CPLErrorReset();
 
@@ -193,7 +188,7 @@ OGRFeatureDefn *OGROCITableLayer::ReadTableDefinition(const char *pszTable)
                                  OCI_OTYPE_NAME, OCI_DEFAULT, OCI_PTYPE_VIEW,
                                  poSession->hDescribe);
 
-        if (poSession->Failed(nStatus, "OCIDescribeAny"))
+        if (nStatus != OCI_SUCCESS && nStatus != OCI_SUCCESS_WITH_INFO)
         {
             CPLErrorReset();
 
@@ -205,7 +200,7 @@ OGRFeatureDefn *OGROCITableLayer::ReadTableDefinition(const char *pszTable)
                 static_cast<ub4>(osQuotedTableName.length()), OCI_OTYPE_NAME,
                 OCI_DEFAULT, OCI_PTYPE_TABLE, poSession->hDescribe);
 
-            if (poSession->Failed(nStatus, "OCIDescribeAny"))
+            if (nStatus != OCI_SUCCESS && nStatus != OCI_SUCCESS_WITH_INFO)
             {
                 CPLErrorReset();
 
@@ -680,7 +675,7 @@ OGRFeature *OGROCITableLayer::GetFeature(GIntBig nFeatureId)
     poFeature = GetNextRawFeature();
 
     if (poFeature != nullptr && poFeature->GetGeometryRef() != nullptr)
-        poFeature->GetGeometryRef()->assignSpatialReference(poSRS);
+        poFeature->GetGeometryRef()->assignSpatialReference(poSRS.get());
 
     /* -------------------------------------------------------------------- */
     /*      Cleanup the statement.                                          */
@@ -735,7 +730,8 @@ OGRFeature *OGROCITableLayer::GetNextFeature()
         {
             nHits++;
             if (poFeature->GetGeometryRef() != nullptr)
-                poFeature->GetGeometryRef()->assignSpatialReference(poSRS);
+                poFeature->GetGeometryRef()->assignSpatialReference(
+                    poSRS.get());
             return poFeature;
         }
 
@@ -959,12 +955,7 @@ OGRErr OGROCITableLayer::ICreateFeature(OGRFeature *poFeature)
     /*      Get the first id value from open options                        */
     /* -------------------------------------------------------------------- */
 
-    this->nFirstId = -1;
-
-    if (CSLFetchNameValue(papszOptions, "FIRST_ID") != nullptr)
-    {
-        this->nFirstId = atoi(CSLFetchNameValue(papszOptions, "FIRST_ID"));
-    }
+    this->nFirstId = atoi(CSLFetchNameValueDef(papszOptions, "FIRST_ID", "-1"));
 
     /* -------------------------------------------------------------------- */
     /*      Get the multi load count value from open options                */
@@ -974,10 +965,10 @@ OGRErr OGROCITableLayer::ICreateFeature(OGRFeature *poFeature)
 
     this->nMultiLoadCount = 100;
 
-    if (CSLFetchNameValue(papszOptions, "MULTI_LOAD_COUNT") != nullptr)
+    if (const char *pszMultiLoadCount =
+            CSLFetchNameValue(papszOptions, "MULTI_LOAD_COUNT"))
     {
-        this->nMultiLoadCount =
-            atoi(CSLFetchNameValue(papszOptions, "MULTI_LOAD_COUNT"));
+        this->nMultiLoadCount = atoi(pszMultiLoadCount);
         this->bMultiLoad = true;  // overwrites MULTI_LOAD=NO
     }
 
@@ -1458,7 +1449,7 @@ OGRErr OGROCITableLayer::IGetExtent(int iGeomField, OGREnvelope *psExtent,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGROCITableLayer::TestCapability(const char *pszCap) const
+bool OGROCITableLayer::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, OLCSequentialWrite) || EQUAL(pszCap, OLCRandomWrite))
@@ -2304,8 +2295,7 @@ void OGROCITableLayer::CreateSpatialIndex()
             sIndexCmd.Append(" PARAMETERS( '");
             if (!osParams.empty())
                 sIndexCmd.Append(osParams.c_str());
-            if (bAddLayerGType &&
-                osParams.ifind("LAYER_GTYPE") == std::string::npos)
+            if (bAddLayerGType && !cpl::contains_ci(osParams, "LAYER_GTYPE"))
             {
                 if (!osParams.empty())
                     sIndexCmd.Append(", ");

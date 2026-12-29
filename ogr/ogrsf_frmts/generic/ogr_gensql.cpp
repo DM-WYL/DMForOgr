@@ -225,7 +225,7 @@ OGRGenSQLResultsLayer::OGRGenSQLResultsLayer(
             if (psColDef->table_name[0])
             {
                 osName = psColDef->table_name;
-                osName += ".";
+                osName += '.';
             }
             osName += psColDef->field_name;
 
@@ -735,7 +735,7 @@ GIntBig OGRGenSQLResultsLayer::GetFeatureCount(int bForce)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRGenSQLResultsLayer::TestCapability(const char *pszCap) const
+bool OGRGenSQLResultsLayer::TestCapability(const char *pszCap) const
 
 {
     const swq_select *psSelectInfo = m_pSelectInfo.get();
@@ -1230,11 +1230,11 @@ bool OGRGenSQLResultsLayer::PrepareSummary() const
 typedef std::vector<std::unique_ptr<OGRFeature>> VectorOfUniquePtrFeature;
 
 static swq_expr_node *OGRMultiFeatureFetcher(swq_expr_node *op,
-                                             void *pFeatureList)
+                                             const void *pFeatureList)
 
 {
-    auto &apoFeatures =
-        *(static_cast<VectorOfUniquePtrFeature *>(pFeatureList));
+    const auto &apoFeatures =
+        *(static_cast<const VectorOfUniquePtrFeature *>(pFeatureList));
     swq_expr_node *poRetNode = nullptr;
 
     CPLAssert(op->eNodeType == SNT_COLUMN);
@@ -1251,7 +1251,7 @@ static swq_expr_node *OGRMultiFeatureFetcher(swq_expr_node *op,
         return nullptr;
     }
 
-    OGRFeature *poFeature = apoFeatures[op->table_index].get();
+    const OGRFeature *poFeature = apoFeatures[op->table_index].get();
 
     /* -------------------------------------------------------------------- */
     /*      Fetch the value.                                                */
@@ -1383,7 +1383,7 @@ static CPLString GetFilterForJoin(swq_expr_node *poExpr, OGRFeature *poSrcFeat,
                             -1, CPLES_SQL);
                         osRes = "'";
                         osRes += pszEscaped;
-                        osRes += "'";
+                        osRes += '\'';
                         CPLFree(pszEscaped);
                         break;
                     }
@@ -1420,7 +1420,7 @@ static CPLString GetFilterForJoin(swq_expr_node *poExpr, OGRFeature *poSrcFeat,
                             CPLES_SQL);
                         osRet = "'";
                         osRet += pszEscaped;
-                        osRet += "'";
+                        osRet += '\'';
                         CPLFree(pszEscaped);
                         break;
                     }

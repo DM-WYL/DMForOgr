@@ -339,7 +339,7 @@ retry:
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_WRITEFUNCTION,
                                VSICurlHandleWriteFunc);
 
-    VSICURLMultiPerform(m_poFS->GetCurlMultiHandleFor(m_osURL), hCurlHandle);
+    m_poFS->Perform(hCurlHandle);
 
     curl_slist_free_all(headers);
 
@@ -416,7 +416,7 @@ bool VSIWebHDFSWriteHandle::Append()
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_WRITEFUNCTION,
                                VSICurlHandleWriteFunc);
 
-    VSICURLMultiPerform(m_poFS->GetCurlMultiHandleFor(m_osURL), hCurlHandle);
+    m_poFS->Perform(hCurlHandle);
 
     curl_slist_free_all(headers);
 
@@ -475,7 +475,7 @@ bool VSIWebHDFSWriteHandle::Append()
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_WRITEFUNCTION,
                                VSICurlHandleWriteFunc);
 
-    VSICURLMultiPerform(m_poFS->GetCurlMultiHandleFor(m_osURL), hCurlHandle);
+    m_poFS->Perform(hCurlHandle);
 
     curl_slist_free_all(headers);
 
@@ -579,8 +579,6 @@ char **VSIWebHDFSFSHandler::GetFileList(const char *pszDirname,
     if (!osBaseURL.empty() && osBaseURL.back() != '/')
         osBaseURL += '/';
 
-    CURLM *hCurlMultiHandle = GetCurlMultiHandleFor(osBaseURL);
-
     std::string osUsernameParam =
         VSIGetPathSpecificOption(pszDirname, "WEBHDFS_USERNAME", "");
     if (!osUsernameParam.empty())
@@ -596,7 +594,7 @@ char **VSIWebHDFSFSHandler::GetFileList(const char *pszDirname,
     CURL *hCurlHandle = curl_easy_init();
 
     struct curl_slist *headers =
-        VSICurlSetOptions(hCurlHandle, osURL.c_str(), aosHTTPOptions.List());
+        SetOptions(hCurlHandle, osURL.c_str(), aosHTTPOptions.List());
 
     WriteFuncStruct sWriteFuncData;
     VSICURLInitWriteFuncStruct(&sWriteFuncData, nullptr, nullptr, nullptr);
@@ -606,7 +604,7 @@ char **VSIWebHDFSFSHandler::GetFileList(const char *pszDirname,
 
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_HTTPHEADER, headers);
 
-    VSICURLMultiPerform(hCurlMultiHandle, hCurlHandle);
+    Perform(hCurlHandle);
 
     VSICURLResetHeaderAndWriterFunctions(hCurlHandle);
 
@@ -691,8 +689,6 @@ int VSIWebHDFSFSHandler::Unlink(const char *pszFilename)
 
     std::string osBaseURL = GetURLFromFilename(pszFilename);
 
-    CURLM *hCurlMultiHandle = GetCurlMultiHandleFor(osBaseURL);
-
     std::string osUsernameParam =
         VSIGetPathSpecificOption(pszFilename, "WEBHDFS_USERNAME", "");
     if (!osUsernameParam.empty())
@@ -710,7 +706,7 @@ int VSIWebHDFSFSHandler::Unlink(const char *pszFilename)
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_CUSTOMREQUEST, "DELETE");
 
     struct curl_slist *headers =
-        VSICurlSetOptions(hCurlHandle, osURL.c_str(), aosHTTPOptions.List());
+        SetOptions(hCurlHandle, osURL.c_str(), aosHTTPOptions.List());
 
     WriteFuncStruct sWriteFuncData;
     VSICURLInitWriteFuncStruct(&sWriteFuncData, nullptr, nullptr, nullptr);
@@ -720,7 +716,7 @@ int VSIWebHDFSFSHandler::Unlink(const char *pszFilename)
 
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_HTTPHEADER, headers);
 
-    VSICURLMultiPerform(hCurlMultiHandle, hCurlHandle);
+    Perform(hCurlHandle);
 
     VSICURLResetHeaderAndWriterFunctions(hCurlHandle);
 
@@ -807,10 +803,7 @@ int VSIWebHDFSFSHandler::Mkdir(const char *pszDirname, long nMode)
     NetworkStatisticsFileSystem oContextFS(GetFSPrefix().c_str());
     NetworkStatisticsAction oContextAction("Mkdir");
 
-    std::string osBaseURL =
-        GetURLFromFilename(osDirnameWithoutEndSlash.c_str());
-
-    CURLM *hCurlMultiHandle = GetCurlMultiHandleFor(osBaseURL);
+    std::string osBaseURL = GetURLFromFilename(osDirnameWithoutEndSlash);
 
     std::string osUsernameParam =
         VSIGetPathSpecificOption(pszDirname, "WEBHDFS_USERNAME", "");
@@ -834,7 +827,7 @@ int VSIWebHDFSFSHandler::Mkdir(const char *pszDirname, long nMode)
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_CUSTOMREQUEST, "PUT");
 
     struct curl_slist *headers =
-        VSICurlSetOptions(hCurlHandle, osURL.c_str(), aosHTTPOptions.List());
+        SetOptions(hCurlHandle, osURL.c_str(), aosHTTPOptions.List());
 
     WriteFuncStruct sWriteFuncData;
     VSICURLInitWriteFuncStruct(&sWriteFuncData, nullptr, nullptr, nullptr);
@@ -844,7 +837,7 @@ int VSIWebHDFSFSHandler::Mkdir(const char *pszDirname, long nMode)
 
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_HTTPHEADER, headers);
 
-    VSICURLMultiPerform(hCurlMultiHandle, hCurlHandle);
+    Perform(hCurlHandle);
 
     VSICURLResetHeaderAndWriterFunctions(hCurlHandle);
 
@@ -875,9 +868,8 @@ int VSIWebHDFSFSHandler::Mkdir(const char *pszDirname, long nMode)
         cachedFileProp.eExists = EXIST_YES;
         cachedFileProp.bIsDirectory = true;
         cachedFileProp.bHasComputedFileSize = true;
-        SetCachedFileProp(
-            GetURLFromFilename(osDirnameWithoutEndSlash.c_str()).c_str(),
-            cachedFileProp);
+        SetCachedFileProp(GetURLFromFilename(osDirnameWithoutEndSlash).c_str(),
+                          cachedFileProp);
 
         RegisterEmptyDir(osDirnameWithoutEndSlash);
     }
@@ -928,8 +920,6 @@ vsi_l_offset VSIWebHDFSHandle::GetFileSize(bool bSetError)
 
     oFileProp.bHasComputedFileSize = true;
 
-    CURLM *hCurlMultiHandle = poFS->GetCurlMultiHandleFor(m_pszURL);
-
     std::string osURL(m_pszURL);
 
     if (osURL.size() > strlen("/webhdfs/v1") &&
@@ -937,7 +927,7 @@ vsi_l_offset VSIWebHDFSHandle::GetFileSize(bool bSetError)
         std::count(osURL.begin(), osURL.end(), '/') == 4)
     {
         // If this is the root directory, add a trailing slash
-        osURL += "/";
+        osURL += '/';
     }
 
     osURL += "?op=GETFILESTATUS" + m_osUsernameParam + m_osDelegationParam;
@@ -945,7 +935,7 @@ vsi_l_offset VSIWebHDFSHandle::GetFileSize(bool bSetError)
     CURL *hCurlHandle = curl_easy_init();
 
     struct curl_slist *headers =
-        VSICurlSetOptions(hCurlHandle, osURL.c_str(), m_aosHTTPOptions.List());
+        poFS->SetOptions(hCurlHandle, osURL.c_str(), m_aosHTTPOptions.List());
 
     WriteFuncStruct sWriteFuncData;
     VSICURLInitWriteFuncStruct(&sWriteFuncData, nullptr, nullptr, nullptr);
@@ -959,7 +949,7 @@ vsi_l_offset VSIWebHDFSHandle::GetFileSize(bool bSetError)
     szCurlErrBuf[0] = '\0';
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_ERRORBUFFER, szCurlErrBuf);
 
-    VSICURLMultiPerform(hCurlMultiHandle, hCurlHandle);
+    poFS->Perform(hCurlHandle);
 
     VSICURLResetHeaderAndWriterFunctions(hCurlHandle);
 
@@ -1042,8 +1032,6 @@ std::string VSIWebHDFSHandle::DownloadRegion(const vsi_l_offset startOffset,
     NetworkStatisticsFile oContextFile(m_osFilename.c_str());
     NetworkStatisticsAction oContextAction("Read");
 
-    CURLM *hCurlMultiHandle = poFS->GetCurlMultiHandleFor(m_pszURL);
-
     std::string osURL(m_pszURL);
 
     WriteFuncStruct sWriteFuncData;
@@ -1072,7 +1060,7 @@ retry:
     }
 
     struct curl_slist *headers =
-        VSICurlSetOptions(hCurlHandle, osURL.c_str(), m_aosHTTPOptions.List());
+        poFS->SetOptions(hCurlHandle, osURL.c_str(), m_aosHTTPOptions.List());
 
     if (!m_osDataNodeHost.empty())
     {
@@ -1088,7 +1076,7 @@ retry:
 
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_HTTPHEADER, headers);
 
-    VSICURLMultiPerform(hCurlMultiHandle, hCurlHandle);
+    poFS->Perform(hCurlHandle);
 
     VSICURLResetHeaderAndWriterFunctions(hCurlHandle);
 

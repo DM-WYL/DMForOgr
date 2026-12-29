@@ -220,7 +220,7 @@ def test_mem_md_array_single_dim():
     assert myarray.Write([1, 1 << 31]) == gdal.CE_None
     assert struct.unpack("B" * 2, myarray.Read()) == (1, 255)
 
-    # Test writing a array
+    # Test writing an array
     for typecode, in_ar, out_tuple in [
         ("B", [1, 2], (1, 2)),
         ("b", [-128, 127], (0, 127)),
@@ -1007,6 +1007,7 @@ def test_mem_md_array_slice():
         assert not ar.GetView("[1:2:3:4]")
         assert not ar.GetView("[...,...]")
         assert not ar.GetView("[...,0,...]")
+        assert not ar.GetView("[...,1,1,1,1]")
         assert not ar.GetView("[-3]")
         assert not ar.GetView("[2]")
         assert not ar.GetView("[::0]")
@@ -1095,6 +1096,18 @@ def test_mem_md_array_slice():
     sliced_ar = ar[1, ..., 2]
     assert sliced_ar.GetDimensionCount() == ar.GetDimensionCount() - 2
     assert sliced_ar.Read() == ar.Read(array_start_idx=[1, 0, 2], count=[1, 3, 1])
+
+    sliced_ar = ar.GetView("[...,newaxis]")
+    assert [dim.GetSize() for dim in sliced_ar.GetDimensions()] == [2, 3, 4, 1]
+    assert sliced_ar.Read() == ar.Read()
+
+    sliced_ar = ar.GetView("[newaxis,...,1]")
+    assert [dim.GetSize() for dim in sliced_ar.GetDimensions()] == [1, 2, 3]
+    assert sliced_ar.Read() == ar.Read(array_start_idx=[0, 0, 1], count=[2, 3, 1])
+
+    sliced_ar = ar.GetView("[newaxis,1,2,...,3]")
+    assert sliced_ar.GetDimensionCount() == 1
+    assert sliced_ar.Read() == ar.Read(array_start_idx=[1, 2, 3], count=[1, 1, 1])
 
     sliced_ar = ar.GetView("[:]")
     assert sliced_ar.GetDimensionCount() == ar.GetDimensionCount()
@@ -1192,6 +1205,7 @@ def test_mem_md_band_as_mdarray():
         band.WriteRaster(0, 0, 10, 5, struct.pack("H", 1), 1, 1)
         band.WriteRaster(0, 1, 1, 1, struct.pack("H", 2))
         band.WriteRaster(1, 0, 1, 1, struct.pack("H", 3))
+        band.WriteRaster(1, 2, 1, 1, struct.pack("H", 4))
         return (band.AsMDArray(), band.ReadRaster())
 
     ar, expected_data = get_array()
@@ -1242,6 +1256,18 @@ def test_mem_md_band_as_mdarray():
             array_start_idx=[1, 1], count=[2, 2], array_step=[-1, -1]
         ),
     ) == (1, 3, 2, 1)
+    assert struct.unpack("H" * 10, ar[1::2, 1::2].Read()) == (
+        4,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+    )
     assert ar.Write(expected_data) == gdal.CE_None
     assert ar.Read() == expected_data
     assert ar.GetUnit() == "foo"
@@ -1482,7 +1508,7 @@ def test_mem_md_array_transpose():
         assert not ar.Transpose([0, 1, -1])  # missing axis
         assert not ar.Transpose([0, 1, 1])  # repeated axis
 
-    # Idendity
+    # Identity
     transposed = ar.Transpose([0, 1, 2])
     assert transposed.GetDimensionCount() == 3
     dims = transposed.GetDimensions()
@@ -1515,7 +1541,7 @@ def test_mem_md_array_transpose():
     assert transposed.GetNoDataValueAsRaw() == ar.GetNoDataValueAsRaw()
     assert transposed.GetSpatialRef().IsSame(ar.GetSpatialRef())
 
-    # Idendity with one extra axis
+    # Identity with one extra axis
     transposed = ar.Transpose([0, 1, -1, 2])
     assert transposed.GetDimensionCount() == 4
     dims = transposed.GetDimensions()
@@ -2538,7 +2564,7 @@ def test_mem_md_resize_dim_wrong_too_big_allocation_before_malloc():
         assert v.Resize([1 << 63]) == gdal.CE_Failure
 
 
-@pytest.mark.skipif(sys.maxsize < 2**32, reason="only on 64bit")
+@pytest.mark.require_64bit()
 def test_mem_md_resize_dim_wrong_too_big_allocation_at_malloc():
 
     drv = gdal.GetDriverByName("MEM")

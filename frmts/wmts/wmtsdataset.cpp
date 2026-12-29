@@ -337,8 +337,8 @@ const char *WMTSBand::GetMetadataItem(const char *pszName,
     /*      LocationInfo handling.                                          */
     /* ==================================================================== */
     if (pszDomain != nullptr && EQUAL(pszDomain, "LocationInfo") &&
-        pszName != nullptr && STARTS_WITH_CI(pszName, "Pixel_") &&
-        !poGDS->oTMS.aoTM.empty() && !poGDS->osURLFeatureInfoTemplate.empty())
+        STARTS_WITH_CI(pszName, "Pixel_") && !poGDS->oTMS.aoTM.empty() &&
+        !poGDS->osURLFeatureInfoTemplate.empty())
     {
         int iPixel, iLine;
 
@@ -527,7 +527,7 @@ static CPLString WMTSEscapeXML(const char *pszUnescapedXML)
 const char *WMTSDataset::GetMetadataItem(const char *pszName,
                                          const char *pszDomain)
 {
-    if (pszName != nullptr && EQUAL(pszName, "XML") && pszDomain != nullptr &&
+    if (EQUAL(pszName, "XML") && pszDomain != nullptr &&
         EQUAL(pszDomain, "WMTS"))
     {
         return osXML.c_str();
@@ -545,9 +545,9 @@ static CPLString QuoteIfNecessary(const char *pszVal)
     if (strchr(pszVal, ' ') || strchr(pszVal, ',') || strchr(pszVal, '='))
     {
         CPLString osVal;
-        osVal += "\"";
+        osVal += '\"';
         osVal += pszVal;
-        osVal += "\"";
+        osVal += '\"';
         return osVal;
     }
     else
@@ -602,7 +602,7 @@ int WMTSDataset::ReadTMS(CPLXMLNode *psContents, const CPLString &osIdentifier,
             strcmp(psIter->pszValue, "TileMatrixSet") != 0)
             continue;
         const char *pszIdentifier = CPLGetXMLValue(psIter, "Identifier", "");
-        if (!EQUAL(osIdentifier, pszIdentifier))
+        if (!cpl::equals_ci(osIdentifier, pszIdentifier))
             continue;
         const char *pszSupportedCRS =
             CPLGetXMLValue(psIter, "SupportedCRS", nullptr);
@@ -630,7 +630,7 @@ int WMTSDataset::ReadTMS(CPLXMLNode *psContents, const CPLString &osIdentifier,
         if (psBB != nullptr)
         {
             CPLString osCRS = CPLGetXMLValue(psBB, "crs", "");
-            if (EQUAL(osCRS, "") || EQUAL(osCRS, pszSupportedCRS))
+            if (osCRS.empty() || cpl::equals_ci(osCRS, pszSupportedCRS))
             {
                 CPLString osLowerCorner =
                     CPLGetXMLValue(psBB, "LowerCorner", "");
@@ -787,7 +787,7 @@ int WMTSDataset::ReadTMS(CPLXMLNode *psContents, const CPLString &osIdentifier,
             if ((nMaxZoomLevel >= 0 &&
                  static_cast<int>(oTMS.aoTM.size()) - 1 == nMaxZoomLevel) ||
                 (!osMaxTileMatrixIdentifier.empty() &&
-                 EQUAL(osMaxTileMatrixIdentifier, l_pszIdentifier)))
+                 cpl::equals_ci(osMaxTileMatrixIdentifier, l_pszIdentifier)))
             {
                 bFoundTileMatrix = true;
                 break;
@@ -1199,7 +1199,7 @@ GDALDataset *WMTSDataset::Open(GDALOpenInfo *poOpenInfo)
         return nullptr;
     }
 
-    if (STARTS_WITH(osGetCapabilitiesURL, "/vsimem/"))
+    if (cpl::starts_with(osGetCapabilitiesURL, "/vsimem/"))
     {
         osGetCapabilitiesURL = GetOperationKVPURL(psXML, "GetCapabilities");
         if (osGetCapabilitiesURL.empty())
@@ -1219,7 +1219,7 @@ GDALDataset *WMTSDataset::Open(GDALOpenInfo *poOpenInfo)
         }
     }
     CPLString osCapabilitiesFilename(osGetCapabilitiesURL);
-    if (!STARTS_WITH_CI(osCapabilitiesFilename, "WMTS:"))
+    if (!cpl::starts_with_ci(osCapabilitiesFilename, "WMTS:"))
         osCapabilitiesFilename = "WMTS:" + osGetCapabilitiesURL;
 
     int nLayerCount = 0;
@@ -1317,8 +1317,8 @@ GDALDataset *WMTSDataset::Open(GDALOpenInfo *poOpenInfo)
                 nCountInfoFormat++;
                 if (osSelectInfoFormat.empty() ||
                     (EQUAL(pszValue, "application/vnd.ogc.gml") &&
-                     !EQUAL(osSelectInfoFormat,
-                            "application/vnd.ogc.gml/3.1.1")) ||
+                     !cpl::equals_ci(osSelectInfoFormat,
+                                     "application/vnd.ogc.gml/3.1.1")) ||
                     EQUAL(pszValue, "application/vnd.ogc.gml/3.1.1"))
                 {
                     osSelectInfoFormat = pszValue;
@@ -1443,7 +1443,7 @@ GDALDataset *WMTSDataset::Open(GDALOpenInfo *poOpenInfo)
                     oSRS.SetFromUserInput(FixCRSName(osCRS)) == OGRERR_NONE)
                 {
                     const bool bSwap =
-                        !STARTS_WITH_CI(osCRS, "EPSG:") &&
+                        !cpl::starts_with_ci(osCRS, "EPSG:") &&
                         (CPL_TO_BOOL(oSRS.EPSGTreatsAsLatLong()) ||
                          CPL_TO_BOOL(oSRS.EPSGTreatsAsNorthingEasting()));
                     char **papszLC = CSLTokenizeString(osLowerCorner);
@@ -1572,7 +1572,7 @@ GDALDataset *WMTSDataset::Open(GDALOpenInfo *poOpenInfo)
     WMTSDataset *poDS = new WMTSDataset();
 
     if (aosSubDatasets.size() > 2)
-        poDS->SetMetadata(aosSubDatasets.List(), "SUBDATASETS");
+        poDS->SetMetadata(aosSubDatasets.List(), GDAL_MDD_SUBDATASETS);
 
     if (nLayerCount == 1)
     {
@@ -1991,7 +1991,7 @@ GDALDataset *WMTSDataset::Open(GDALOpenInfo *poOpenInfo)
             // For
             // https://data.linz.govt.nz/services;key=XXXXXXXX/wmts/1.0.0/set/69/WMTSCapabilities.xml
             // only clip in Y since there's a warp over dateline.
-            // Update: it sems that the content of the server has changed since
+            // Update: it seems that the content of the server has changed since
             // initial coding. So do X clipping in default mode.
             if (!bExtendBeyondDateLine)
             {
@@ -2421,7 +2421,8 @@ GDALDataset *WMTSDataset::Open(GDALOpenInfo *poOpenInfo)
             return nullptr;
         }
 
-        poDS->SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                              GDAL_MDD_IMAGE_STRUCTURE);
         for (int i = 0; i < nBands; i++)
             poDS->SetBand(i + 1, new WMTSBand(poDS, i + 1, eDataType));
 

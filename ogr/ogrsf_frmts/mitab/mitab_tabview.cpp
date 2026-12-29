@@ -658,11 +658,11 @@ int TABView::Close()
         m_pszFname[strlen(m_pszFname) - 4] = '\0';
         char *pszFile = CPLStrdup(CPLSPrintf("%s2.map", m_pszFname));
         TABAdjustFilenameExtension(pszFile);
-        VSIUnlink(pszFile);
+        CPL_IGNORE_RET_VAL(VSIUnlink(pszFile));
 
         snprintf(pszFile, strlen(pszFile) + 1, "%s2.id", m_pszFname);
         TABAdjustFilenameExtension(pszFile);
-        VSIUnlink(pszFile);
+        CPL_IGNORE_RET_VAL(VSIUnlink(pszFile));
 
         CPLFree(pszFile);
     }
@@ -1119,7 +1119,7 @@ int TABView::SetBounds(double dXMin, double dYMin, double dXMax, double dYMax)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int TABView::TestCapability(const char *pszCap) const
+bool TABView::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, OLCRandomRead))
@@ -1503,7 +1503,8 @@ TABFeature *TABRelation::GetFeature(int nFeatureId)
         return nullptr;
     }
 
-    TABFeature *poCurFeature = poMainFeature->CloneTABFeature(m_poDefn);
+    auto poCurFeature =
+        std::unique_ptr<TABFeature>(poMainFeature->CloneTABFeature(m_poDefn));
 
     /*-----------------------------------------------------------------
      * Keep track of FID and copy the geometry
@@ -1531,6 +1532,9 @@ TABFeature *TABRelation::GetFeature(int nFeatureId)
             BuildFieldKey(poMainFeature, m_nMainFieldNo,
                           m_poMainTable->GetNativeFieldType(m_nMainFieldNo),
                           m_nRelFieldIndexNo);
+        if (!pKey)
+            return nullptr;
+
         int nRelFeatureId =
             m_poRelINDFileRef->FindFirst(m_nRelFieldIndexNo, pKey);
 
@@ -1565,7 +1569,7 @@ TABFeature *TABRelation::GetFeature(int nFeatureId)
         }
     }
 
-    return poCurFeature;
+    return poCurFeature.release();
 }
 
 /**********************************************************************
@@ -1915,8 +1919,8 @@ int TABRelation::WriteFeature(TABFeature *poFeature, int nFeatureId /*=-1*/)
         GByte *pKey = BuildFieldKey(
             poFeature, 0, m_poRelTable->GetNativeFieldType(0), nUniqueIndexNo);
 
-        if ((nRecordNo = m_poRelINDFileRef->FindFirst(nUniqueIndexNo, pKey)) ==
-            -1)
+        if (!pKey || (nRecordNo = m_poRelINDFileRef->FindFirst(nUniqueIndexNo,
+                                                               pKey)) == -1)
             return -1;
 
         if (nRecordNo == 0)

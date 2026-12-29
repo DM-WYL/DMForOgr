@@ -322,7 +322,7 @@ OGRFeatureDefn *OGRMySQLTableLayer::ReadTableDefinition(const char *pszTable)
                     char *pszTmp = CPLEscapeString(pszDefault, -1, CPLES_SQL);
                     osDefault += pszTmp;
                     CPLFree(pszTmp);
-                    osDefault += "'";
+                    osDefault += '\'';
                     oField.SetDefault(osDefault);
                 }
             }
@@ -625,11 +625,11 @@ OGRErr OGRMySQLTableLayer::SetAttributeFilter(const char *pszQueryIn)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRMySQLTableLayer::TestCapability(const char *pszCap) const
+bool OGRMySQLTableLayer::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, OLCRandomRead))
-        return bHasFid;
+        return CPL_TO_BOOL(bHasFid);
 
     else if (EQUAL(pszCap, OLCFastFeatureCount))
         return TRUE;
@@ -641,16 +641,16 @@ int OGRMySQLTableLayer::TestCapability(const char *pszCap) const
         return TRUE;
 
     else if (EQUAL(pszCap, OLCCreateField))
-        return bUpdateAccess;
+        return CPL_TO_BOOL(bUpdateAccess);
 
     else if (EQUAL(pszCap, OLCDeleteFeature))
-        return bUpdateAccess;
+        return CPL_TO_BOOL(bUpdateAccess);
 
     else if (EQUAL(pszCap, OLCRandomWrite))
-        return bUpdateAccess;
+        return CPL_TO_BOOL(bUpdateAccess);
 
     else if (EQUAL(pszCap, OLCSequentialWrite))
-        return bUpdateAccess;
+        return CPL_TO_BOOL(bUpdateAccess);
 
     else if (EQUAL(pszCap, OLCMeasuredGeometries))
         return TRUE;
@@ -873,7 +873,7 @@ OGRErr OGRMySQLTableLayer::ICreateFeature(OGRFeature *poFeature)
                  poFeatureDefn->GetFieldDefn(i)->GetType() != OFTBinary)
         {
             // We need to quote and escape string fields.
-            osCommand += "'";
+            osCommand += '\'';
 
             for (int iChar = 0; pszStrValue[iChar] != '\0'; iChar++)
             {
@@ -900,7 +900,7 @@ OGRErr OGRMySQLTableLayer::ICreateFeature(OGRFeature *poFeature)
                     osCommand += pszStrValue[iChar];
             }
 
-            osCommand += "'";
+            osCommand += '\'';
         }
         else if (poFeatureDefn->GetFieldDefn(i)->GetType() == OFTBinary)
         {
@@ -910,7 +910,7 @@ OGRErr OGRMySQLTableLayer::ICreateFeature(OGRFeature *poFeature)
 
             osCommand += "x'";
             osCommand += pszHexValue;
-            osCommand += "'";
+            osCommand += '\'';
 
             CPLFree(pszHexValue);
         }
@@ -920,7 +920,7 @@ OGRErr OGRMySQLTableLayer::ICreateFeature(OGRFeature *poFeature)
         }
     }
 
-    osCommand += ")";
+    osCommand += ')';
 
     // CPLDebug("MYSQL", "%s", osCommand.c_str());
     int nQueryResult = mysql_query(poDS->GetConn(), osCommand.c_str());

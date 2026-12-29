@@ -34,7 +34,6 @@
 #include "tiff.h"
 #include "tiffvers.h"
 #include "tifvsi.h"
-#include "tif_jxl.h"
 #include "xtiffio.h"
 
 // TODO(schwehr): Explain why 128 and not 127.
@@ -238,7 +237,7 @@ void GTIFFBuildOverviewMetadata(const char *pszResampling,
         osMetadata += osItem;
     }
 
-    if (!EQUAL(osMetadata, "<GDALMetadata>"))
+    if (!cpl::equals_ci(osMetadata, "<GDALMetadata>"))
         osMetadata += "</GDALMetadata>";
     else
         osMetadata = "";
@@ -421,10 +420,10 @@ CPLErr GTIFFBuildOverviewsEx(const char *pszFilename, int nBands,
                 return CE_Failure;
         }
 
-        if (hBand->GetMetadataItem("NBITS", "IMAGE_STRUCTURE"))
+        if (hBand->GetMetadataItem(GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE))
         {
-            nBandBits =
-                atoi(hBand->GetMetadataItem("NBITS", "IMAGE_STRUCTURE"));
+            nBandBits = atoi(
+                hBand->GetMetadataItem(GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE));
 
             if (nBandBits == 1 && STARTS_WITH_CI(pszResampling, "AVERAGE_BIT2"))
                 nBandBits = 8;
@@ -519,16 +518,16 @@ CPLErr GTIFFBuildOverviewsEx(const char *pszFilename, int nBands,
         GDALDataset *poSrcDS = papoBandList[0]->GetDataset();
         if (poSrcDS)
         {
-            const char *pszSrcInterleave =
-                poSrcDS->GetMetadataItem("INTERLEAVE", "IMAGE_STRUCTURE");
+            const char *pszSrcInterleave = poSrcDS->GetMetadataItem(
+                GDALMD_INTERLEAVE, GDAL_MDD_IMAGE_STRUCTURE);
             if (pszSrcInterleave && EQUAL(pszSrcInterleave, "PIXEL"))
             {
                 bSourceIsPixelInterleaved = true;
             }
         }
 
-        const char *pszSrcCompression =
-            papoBandList[0]->GetMetadataItem("COMPRESSION", "IMAGE_STRUCTURE");
+        const char *pszSrcCompression = papoBandList[0]->GetMetadataItem(
+            GDALMD_COMPRESSION, GDAL_MDD_IMAGE_STRUCTURE);
         if (pszSrcCompression)
         {
             bSourceIsJPEG2000 = EQUAL(pszSrcCompression, "JPEG2000");
@@ -546,7 +545,7 @@ CPLErr GTIFFBuildOverviewsEx(const char *pszFilename, int nBands,
     }
 
     const char *pszInterleave =
-        GetOptionValue("INTERLEAVE", "INTERLEAVE_OVERVIEW");
+        GetOptionValue(GDALMD_INTERLEAVE, "INTERLEAVE_OVERVIEW");
     if (pszInterleave != nullptr && pszInterleave[0] != '\0')
     {
         if (EQUAL(pszInterleave, "PIXEL"))
@@ -1054,7 +1053,6 @@ CPLErr GTIFFBuildOverviewsEx(const char *pszFilename, int nBands,
         }
     }
 
-#if HAVE_JXL
     if (nCompression == COMPRESSION_JXL ||
         nCompression == COMPRESSION_JXL_DNG_1_7)
     {
@@ -1091,6 +1089,23 @@ CPLErr GTIFFBuildOverviewsEx(const char *pszFilename, int nBands,
                          static_cast<double>(fJXLAlphaDistance));
             GTIFFSetJXLAlphaDistance(GDALDataset::ToHandle(hODS),
                                      fJXLAlphaDistance);
+        }
+    }
+
+#ifdef TIFFTAG_JPEG2000_RATIO
+    if (nCompression == COMPRESSION_JP2000)
+    {
+        const char *pszJPEG2000Ratio =
+            GetOptionValue("JPEG2000_RATIO", "JPEG2000_RATIO_OVERVIEW");
+        if (pszJPEG2000Ratio != nullptr)
+        {
+            const double dfJPEG2000Ratio = CPLAtof(pszJPEG2000Ratio);
+            if (dfJPEG2000Ratio >= 0)
+            {
+                TIFFSetField(hTIFF, TIFFTAG_JPEG2000_RATIO, dfJPEG2000Ratio);
+                GTIFFSetJPEG2000Ratio(GDALDataset::ToHandle(hODS),
+                                      dfJPEG2000Ratio);
+            }
         }
     }
 #endif

@@ -35,6 +35,7 @@ GDALVectorUpdateAlgorithm::GDALVectorUpdateAlgorithm(bool standaloneStep)
 {
     if (standaloneStep)
     {
+        AddProgressArg();
         AddVectorInputArgs(false);
     }
     else
@@ -50,8 +51,6 @@ GDALVectorUpdateAlgorithm::GDALVectorUpdateAlgorithm(bool standaloneStep)
         if (inputArg)
             SetAutoCompleteFunctionForLayerName(layerArg, *inputArg);
     }
-
-    AddProgressArg();
 
     AddOutputDatasetArg(&m_outputDataset, GDAL_OF_VECTOR)
         .SetDatasetInputFlags(GADV_NAME | GADV_OBJECT);
@@ -97,11 +96,15 @@ bool GDALVectorUpdateAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
 
     if (m_inputLayerNames.empty() && poSrcDS->GetLayerCount() == 1)
     {
-        m_inputLayerNames.push_back(poSrcDS->GetLayer(0)->GetName());
+        const auto poSrcLayer = poSrcDS->GetLayer(0);
+        if (poSrcLayer)
+            m_inputLayerNames.push_back(poSrcLayer->GetName());
     }
     if (m_outputLayerName.empty() && poDstDS->GetLayerCount() == 1)
     {
-        m_outputLayerName = poDstDS->GetLayer(0)->GetName();
+        const auto poDstLayer = poDstDS->GetLayer(0);
+        if (poDstLayer)
+            m_outputLayerName = poDstLayer->GetName();
     }
 
     if (m_inputLayerNames.empty())
@@ -152,7 +155,7 @@ bool GDALVectorUpdateAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
         m_key.push_back(SpecialFieldNames[SPF_FID]);
     for (const std::string &key : m_key)
     {
-        if (EQUAL(key.c_str(), SpecialFieldNames[SPF_FID]))
+        if (cpl::equals_ci(key, SpecialFieldNames[SPF_FID]))
         {
             srcKeyFieldIndices.push_back(
                 poSrcLayer->GetLayerDefn()->GetFieldCount() + SPF_FID);
@@ -206,7 +209,7 @@ bool GDALVectorUpdateAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     }
 
     const bool bFIDMatch = m_key.size() == 1 &&
-                           EQUAL(m_key[0].c_str(), SpecialFieldNames[SPF_FID]);
+                           cpl::equals_ci(m_key[0], SpecialFieldNames[SPF_FID]);
     const GIntBig nFeatureCount =
         ctxt.m_pfnProgress ? poSrcLayer->GetFeatureCount(true) : -1;
 
@@ -239,7 +242,7 @@ bool GDALVectorUpdateAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                  ++iField)
             {
                 const int nSrcFieldIdx = srcKeyFieldIndices[iField];
-                if (!poSrcFeature->IsFieldSet(nSrcFieldIdx))
+                if (!poSrcFeature->IsFieldSetAndNotNull(nSrcFieldIdx))
                 {
                     bSkip = true;
                     break;
@@ -301,6 +304,8 @@ bool GDALVectorUpdateAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
             }
         }
 
+        poDstLayer->ResetReading();
+
         if (poDstFeature)
         {
             if (m_mode != MODE_APPEND_ONLY)
@@ -311,6 +316,20 @@ bool GDALVectorUpdateAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                 poDstFeature->SetFrom(poSrcFeature.get());
                 // restore FID unset by SetFrom()
                 poDstFeature->SetFID(nDstFID);
+                const int nDstGeomFieldCount =
+                    poDstFeature->GetGeomFieldCount();
+                for (int i = 0; i < nDstGeomFieldCount; ++i)
+                {
+                    const bool bHasSrcGeomField =
+                        nDstGeomFieldCount == 1
+                            ? poSrcFeature->GetGeomFieldCount() > 0
+                            : poSrcFeature->GetGeomFieldIndex(
+                                  poDstFeature->GetGeomFieldDefnRef(i)
+                                      ->GetNameRef()) >= 0;
+                    if (!bHasSrcGeomField)
+                        poDstFeature->SetGeomField(
+                            i, poDstFeatureOri->GetGeomFieldRef(i));
+                }
                 if (!poDstFeature->Equal(poDstFeatureOri.get()) &&
                     poDstLayer->SetFeature(poDstFeature.get()) != OGRERR_NONE)
                 {

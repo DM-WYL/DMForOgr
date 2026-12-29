@@ -46,7 +46,7 @@ static GDALDataset *OpenFromDatasetFactory(
     std::shared_ptr<arrow::dataset::Dataset> dataset;
     PARQUET_ASSIGN_OR_THROW(dataset, factory->Finish());
 
-    const bool bIsVSI = STARTS_WITH(osBasePath.c_str(), "/vsi");
+    const bool bIsVSI = cpl::starts_with(osBasePath, "/vsi");
     auto poDS = std::make_unique<OGRParquetDataset>();
     auto poLayer = std::make_unique<OGRParquetDatasetLayer>(
         poDS.get(), CPLGetBasenameSafe(osBasePath.c_str()).c_str(), bIsVSI,
@@ -68,7 +68,7 @@ GetFileSystem(std::string &osBasePathInOut,
     // - VSIArrowFileSystem implementation for /vsi files
     // - base implementation for local files (if OGR_PARQUET_USE_VSI set to NO)
     std::shared_ptr<arrow::fs::FileSystem> fs;
-    const bool bIsVSI = STARTS_WITH(osBasePathInOut.c_str(), "/vsi");
+    const bool bIsVSI = cpl::starts_with(osBasePathInOut, "/vsi");
     VSIStatBufL sStat;
     std::string osFSFilename;
     if ((bIsVSI ||
@@ -402,7 +402,7 @@ OGRErr OGRParquetEditableLayerSynchronizer::EditableSyncToDisk(
     try
     {
         std::shared_ptr<arrow::io::OutputStream> out_file;
-        if (STARTS_WITH(osTmpFilename.c_str(), "/vsi") ||
+        if (cpl::starts_with(osTmpFilename, "/vsi") ||
             CPLTestBool(CPLGetConfigOption("OGR_PARQUET_USE_VSI", "YES")))
         {
             VSIVirtualHandleUniquePtr fp =
@@ -506,7 +506,10 @@ OGRErr OGRParquetEditableLayerSynchronizer::EditableSyncToDisk(
         return OGRERR_FAILURE;
     }
     // Remove backup file
-    VSIUnlink(osTmpOriFilename.c_str());
+    if (VSIUnlinkOrEmit(osTmpOriFilename.c_str(), CE_Failure) != 0)
+    {
+        return OGRERR_FAILURE;
+    }
 
     // Re-open parquet file
     VSILFILE *fp = nullptr;
@@ -546,7 +549,7 @@ static GDALDataset *OGRParquetDriverOpen(GDALOpenInfo *poOpenInfo)
     std::string osBasePath(poOpenInfo->pszFilename);
     std::string osQueryParameters;
     const bool bStartedWithParquetPrefix =
-        STARTS_WITH(osBasePath.c_str(), "PARQUET:");
+        cpl::starts_with(osBasePath, "PARQUET:");
 
     if (bStartedWithParquetPrefix)
     {
@@ -557,7 +560,7 @@ static GDALDataset *OGRParquetDriverOpen(GDALOpenInfo *poOpenInfo)
     // https://github.com/opengeospatial/geoparquet/discussions/101
     // ogrinfo
     // "/vsicurl/https://ai4edataeuwest.blob.core.windows.net/us-census/2020/cb_2020_us_vtd_500k.parquet?${SAS_TOKEN}"
-    if (STARTS_WITH(osBasePath.c_str(), "/vsicurl/"))
+    if (cpl::starts_with(osBasePath, "/vsicurl/"))
     {
         const auto nPos = osBasePath.find(".parquet?st=");
         if (nPos != std::string::npos)
@@ -607,8 +610,8 @@ static GDALDataset *OGRParquetDriverOpen(GDALOpenInfo *poOpenInfo)
                 const CPLStringList aosFiles(VSIReadDir(osBasePath.c_str()));
                 for (const char *pszFilename : cpl::Iterate(aosFiles))
                 {
-                    if (EQUAL(CPLGetExtensionSafe(pszFilename).c_str(),
-                              "parquet"))
+                    if (cpl::equals_ci(CPLGetExtensionSafe(pszFilename),
+                                       "parquet"))
                     {
                         bLikelyParquetDataset = true;
                         break;
@@ -777,6 +780,23 @@ void OGRParquetDriver::InitMetadata()
     CPLXMLTreeCloser oTree(
         CPLCreateXMLNode(nullptr, CXT_Element, "LayerCreationOptionList"));
 
+    {
+        auto psOption = CPLCreateXMLNode(oTree.get(), CXT_Element, "Option");
+        CPLAddXMLAttributeAndValue(psOption, "name", "GEOPARQUET_VERSION");
+        CPLAddXMLAttributeAndValue(psOption, "type", "string-select");
+        CPLAddXMLAttributeAndValue(psOption, "description",
+                                   "GeoParquet specification version");
+        CPLAddXMLAttributeAndValue(psOption, "default", "1.1");
+        {
+            auto poValueNode = CPLCreateXMLNode(psOption, CXT_Element, "Value");
+            CPLCreateXMLNode(poValueNode, CXT_Text, "1.1");
+        }
+        {
+            auto poValueNode = CPLCreateXMLNode(psOption, CXT_Element, "Value");
+            CPLCreateXMLNode(poValueNode, CXT_Text, "2.0");
+        }
+    }
+
     std::vector<const char *> apszCompressionMethods;
     bool bHasSnappy = false;
     int minComprLevel = INT_MAX;
@@ -826,7 +846,7 @@ void OGRParquetDriver::InitMetadata()
 
     {
         auto psOption = CPLCreateXMLNode(oTree.get(), CXT_Element, "Option");
-        CPLAddXMLAttributeAndValue(psOption, "name", "COMPRESSION");
+        CPLAddXMLAttributeAndValue(psOption, "name", GDALMD_COMPRESSION);
         CPLAddXMLAttributeAndValue(psOption, "type", "string-select");
         CPLAddXMLAttributeAndValue(psOption, "description",
                                    "Compression method");
@@ -974,12 +994,13 @@ void OGRParquetDriver::InitMetadata()
     {
         auto psOption = CPLCreateXMLNode(oTree.get(), CXT_Element, "Option");
         CPLAddXMLAttributeAndValue(psOption, "name", "USE_PARQUET_GEO_TYPES");
-        CPLAddXMLAttributeAndValue(psOption, "default", "NO");
+        CPLAddXMLAttributeAndValue(psOption, "default", "AUTO");
         CPLAddXMLAttributeAndValue(psOption, "type", "string-select");
         CPLAddXMLAttributeAndValue(psOption, "description",
                                    "Whether to use Parquet Geometry/Geography "
                                    "logical types (introduced in libarrow 21), "
                                    "when using GEOMETRY_ENCODING=WKB encoding");
+        CPLCreateXMLElementAndValue(psOption, "Value", "AUTO");
         CPLCreateXMLElementAndValue(psOption, "Value", "YES");
         CPLCreateXMLElementAndValue(psOption, "Value", "NO");
         CPLCreateXMLElementAndValue(psOption, "Value", "ONLY");
@@ -1031,6 +1052,8 @@ class OGRParquetCreateMetadataFileAlgorithm final : public GDALAlgorithm
               "Create the _metadata file for a partitioned Parquet dataset",
               "/programs/gdal_driver_parquet_create_metadata_file.html")
     {
+        AddProgressArg(/* hidden = */ true);
+
         auto &inputArg =
             AddArg(GDAL_ARG_NAME_INPUT, 0, _("Input Parquet datasets"),
                    &m_input, GDAL_OF_VECTOR)
@@ -1130,8 +1153,10 @@ bool OGRParquetCreateMetadataFileAlgorithm::RunImpl(
                 writer->Close();
 
                 PARQUET_ASSIGN_OR_THROW(
+                    // cppcheck-suppress accessMoved
                     inputFile, fs->OpenInputFile(m_output.GetName().c_str()));
                 auto readerMetadataFile =
+                    // cppcheck-suppress accessMoved
                     parquet::ParquetFileReader::Open(std::move(inputFile));
                 if (!readerMetadataFile)
                 {

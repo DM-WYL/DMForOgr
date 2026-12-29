@@ -1,5 +1,7 @@
 .. _gdal_raster_blend:
 
+.. program:: gdal_raster_blend
+
 ================================================================================
 ``gdal raster blend``
 ================================================================================
@@ -207,7 +209,7 @@ The following blending operators are available:
 
     * transform back (Hue,Saturation,:math:`output_{V}`) to RGB.
 
-    If the the alpha channel of the input dataset is present, it is preserved unchanged.
+    If the alpha channel of the input dataset is present, it is preserved unchanged.
 
 - ``multiply`` multiplies the input and overlay colors.
     The resulting color is always at least as dark as either of the two
@@ -326,6 +328,10 @@ The following blending operators are available:
 
         output_{C} = input_{C} * overlay_{A} / (1 - overlay_{C} / overlay_{A}) + overlay_{C} * (1 - input_{A}) + input_{C} * (1 - overlay_{A})
 
+.. Return status code
+.. ------------------
+
+.. include:: return_code.rst
 
 Examples
 --------
@@ -450,13 +456,3 @@ Examples
 
     .. image:: ../../images/programs/gdal_raster_blend/color-burn.jpg
         :alt:   Colorized hillshade
-
-
-.. below is an allow-list for spelling checker.
-
-.. spelling:word-list::
-    RGB
-    RGBA
-    HSV
-    hsv-value
-    hillshades

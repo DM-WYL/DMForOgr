@@ -61,8 +61,8 @@ std::unique_ptr<ZarrV3Codec> ZarrV3CodecShardingIndexed::Clone() const
 {
     auto psClone = std::make_unique<ZarrV3CodecShardingIndexed>();
     ZarrArrayMetadata oOutputArrayMetadata;
-    psClone->InitFromConfiguration(m_oConfiguration, m_oInputArrayMetadata,
-                                   oOutputArrayMetadata,
+    psClone->InitFromConfiguration(std::string(), m_oConfiguration,
+                                   m_oInputArrayMetadata, oOutputArrayMetadata,
                                    /* bEmitWarnings = */ false);
     return psClone;
 }
@@ -72,7 +72,7 @@ std::unique_ptr<ZarrV3Codec> ZarrV3CodecShardingIndexed::Clone() const
 /************************************************************************/
 
 bool ZarrV3CodecShardingIndexed::InitFromConfiguration(
-    const CPLJSONObject &configuration,
+    const std::string &osArrayName, const CPLJSONObject &configuration,
     const ZarrArrayMetadata &oInputArrayMetadata,
     ZarrArrayMetadata &oOutputArrayMetadata, bool bEmitWarnings)
 {
@@ -87,14 +87,10 @@ bool ZarrV3CodecShardingIndexed::InitFromConfiguration(
     m_oConfiguration = configuration.Clone();
     m_oInputArrayMetadata = oInputArrayMetadata;
 
-    if (!configuration.IsValid() ||
-        configuration.GetType() != CPLJSONObject::Type::Object)
-    {
-        CPLError(
-            CE_Failure, CPLE_AppDefined,
-            "Codec sharding_indexed: configuration missing or not an object");
+    if (!CheckConfigurationIsValid(
+            configuration,
+            {"codecs", "chunk_shape", "index_codecs", "index_location"}))
         return false;
-    }
 
     const auto oChunkShape = configuration["chunk_shape"].ToArray();
     if (!oChunkShape.IsValid() ||
@@ -173,7 +169,8 @@ bool ZarrV3CodecShardingIndexed::InitFromConfiguration(
     inputArrayMetadataCodecs.anBlockSizes = m_anInnerBlockSize;
     m_poCodecSequence =
         std::make_unique<ZarrV3CodecSequence>(inputArrayMetadataCodecs);
-    if (!m_poCodecSequence->InitFromJson(oCodecs, oOutputArrayMetadata))
+    if (!m_poCodecSequence->InitFromJson(osArrayName, oCodecs,
+                                         oOutputArrayMetadata))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "Codec sharding_indexed: initialization of codecs failed");
@@ -218,7 +215,7 @@ bool ZarrV3CodecShardingIndexed::InitFromConfiguration(
     m_poIndexCodecSequence =
         std::make_unique<ZarrV3CodecSequence>(inputArrayMetadataIndex);
     ZarrArrayMetadata oOutputArrayMetadataIndex;
-    if (!m_poIndexCodecSequence->InitFromJson(oIndexCodecs,
+    if (!m_poIndexCodecSequence->InitFromJson(osArrayName, oIndexCodecs,
                                               oOutputArrayMetadataIndex))
     {
         CPLError(
@@ -649,6 +646,13 @@ bool ZarrV3CodecShardingIndexed::Decode(const ZarrByteVectorQuickResize &abySrc,
 
     const size_t nIndexEncodedSize = nInnerChunks * sizeof(Location) +
                                      (m_bIndexHasCRC32 ? sizeof(uint32_t) : 0);
+    if (abySrc.size() < nIndexEncodedSize)
+    {
+        CPLError(CE_Failure, CPLE_NotSupported,
+                 "ZarrV3CodecShardingIndexed::Decode(): input buffer is too "
+                 "small to hold the shard index");
+        return false;
+    }
     ZarrByteVectorQuickResize abyIndex;
     if (m_bIndexLocationAtEnd)
     {
@@ -659,7 +663,7 @@ bool ZarrV3CodecShardingIndexed::Decode(const ZarrByteVectorQuickResize &abySrc,
     else
     {
         abyIndex.insert(abyIndex.end(), abySrc.begin(),
-                        abySrc.end() + nIndexEncodedSize);
+                        abySrc.begin() + nIndexEncodedSize);
     }
 
     if (!m_poIndexCodecSequence->Decode(abyIndex))
@@ -1134,7 +1138,7 @@ bool ZarrV3CodecShardingIndexed::BatchDecodePartial(
         if (loc.nOffset == std::numeric_limits<uint64_t>::max() &&
             loc.nSize == std::numeric_limits<uint64_t>::max())
         {
-            // Empty chunk — fill with nodata
+            // Empty chunk - fill with nodata
             try
             {
                 aResults[iReq].resize(nExpectedDecodedChunkSize);
@@ -1174,10 +1178,17 @@ bool ZarrV3CodecShardingIndexed::BatchDecodePartial(
     // Validate against file size (same threshold as DecodePartial)
     constexpr size_t THRESHOLD = 10 * 1024 * 1024;
     {
-        size_t nMaxSize = 0;
-        for (const auto &s : anDataSizes)
-            nMaxSize = std::max(nMaxSize, s);
-        if (nMaxSize > THRESHOLD)
+        uint64_t nAccSize = 0;
+        for (const auto &nSize : anDataSizes)
+        {
+            if (nAccSize > std::numeric_limits<uint64_t>::max() - nSize)
+            {
+                nAccSize = std::numeric_limits<uint64_t>::max();
+                break;
+            }
+            nAccSize += nSize;
+        }
+        if (nAccSize > THRESHOLD)
         {
             poFile->Seek(0, SEEK_END);
             const auto nFileSize = poFile->Tell();

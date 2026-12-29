@@ -231,12 +231,13 @@ struct NCDFDriverSubdatasetInfo final : public GDALSubdatasetInfo
 void NCDFDriverSubdatasetInfo::parseFileName()
 {
 
-    if (!STARTS_WITH_CI(m_fileName.c_str(), "NETCDF:"))
+    if (!cpl::starts_with_ci(m_fileName, "NETCDF:"))
     {
         return;
     }
 
-    CPLStringList aosParts{CSLTokenizeString2(m_fileName.c_str(), ":", 0)};
+    CPLStringList aosParts{CSLTokenizeString2(
+        m_fileName.c_str(), ":", CSLT_HONOURSTRINGS | CSLT_PRESERVEQUOTES)};
     const int iPartsCount{CSLCount(aosParts)};
 
     m_driverPrefixComponent = aosParts[0];

@@ -49,14 +49,17 @@ GDALRasterPixelInfoAlgorithm::GDALRasterPixelInfoAlgorithm(bool standaloneStep)
 {
     if (standaloneStep)
     {
+        AddProgressArg(/* hidden = */ true);
         AddOutputFormatArg(&m_format, false, false,
                            _("Output format (default is 'GeoJSON' if "
                              "'position-dataset' not specified)"))
             .AddMetadataItem(GAAMDI_REQUIRED_CAPABILITIES,
-                             {GDAL_DCAP_VECTOR, GDAL_DCAP_CREATE});
-        AddOpenOptionsArg(&m_openOptions);
+                             {GDAL_DCAP_VECTOR, GDAL_DCAP_CREATE})
+            .SetAvailableInPipelineStep(false);
+        AddOpenOptionsArg(&m_openOptions).SetAvailableInPipelineStep(false);
         AddInputFormatsArg(&m_inputFormats)
-            .AddMetadataItem(GAAMDI_REQUIRED_CAPABILITIES, {GDAL_DCAP_RASTER});
+            .AddMetadataItem(GAAMDI_REQUIRED_CAPABILITIES, {GDAL_DCAP_RASTER})
+            .SetAvailableInPipelineStep(false);
     }
 
     AddInputDatasetArg(&m_inputDataset, GDAL_OF_RASTER)
@@ -71,7 +74,7 @@ GDALRasterPixelInfoAlgorithm::GDALRasterPixelInfoAlgorithm(bool standaloneStep)
                    GDAL_OF_VECTOR)
                 .SetMutualExclusionGroup("position-dataset-pos");
         if (!standaloneStep)
-            coordinateDatasetArg.SetPositional().SetRequired();
+            coordinateDatasetArg.SetPositional();
 
         SetAutoCompleteFunctionForFilename(coordinateDatasetArg,
                                            GDAL_OF_VECTOR);
@@ -88,10 +91,14 @@ GDALRasterPixelInfoAlgorithm::GDALRasterPixelInfoAlgorithm(bool standaloneStep)
         .SetHiddenForCLI(!standaloneStep);
     if (standaloneStep)
     {
-        AddCreationOptionsArg(&m_creationOptions);
-        AddLayerCreationOptionsArg(&m_layerCreationOptions);
-        AddOverwriteArg(&m_overwrite);
-        AddOutputStringArg(&m_output).SetHiddenForCLI();
+        AddCreationOptionsArg(&m_creationOptions)
+            .SetAvailableInPipelineStep(false);
+        AddLayerCreationOptionsArg(&m_layerCreationOptions)
+            .SetAvailableInPipelineStep(false);
+        AddOverwriteArg(&m_overwrite).SetAvailableInPipelineStep(false);
+        AddOutputStringArg(&m_output)
+            .SetHiddenForCLI()
+            .SetAvailableInPipelineStep(false);
     }
 
     AddBandArg(&m_band);
@@ -99,12 +106,10 @@ GDALRasterPixelInfoAlgorithm::GDALRasterPixelInfoAlgorithm(bool standaloneStep)
            &m_overview)
         .SetMinValueIncluded(0);
 
-    if (standaloneStep)
-    {
+    auto &positionArg =
         AddArg("position", 'p', _("Pixel position"), &m_pos)
             .AddAlias("pos")
             .SetMetaVar("<column,line> or <X,Y>")
-            .SetPositional()
             .SetMutualExclusionGroup("position-dataset-pos")
             .AddValidationAction(
                 [this]
@@ -119,7 +124,8 @@ GDALRasterPixelInfoAlgorithm::GDALRasterPixelInfoAlgorithm(bool standaloneStep)
                     }
                     return true;
                 });
-    }
+    if (standaloneStep)
+        positionArg.SetPositional();
 
     AddArg("position-crs", 0,
            _("CRS of position (default is 'pixel' if 'position-dataset' not "
@@ -200,8 +206,9 @@ GDALRasterPixelInfoAlgorithm::~GDALRasterPixelInfoAlgorithm()
 {
     if (!m_osTmpFilename.empty())
     {
-        VSIRmdir(CPLGetPathSafe(m_osTmpFilename.c_str()).c_str());
-        VSIUnlink(m_osTmpFilename.c_str());
+        CPL_IGNORE_RET_VAL(
+            VSIRmdir(CPLGetPathSafe(m_osTmpFilename.c_str()).c_str()));
+        CPL_IGNORE_RET_VAL(VSIUnlink(m_osTmpFilename.c_str()));
     }
 }
 
@@ -241,14 +248,14 @@ bool GDALRasterPixelInfoAlgorithm::RunStep(GDALPipelineStepRunContext &)
     {
         m_format = "MEM";
     }
-    else if (m_outputDataset.GetName().empty())
+    else if (m_outputDataset.GetName().empty() && m_format != "MEM")
     {
         if (m_format.empty())
         {
             m_format = "GeoJSON";
         }
-        else if (!EQUAL(m_format.c_str(), "CSV") &&
-                 !EQUAL(m_format.c_str(), "GeoJSON"))
+        else if (!cpl::equals_ci(m_format, "CSV") &&
+                 !cpl::equals_ci(m_format, "GeoJSON"))
         {
             ReportError(CE_Failure, CPLE_AppDefined,
                         "Only CSV or GeoJSON output format is allowed when "
@@ -260,14 +267,14 @@ bool GDALRasterPixelInfoAlgorithm::RunStep(GDALPipelineStepRunContext &)
     {
         const std::string osExt =
             CPLGetExtensionSafe(m_outputDataset.GetName().c_str());
-        if (EQUAL(osExt.c_str(), "csv"))
+        if (cpl::equals_ci(osExt, "csv"))
             m_format = "CSV";
-        else if (EQUAL(osExt.c_str(), "json"))
+        else if (cpl::equals_ci(osExt, "json"))
             m_format = "GeoJSON";
     }
 
-    const bool bIsCSV = EQUAL(m_format.c_str(), "CSV");
-    const bool bIsGeoJSON = EQUAL(m_format.c_str(), "GeoJSON");
+    const bool bIsCSV = cpl::equals_ci(m_format, "CSV");
+    const bool bIsGeoJSON = cpl::equals_ci(m_format, "GeoJSON");
 
     OGRLayer *poSrcLayer = nullptr;
     std::vector<int> anSrcFieldIndicesToInclude;
@@ -304,15 +311,15 @@ bool GDALRasterPixelInfoAlgorithm::RunStep(GDALPipelineStepRunContext &)
         {
             ReportError(
                 CE_Failure, CPLE_AppDefined, "Cannot find layer '%s' in '%s'",
-                m_inputLayerNames[0].c_str(), poVectorSrcDS->GetDescription());
+                m_inputLayerNames.empty() ? "" : m_inputLayerNames[0].c_str(),
+                poVectorSrcDS->GetDescription());
             return false;
         }
         if (poSrcLayer->GetGeomType() == wkbNone)
         {
             ReportError(CE_Failure, CPLE_AppDefined,
                         "Layer '%s' of '%s' has no geometry column",
-                        m_inputLayerNames[0].c_str(),
-                        poVectorSrcDS->GetDescription());
+                        poSrcLayer->GetName(), poVectorSrcDS->GetDescription());
             return false;
         }
 
@@ -405,12 +412,13 @@ bool GDALRasterPixelInfoAlgorithm::RunStep(GDALPipelineStepRunContext &)
         {
             osOutFilename = VSIMemGenerateHiddenFilename("subdir");
             osOutFilename += "/out.csv";
-            VSIMkdir(CPLGetPathSafe(osOutFilename.c_str()).c_str(), 0755);
+            CPL_IGNORE_RET_VAL(
+                VSIMkdir(CPLGetPathSafe(osOutFilename.c_str()).c_str(), 0755));
             m_osTmpFilename = osOutFilename;
         }
     }
 
-    if (!osOutFilename.empty() || !m_standaloneStep)
+    if (!osOutFilename.empty() || m_format == "MEM" || !m_standaloneStep)
     {
         if (bIsGeoJSON)
         {
@@ -456,7 +464,7 @@ bool GDALRasterPixelInfoAlgorithm::RunStep(GDALPipelineStepRunContext &)
                 return false;
 
             std::string osOutLayerName;
-            if (EQUAL(m_format.c_str(), "ESRI Shapefile") || bIsCSV ||
+            if (cpl::equals_ci(m_format, "ESRI Shapefile") || bIsCSV ||
                 !poSrcLayer)
             {
                 osOutLayerName = CPLGetBasenameSafe(osOutFilename.c_str());
@@ -581,8 +589,8 @@ bool GDALRasterPixelInfoAlgorithm::RunStep(GDALPipelineStepRunContext &)
     bool canOutputGeoJSONGeom = false;
     if (poSrcCRS && bHasGT)
     {
-        const char *pszAuthName = poSrcCRS->GetAuthorityName(nullptr);
-        const char *pszAuthCode = poSrcCRS->GetAuthorityCode(nullptr);
+        const char *pszAuthName = poSrcCRS->GetAuthorityName();
+        const char *pszAuthCode = poSrcCRS->GetAuthorityCode();
         if (pszAuthName && pszAuthCode && EQUAL(pszAuthName, "EPSG"))
         {
             canOutputGeoJSONGeom = true;
@@ -1078,7 +1086,8 @@ bool GDALRasterPixelInfoAlgorithm::RunStep(GDALPipelineStepRunContext &)
     }
     else if (poOutDS)
     {
-        if (m_outputDataset.GetName().empty() && m_standaloneStep)
+        if (m_format != "MEM" && m_outputDataset.GetName().empty() &&
+            m_standaloneStep)
         {
             poOutDS.reset();
             if (!isInteractive)

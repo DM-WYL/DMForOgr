@@ -38,7 +38,7 @@ ZarrV3CodecBytes::ZarrV3CodecBytes() : ZarrV3Codec(NAME)
 /************************************************************************/
 
 bool ZarrV3CodecBytes::InitFromConfiguration(
-    const CPLJSONObject &configuration,
+    const std::string & /* osArrayName */, const CPLJSONObject &configuration,
     const ZarrArrayMetadata &oInputArrayMetadata,
     ZarrArrayMetadata &oOutputArrayMetadata, bool /* bEmitWarnings */)
 {
@@ -49,24 +49,8 @@ bool ZarrV3CodecBytes::InitFromConfiguration(
 
     if (configuration.IsValid())
     {
-        if (configuration.GetType() != CPLJSONObject::Type::Object)
-        {
-            CPLError(CE_Failure, CPLE_AppDefined,
-                     "Codec endian: configuration is not an object");
+        if (!CheckConfigurationIsValid(configuration, {"endian"}))
             return false;
-        }
-
-        for (const auto &oChild : configuration.GetChildren())
-        {
-            if (oChild.GetName() != "endian")
-            {
-                CPLError(CE_Failure, CPLE_AppDefined,
-                         "Codec endian: configuration contains a unhandled "
-                         "member: %s",
-                         oChild.GetName().c_str());
-                return false;
-            }
-        }
 
         const auto oEndian = configuration.GetObj("endian");
         if (oEndian.IsValid())
@@ -101,8 +85,8 @@ std::unique_ptr<ZarrV3Codec> ZarrV3CodecBytes::Clone() const
 {
     auto psClone = std::make_unique<ZarrV3CodecBytes>();
     ZarrArrayMetadata oOutputArrayMetadata;
-    psClone->InitFromConfiguration(m_oConfiguration, m_oInputArrayMetadata,
-                                   oOutputArrayMetadata,
+    psClone->InitFromConfiguration(std::string(), m_oConfiguration,
+                                   m_oInputArrayMetadata, oOutputArrayMetadata,
                                    /* bEmitWarnings = */ false);
     return psClone;
 }

@@ -19,9 +19,6 @@
 
 #include <set>
 
-#define ENDS_WITH_CI(a, b)                                                     \
-    (strlen(a) >= strlen(b) && EQUAL(a + strlen(a) - strlen(b), b))
-
 constexpr const char *PMTILES_HEADER_JSON = "pmtiles_header.json";
 constexpr const char *METADATA_JSON = "metadata.json";
 
@@ -46,19 +43,21 @@ class VSIPMTilesFilesystemHandler final : public VSIFilesystemHandler
 /*                     VSIPMTilesGetTileExtension()                     */
 /************************************************************************/
 
-static const char *VSIPMTilesGetTileExtension(OGRPMTilesDataset *poDS)
+const char *VSIPMTilesGetTileExtension(OGRPMTilesDataset *poDS)
 {
     const auto &sHeader = poDS->GetHeader();
     switch (sHeader.tile_type)
     {
+        case pmtiles::TILETYPE_MVT:
+            return ".mvt";
         case pmtiles::TILETYPE_PNG:
             return ".png";
         case pmtiles::TILETYPE_JPEG:
             return ".jpg";
         case pmtiles::TILETYPE_WEBP:
             return ".webp";
-        case pmtiles::TILETYPE_MVT:
-            return ".mvt";
+        case pmtiles::TILETYPE_AVIF:
+            return ".avif";
     }
     if (sHeader.tile_compression == pmtiles::COMPRESSION_GZIP)
         return ".bin.gz";
@@ -133,9 +132,10 @@ VSIPMTilesOpen(const char *pszFilename, std::string &osSubfilename,
     nComponents = 0;
     std::string osPmtilesFilename;
 
-    const char *pszPmtilesExt = strstr(pszFilename, ".pmtiles");
-    if (!pszPmtilesExt)
+    const auto nPos = CPLString(pszFilename).ifind(".pmtiles");
+    if (nPos == std::string::npos)
         return nullptr;
+    const char *pszPmtilesExt = pszFilename + nPos;
 
     CPLStringList aosTokens;
     do
@@ -193,7 +193,7 @@ VSIPMTilesOpen(const char *pszFilename, std::string &osSubfilename,
     if (nComponents == 3)
     {
         const char *pszTileExt = VSIPMTilesGetTileExtension(poDS.get());
-        if (!ENDS_WITH_CI(aosTokens[2], pszTileExt))
+        if (!cpl::ends_with_ci(aosTokens[2], pszTileExt))
             return nullptr;
         aosTokens[2][strlen(aosTokens[2]) - strlen(pszTileExt)] = 0;
         if (CPLGetValueType(aosTokens[2]) != CPL_VALUE_INTEGER)

@@ -16,6 +16,7 @@
 #include "ogrlayerpool.h"
 
 #include <algorithm>
+#include <cassert>
 
 /************************************************************************/
 /*                         OGRLVBAGDataSource()                         */
@@ -86,12 +87,17 @@ void OGRLVBAGDataSource::TryCoalesceLayers()
 
             if (j > i && EQUAL(poLayerLHS->GetName(), poLayerRHS->GetName()))
             {
-                if (poLayerLHS->GetGeomType() == poLayerRHS->GetGeomType() &&
-                    poLayerLHS->GetLayerDefn()->IsSame(
-                        poLayerRHS->GetLayerDefn()))
+                if (poLayerLHS->GetGeomType() == poLayerRHS->GetGeomType())
                 {
-                    paVector.push_back(static_cast<int>(j));
-                    paGroup.push_back(static_cast<int>(j));
+                    const auto *poLayerDefnLHS = poLayerLHS->GetLayerDefn();
+                    assert(poLayerDefnLHS);
+                    const auto *poLayerDefnRHS = poLayerRHS->GetLayerDefn();
+                    assert(poLayerDefnRHS);
+                    if (poLayerDefnLHS->IsSame(poLayerDefnRHS))
+                    {
+                        paVector.push_back(static_cast<int>(j));
+                        paGroup.push_back(static_cast<int>(j));
+                    }
                 }
             }
         }
@@ -179,7 +185,7 @@ int OGRLVBAGDataSource::GetLayerCount() const
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRLVBAGDataSource::TestCapability(const char * /* pszCap */) const
+bool OGRLVBAGDataSource::TestCapability(const char * /* pszCap */) const
 {
     return FALSE;
 }

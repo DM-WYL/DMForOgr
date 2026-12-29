@@ -11,7 +11,9 @@
 # SPDX-License-Identifier: MIT
 ###############################################################################
 
+import os
 import sys
+import tempfile
 import time
 
 import gdaltest
@@ -19,6 +21,17 @@ import pytest
 import webserver
 
 from osgeo import gdal, ogr
+
+###############################################################################
+
+
+@pytest.fixture(scope="session")
+def temp_dir(tmp_path_factory):
+    fn = tmp_path_factory.mktemp("test_temp_dir")
+    return fn
+
+
+###############################################################################
 
 
 def curl_version():
@@ -812,6 +825,16 @@ def test_vsicurl_test_clear_cache():
 ###############################################################################
 
 
+def test_vsicurl_unsupported_protocol():
+
+    with pytest.raises(Exception, match="url foo does not use a supported protocol"):
+        with gdal.VSIFile("/vsicurl?url=foo", "rb") as _:
+            pass
+
+
+###############################################################################
+
+
 def test_vsicurl_test_retry(server):
 
     handler = webserver.SequentialHandler()
@@ -1141,6 +1164,42 @@ def test_vsicurl_test_parse_html_filelist_nginx_cdn(server):
 
 
 ###############################################################################
+# Test fix for https://github.com/OSGeo/gdal/issues/14707
+
+
+def test_vsicurl_test_parse_html_filelist_nginx_autoindex_exact_size_off(server):
+
+    gdal.VSICurlClearCache()
+
+    # Test format with "autoindex_exact_size off" nginx setting
+
+    handler = webserver.SequentialHandler()
+    handler.add(
+        "GET",
+        "/mydir/",
+        200,
+        {},
+        """<html>
+<head><title>Index of /ma-cdn02/mydir/</title></head>
+<body>
+<h1>Index of /ortho/ign/</h1><hr><pre><a href="../">../</a>
+<a href="bdortho50_01_2000.cog.tif">bdortho50_01_2000.cog.tif</a>                          21-Dec-2022 10:51     10G
+</pre><hr></body>
+</html>
+
+""",
+    )
+    with webserver.install_http_handler(handler):
+        fl = gdal.ReadDir("/vsicurl/http://localhost:%d/mydir" % server.port)
+    assert fl == ["bdortho50_01_2000.cog.tif"]
+
+    stat = gdal.VSIStatL(
+        "/vsicurl/http://localhost:%d/mydir/bdortho50_01_2000.cog.tif" % server.port
+    )
+    assert stat is None
+
+
+###############################################################################
 
 
 def test_vsicurl_no_size_in_HEAD(server):
@@ -1171,7 +1230,7 @@ def test_vsicurl_test_CPL_CURL_VERBOSE(server):
 
     class MyHandler:
         def __init__(self):
-            self.found_CURL_INFO = False
+            self.found_CURL_INFO_TEXT = False
             self.found_CURL_INFO_HEADER_IN = False
             self.found_CURL_INFO_HEADER_OUT = False
 
@@ -1808,6 +1867,184 @@ def test_vsicurl_header_option(server):
 
 
 ###############################################################################
+# Test /vsicurl?header_file=<filename>&
+
+
+@gdaltest.enable_exceptions()
+@pytest.mark.parametrize(
+    "CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED", [None, "ONLY_IN_TEMP", "YES", "NO"]
+)
+@pytest.mark.parametrize("location", ["vsimem", "system_tmp", "TEMP"])
+def test_vsicurl_header_file_kvp_in_temp(
+    temp_dir, server, tmp_vsimem, CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED, location
+):
+
+    gdal.VSICurlClearCache()
+
+    def run_test(header_file):
+
+        with gdal.VSIFile(header_file, "wb") as f:
+            f.write(b"foo: bar\n")
+
+        try:
+
+            handler = webserver.SequentialHandler()
+            handler.add(
+                "HEAD",
+                "/test_vsicurl_header_file.bin",
+                200,
+                {"Content-Length": "3"},
+                expected_headers=(
+                    {}
+                    if CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED == "NO"
+                    else {"foo": "bar"}
+                ),
+            )
+
+            with gdal.config_option(
+                "CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED",
+                CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED,
+            ), webserver.install_http_handler(handler):
+                full_filename = f"/vsicurl?header_file={header_file}&url=http%3A%2F%2Flocalhost%3A{server.port}%2Ftest_vsicurl_header_file.bin"
+                if CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED == "NO":
+                    with pytest.raises(
+                        Exception,
+                        match=r"Use of 'header_file' key-value pair in /vsicurl\? is disabled by the CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED configuration option",
+                    ):
+                        statres = gdal.VSIStatL(full_filename)
+                else:
+                    statres = gdal.VSIStatL(full_filename)
+                    assert statres.size == 3
+
+        finally:
+            gdal.Unlink(header_file)
+
+    if location == "vsimem":
+        header_file = tmp_vsimem / "subdir" / ".." / "header_file.txt"
+        run_test(header_file)
+
+    elif location == "system_tmp":
+        # tempfile.gettempdir() may return a directory that is _not_
+        # recognized as a temporary directory on macOS
+        system_temp_dir = "/tmp"
+
+        if not gdal.VSIStatL(system_temp_dir):
+            pytest.skip(f"{system_temp_dir} does not exist")
+        import uuid
+
+        header_file = f"{system_temp_dir}/header_file_{uuid.uuid1()}.txt"
+        run_test(header_file)
+
+    else:
+        assert location == "TEMP"
+        import uuid
+
+        header_file = f"{temp_dir}/header_file{uuid.uuid1()}_.txt"
+        with gdal.config_option("TEMP", temp_dir):
+            run_test(header_file)
+
+
+###############################################################################
+# Test /vsicurl?header_file=<filename>&
+
+
+@gdaltest.enable_exceptions()
+def test_vsicurl_header_file_kvp_path_traversal(server):
+
+    gdal.VSICurlClearCache()
+
+    handler = webserver.SequentialHandler()
+    handler.add(
+        "HEAD",
+        "/test_vsicurl_header_file.bin",
+        200,
+        {"Content-Length": "3"},
+    )
+
+    with webserver.install_http_handler(handler):
+        full_filename = f"/vsicurl?header_file=/vsimem/../etc/passwd&url=http%3A%2F%2Flocalhost%3A{server.port}%2Ftest_vsicurl_header_file.bin"
+        with pytest.raises(
+            Exception,
+            match=r"Use of 'header_file=/vsimem/../etc/passwd' key-value pair in /vsicurl\? is disabled because it refers to a file stored in a non-temporary location",
+        ):
+            gdal.VSIStatL(full_filename)
+
+
+###############################################################################
+# Test /vsicurl?header_file=<filename>&
+
+
+@gdaltest.enable_exceptions()
+@pytest.mark.parametrize(
+    "CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED,expected_headers",
+    [
+        (None, {}),
+        ("ONLY_IN_TEMP", {}),
+        ("YES", {"foo": "bar"}),
+        ("NO", {}),
+    ],
+)
+def test_vsicurl_header_file_kvp_not_in_temp(
+    tmp_path, server, CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED, expected_headers
+):
+
+    # Note: since the /tmp directory is hardcoded in GDAL for temporary header files, we cannot use the tmp_path
+    # for them to test the failure case when CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED is set to "ONLY_IN_TEMP" (or None).
+    # For this reason, we will simulate a non-temporary location by using a fake path.
+
+    gdal.VSICurlClearCache()
+
+    temp_dir = tmp_path
+
+    # Make sure no header_file.txt is left in system's tmp
+    try:
+        gdal.Unlink(tempfile.gettempdir() + "/header_file.txt")
+    except RuntimeError:
+        pass
+
+    header_file = os.path.join(temp_dir, "header_file.txt")
+
+    try:
+
+        if (
+            CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED is None
+            or CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED == "ONLY_IN_TEMP"
+        ):
+            header_file = "/faketmp/header_file.txt"
+        else:
+            with gdal.VSIFile(header_file, "wb") as f:
+                f.write(b"foo: bar\n")
+
+        handler = webserver.SequentialHandler()
+        handler.add(
+            "HEAD",
+            "/test_vsicurl_header_file.bin",
+            200,
+            {"Content-Length": "3"},
+            expected_headers=expected_headers,
+        )
+
+        with gdal.config_option(
+            "CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED",
+            CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED,
+        ), webserver.install_http_handler(handler):
+            full_filename = f"/vsicurl?header_file={header_file}&url=http%3A%2F%2Flocalhost%3A{server.port}%2Ftest_vsicurl_header_file.bin"
+            if CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED != "YES":
+                with pytest.raises(Exception):
+                    statres = gdal.VSIStatL(full_filename)
+            else:
+                statres = gdal.VSIStatL(full_filename)
+                assert statres.size == 3
+
+    finally:
+        if (
+            CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED is not None
+            and CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED != "ONLY_IN_TEMP"
+        ):
+            gdal.Unlink(header_file)
+
+
+###############################################################################
 # Test GDAL_HTTP_MAX_CACHED_CONNECTIONS
 # This test is rather dummy as it cannot check the effect of setting the option
 
@@ -1896,3 +2133,188 @@ def test_vsicurl_test_redirect_301_to_url_ending_slash_and_then_403(server):
             gdal.VSIStatL("/vsicurl/http://localhost:%d/test_redirect" % server.port)
             is None
         )
+
+
+###############################################################################
+# Test server returning an Accept-Range header on HEAD, but without Content-Length
+# https://github.com/qgis/QGIS/issues/65800
+
+
+def test_vsicurl_head_accept_ranges_but_no_content_length(server):
+
+    gdal.VSICurlClearCache()
+
+    handler = webserver.SequentialHandler()
+    handler.add(
+        "HEAD",
+        "/test_head_accept_ranges_but_no_content_length",
+        200,
+        {
+            "Accept-ranges": "bytes",
+            "Transfer-encoding": "chunked",
+            "Content-Length": None,
+        },
+    )
+    handler.add(
+        "GET",
+        "/test_head_accept_ranges_but_no_content_length",
+        206,
+        {"Content-Range": "bytes 0-2/3"},
+        "foo",
+        expected_headers={"Range": "bytes=0-16383"},
+    )
+    with webserver.install_http_handler(handler):
+        assert (
+            gdal.VSIStatL(
+                "/vsicurl/http://localhost:%d/test_head_accept_ranges_but_no_content_length"
+                % server.port
+            ).size
+            == 3
+        )
+
+
+###############################################################################
+# Test server returning a Transfer-Encoding: chunked
+
+
+def test_vsicurl_transfer_encoding_chunked(server):
+
+    handler = webserver.SequentialHandler()
+    handler.add(
+        "HEAD",
+        "/test_vsicurl_transfer_encoding_chunked",
+        200,
+        {
+            "Accept-ranges": "bytes",
+            "Transfer-encoding": "chunked",
+            "Content-Length": None,
+        },
+    )
+
+    def method(request):
+        request.protocol_version = "HTTP/1.1"
+        request.send_response(200)
+        response = "xxx"
+        response = "%x\r\n%s\r\n0\r\n\r\n" % (len(response), response)
+        request.send_header("Content-type", "application/xml")
+        request.send_header("Transfer-Encoding", "chunked")
+        request.send_header("Connection", "close")
+        request.end_headers()
+        request.wfile.write(response.encode("ascii"))
+
+    handler.add("GET", "/test_vsicurl_transfer_encoding_chunked", custom_method=method)
+    with webserver.install_http_handler(handler):
+        with gdaltest.disable_exceptions(), gdaltest.error_raised(
+            gdal.CE_Failure, match="Server does not seem to support range requests"
+        ):
+            assert (
+                gdal.VSIStatL(
+                    "/vsicurl/http://localhost:%d/test_vsicurl_transfer_encoding_chunked"
+                    % server.port
+                )
+                is None
+            )
+
+
+###############################################################################
+# Test effect of GDAL_USE_CURL=NO
+
+
+@gdaltest.disable_exceptions()
+def test_vsicurl_GDAL_USE_CURL_disabled_runtime(server):
+
+    gdal.VSICurlClearCache()
+
+    with gdal.config_option("GDAL_USE_CURL", "NO"):
+
+        with gdaltest.error_raised(
+            gdal.CE_Failure, match="network access has been disabled at runtime"
+        ):
+            with webserver.install_http_handler(webserver.SequentialHandler()):
+                assert (
+                    gdal.VSIStatL(f"/vsicurl/http://localhost:{server.port}/x.tif")
+                    is None
+                )
+
+    gdal.VSICurlClearCache()
+
+    with gdal.config_option("GDAL_USE_CURL", "NO"):
+
+        with gdaltest.error_raised(
+            gdal.CE_Failure, match="network access has been disabled at runtime"
+        ):
+            with webserver.install_http_handler(webserver.SequentialHandler()):
+                assert (
+                    gdal.VSIFOpenL(
+                        f"/vsicurl/http://localhost:{server.port}/x.tif", "rb"
+                    )
+                    is None
+                )
+
+    with gdal.config_option("GDAL_USE_CURL", "NO"):
+
+        with gdaltest.error_raised(
+            gdal.CE_Failure, match="network access has been disabled at runtime"
+        ):
+            with webserver.install_http_handler(webserver.SequentialHandler()):
+                assert (
+                    gdal.VSIStatL(
+                        f"/vsicurl_streaming/http://localhost:{server.port}/x.tif"
+                    )
+                    is None
+                )
+
+    gdal.VSICurlClearCache()
+
+    with gdal.config_option("GDAL_USE_CURL", "NO"):
+
+        with gdaltest.error_raised(
+            gdal.CE_Failure, match="network access has been disabled at runtime"
+        ):
+            with webserver.install_http_handler(webserver.SequentialHandler()):
+                assert (
+                    gdal.VSIFOpenL(
+                        f"/vsicurl_streaming/http://localhost:{server.port}/x.tif", "rb"
+                    )
+                    is None
+                )
+
+
+###############################################################################
+
+
+@pytest.mark.network
+@pytest.mark.skipif(
+    "CI" in os.environ,
+    reason="too dependent on curl version",
+)
+def test_vsicurl_reuse_existing_connection():
+
+    gdal.VSICurlClearCache()
+
+    class MyHandler:
+        def __init__(self):
+            self.found_reuse = False
+
+        def handler(self, err_type, err_no, err_msg):
+            # FIXME: make that work with more curl versions...
+            if (
+                "Re-using existing connection with host raw.githubusercontent.com"
+                in err_msg
+            ):
+                self.found_reuse = True
+
+    handler = MyHandler()
+
+    with gdaltest.config_options(
+        {"CPL_DEBUG": "YES", "CPL_CURL_VERBOSE": "YES"}
+    ), gdaltest.error_handler(handler.handler):
+
+        gdal.VSIStatL(
+            "/vsicurl/https://raw.githubusercontent.com/OSGeo/gdal/refs/heads/release/3.13/CITATION"
+        )
+        gdal.VSIStatL(
+            "/vsicurl/https://raw.githubusercontent.com/OSGeo/gdal/refs/heads/release/3.13/CITATION.cff"
+        )
+
+    assert handler.found_reuse

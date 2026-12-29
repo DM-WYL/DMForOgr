@@ -96,11 +96,11 @@ JP2KAKRasterBand::JP2KAKRasterBand(int nBandIn, kdu_codestream oCodeStreamIn,
         !poBaseDSIn->bPromoteTo8Bit)
     {
         SetMetadataItem(
-            "NBITS",
+            GDALMD_NBITS,
             CPLString().Printf("%d", oCodeStream.get_bit_depth(nBand - 1)),
-            "IMAGE_STRUCTURE");
+            GDAL_MDD_IMAGE_STRUCTURE);
     }
-    SetMetadataItem("COMPRESSION", "JP2000", "IMAGE_STRUCTURE");
+    SetMetadataItem(GDALMD_COMPRESSION, "JP2000", GDAL_MDD_IMAGE_STRUCTURE);
 
     // Use tile dimension as block size, unless it is too big
     kdu_dims valid_tiles;
@@ -230,6 +230,16 @@ JP2KAKRasterBand::JP2KAKRasterBand(int nBandIn, kdu_codestream oCodeStreamIn,
         eInterp = GCI_BlueBand;
     }
     else
+    {
+        eInterp = GCI_GrayIndex;
+    }
+
+    // If the file declares a luminance/grayscale colour space, treat every
+    // band that is not explicitly an alpha or palette channel as a grayscale
+    // intensity band. Kakadu may expand the channel definition box with
+    // default RGB associations for extra components, so we override those.
+    if (poBaseDS->m_eColourSpace == JP2_sLUM_SPACE &&
+        eInterp != GCI_AlphaBand && eInterp != GCI_PaletteIndex)
     {
         eInterp = GCI_GrayIndex;
     }
@@ -774,6 +784,7 @@ GDALDataset *JP2KAKDataset::Open(GDALOpenInfo *poOpenInfo)
     kdu_client *jpip_client = nullptr;
     jp2_palette oJP2Palette;
     jp2_channels oJP2Channels;
+    jp2_colour_space eColourSpace = JP2_sRGB_SPACE;
 
     jp2_family_src *family = nullptr;
 
@@ -864,12 +875,14 @@ GDALDataset *JP2KAKDataset::Open(GDALOpenInfo *poOpenInfo)
             oJP2Channels = jp2_src->access_channels();
 
             jp2_colour oColors = jp2_src->access_colour();
-            if (oColors.get_space() != JP2_sRGB_SPACE &&
-                oColors.get_space() != JP2_sLUM_SPACE)
+            eColourSpace = oColors.get_space();
+
+            if (eColourSpace != JP2_sRGB_SPACE &&
+                eColourSpace != JP2_sLUM_SPACE)
             {
                 CPLDebug("JP2KAK",
                          "Unusual ColorSpace=%d, not further interpreted.",
-                         static_cast<int>(oColors.get_space()));
+                         static_cast<int>(eColourSpace));
             }
         }
         else if (poRawInput == nullptr)
@@ -897,6 +910,7 @@ GDALDataset *JP2KAKDataset::Open(GDALOpenInfo *poOpenInfo)
     try
     {
         poDS = new JP2KAKDataset();
+        poDS->m_eColourSpace = eColourSpace;
 
         poDS->poInput = poInput;
         poDS->poRawInput = poRawInput;
@@ -1023,7 +1037,7 @@ GDALDataset *JP2KAKDataset::Open(GDALOpenInfo *poOpenInfo)
         }
         if (pszOrder)
         {
-            poDS->SetMetadataItem("Corder", pszOrder, "IMAGE_STRUCTURE");
+            poDS->SetMetadataItem("Corder", pszOrder, GDAL_MDD_IMAGE_STRUCTURE);
         }
 
         poDS->bUseYCC = false;
@@ -2087,10 +2101,11 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
     // How many layers?
     int layer_count = 12;
 
-    if (CSLFetchNameValue(papszOptions, "LAYERS") != nullptr)
-        layer_count = atoi(CSLFetchNameValue(papszOptions, "LAYERS"));
-    else if (CSLFetchNameValue(papszOptions, "Clayers") != nullptr)
-        layer_count = atoi(CSLFetchNameValue(papszOptions, "Clayers"));
+    if (const char *pszLayers = CSLFetchNameValue(papszOptions, "LAYERS"))
+        layer_count = atoi(pszLayers);
+    else if (const char *pszCLayers =
+                 CSLFetchNameValue(papszOptions, "Clayers"))
+        layer_count = atoi(pszCLayers);
 
     // Establish how many bytes of data we want for each layer.
     // We take the quality as a percentage, so if QUALITY of 50 is
@@ -2098,9 +2113,7 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
     // We let the other layers be computed internally.
 
     const double dfQuality =
-        CSLFetchNameValue(papszOptions, "QUALITY") != nullptr
-            ? CPLAtof(CSLFetchNameValue(papszOptions, "QUALITY"))
-            : 20.0;
+        CPLAtof(CSLFetchNameValueDef(papszOptions, "QUALITY", "20"));
 
     if (dfQuality < 0.01 || dfQuality > 100.0)
     {
@@ -2287,11 +2300,14 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
         nTileYSize = 200 * TILE_CHUNK_SIZE;
     }
 
-    if (CSLFetchNameValue(papszOptions, "BLOCKXSIZE") != nullptr)
-        nTileXSize = atoi(CSLFetchNameValue(papszOptions, "BLOCKXSIZE"));
+    if (const char *pszBlockXSize =
+            CSLFetchNameValue(papszOptions, "BLOCKXSIZE"))
+        nTileXSize = atoi(pszBlockXSize);
 
-    if (CSLFetchNameValue(papszOptions, "BLOCKYSIZE") != nullptr)
-        nTileYSize = atoi(CSLFetchNameValue(papszOptions, "BLOCKYSIZE"));
+    if (const char *pszBlockYSize =
+            CSLFetchNameValue(papszOptions, "BLOCKYSIZE"))
+        nTileYSize = atoi(pszBlockYSize);
+
     if (nTileXSize <= 0 || nTileYSize <= 0)
     {
         CPLError(CE_Failure, CPLE_AppDefined,
@@ -2322,9 +2338,10 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
     // Work out the precision.
     int nBits = 0;
 
-    const char *pszNBITS = CSLFetchNameValue(papszOptions, "NBITS");
+    const char *pszNBITS = CSLFetchNameValue(papszOptions, GDALMD_NBITS);
     if (pszNBITS == nullptr)
-        pszNBITS = poPrototypeBand->GetMetadataItem("NBITS", "IMAGE_STRUCTURE");
+        pszNBITS = poPrototypeBand->GetMetadataItem(GDALMD_NBITS,
+                                                    GDAL_MDD_IMAGE_STRUCTURE);
     if (pszNBITS != nullptr)
     {
         nBits = atoi(pszNBITS);
@@ -2388,9 +2405,9 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
     jpx_family_tgt jpx_family;
     jpx_target jpx_out;
     const bool bIsJPX =
-        !EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "jpf") &&
-        !EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "jpc") &&
-        !EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "j2k") &&
+        !cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "jpf") &&
+        !cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "jpc") &&
+        !cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "j2k") &&
         !(pszCodec != NULL && EQUAL(pszCodec, "J2K"));
 #endif
 
@@ -2398,8 +2415,8 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
     jp2_target jp2_out;
     const char *pszCodec = CSLFetchNameValueDef(papszOptions, "CODEC", nullptr);
     const bool bIsJP2 =
-        (!EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "jpc") &&
-         !EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "j2k") &&
+        (!cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "jpc") &&
+         !cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "j2k") &&
 #ifdef KAKADU_JPX
          !bIsJPX &&
 #endif
@@ -2566,7 +2583,31 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
         // Set colour space information (mandatory).
         jp2_colour colour = jp2_out.access_colour();
 
-        if (bHaveCT || poSrcDS->GetRasterCount() == 3)
+        int redIndex = -1;
+        int greenIndex = -1;
+        int blueIndex = -1;
+        int grayIndex = -1;
+
+        for (int i = 0; i < poSrcDS->GetRasterCount(); i++)
+        {
+            const GDALColorInterp bandColor =
+                poSrcDS->GetRasterBand(i + 1)->GetColorInterpretation();
+
+            if (bandColor == GCI_RedBand)
+                redIndex = i;
+            else if (bandColor == GCI_GreenBand)
+                greenIndex = i;
+            else if (bandColor == GCI_BlueBand)
+                blueIndex = i;
+            else if (bandColor == GCI_GrayIndex)
+                grayIndex = i;
+        }
+
+        const bool bExplicitRGB =
+            redIndex != -1 && greenIndex != -1 && blueIndex != -1;
+        const bool bExplicitGray = grayIndex != -1;
+
+        if (bHaveCT)
         {
             colour.init(JP2_sRGB_SPACE);
         }
@@ -2592,23 +2633,49 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
             jp2_out.access_channels().set_colour_mapping(0, 0);
             jp2_out.access_channels().set_opacity_mapping(0, 1);
         }
+        else if (bExplicitRGB ||
+                 (poSrcDS->GetRasterCount() == 3 && !bExplicitGray))
+        {
+            // Treat as RGB either when explicitly marked as such, or when
+            // there are three bands with no explicit grayscale intent.
+            colour.init(JP2_sRGB_SPACE);
+            jp2_out.access_channels().init(3);
+            if (bExplicitRGB)
+            {
+                jp2_out.access_channels().set_colour_mapping(0, redIndex);
+                jp2_out.access_channels().set_colour_mapping(1, greenIndex);
+                jp2_out.access_channels().set_colour_mapping(2, blueIndex);
+            }
+            else
+            {
+                jp2_out.access_channels().set_colour_mapping(0, 0);
+                jp2_out.access_channels().set_colour_mapping(1, 1);
+                jp2_out.access_channels().set_colour_mapping(2, 2);
+            }
+        }
+        else if (bExplicitGray)
+        {
+            colour.init(JP2_sLUM_SPACE);
+            jp2_out.access_channels().init(1);
+            jp2_out.access_channels().set_colour_mapping(0, grayIndex);
+        }
         else
         {
             colour.init(JP2_sLUM_SPACE);
         }
 
         // Resolution.
-        if (poSrcDS->GetMetadataItem("TIFFTAG_XRESOLUTION") != nullptr &&
-            poSrcDS->GetMetadataItem("TIFFTAG_YRESOLUTION") != nullptr &&
-            poSrcDS->GetMetadataItem("TIFFTAG_RESOLUTIONUNIT") != nullptr)
+        const char *pszXRes = poSrcDS->GetMetadataItem("TIFFTAG_XRESOLUTION");
+        const char *pszYRes = poSrcDS->GetMetadataItem("TIFFTAG_YRESOLUTION");
+        const char *pszResUnit =
+            poSrcDS->GetMetadataItem("TIFFTAG_RESOLUTIONUNIT");
+        if (pszXRes && pszYRes && pszResUnit)
         {
             jp2_resolution res = jp2_out.access_resolution();
-            double dfXRes =
-                CPLAtof(poSrcDS->GetMetadataItem("TIFFTAG_XRESOLUTION"));
-            double dfYRes =
-                CPLAtof(poSrcDS->GetMetadataItem("TIFFTAG_YRESOLUTION"));
-
-            if (atoi(poSrcDS->GetMetadataItem("TIFFTAG_RESOLUTIONUNIT")) == 2)
+            double dfXRes = CPLAtof(pszXRes);
+            double dfYRes = CPLAtof(pszYRes);
+            int nResUnit = atoi(pszResUnit);
+            if (nResUnit == 2)
             {
                 // Convert pixels per inch to pixels per cm.
                 // TODO(schwehr): Change this to 1.0 / 2.54 if correct.
@@ -2689,7 +2756,8 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
         ((poSrcDS->GetGeoTransform(gt) == CE_None &&
           (gt.xorig != 0.0 || gt.xscale != 1.0 || gt.xrot != 0.0 ||
            gt.yorig != 0.0 || gt.yrot != 0.0 || std::abs(gt.yscale) != 1.0)) ||
-         poSrcDS->GetGCPCount() > 0 || poSrcDS->GetMetadata("RPC") != nullptr))
+         poSrcDS->GetGCPCount() > 0 ||
+         poSrcDS->GetMetadata(GDAL_MDD_RPC) != nullptr))
     {
         GDALJP2Metadata oJP2MD;
 
@@ -2704,7 +2772,7 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
             oJP2MD.SetGeoTransform(gt);
         }
 
-        oJP2MD.SetRPCMD(poSrcDS->GetMetadata("RPC"));
+        oJP2MD.SetRPCMD(poSrcDS->GetMetadata(GDAL_MDD_RPC));
 
         const char *const pszAreaOrPoint =
             poSrcDS->GetMetadataItem(GDALMD_AREA_OR_POINT);
@@ -3073,7 +3141,7 @@ static GDALDataset *JP2KAKCreateCopy(const char *pszFilename,
     oVSILTarget.close();
     if (!bOK)
     {
-        VSIUnlink(pszFilename);
+        VSIUnlinkOrEmit(pszFilename, CE_Failure);
         return nullptr;
     }
 

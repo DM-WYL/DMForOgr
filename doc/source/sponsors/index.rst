@@ -52,6 +52,13 @@ Silver
            :width: 240 px
            :target: https://google.com
 
+    .. container:: horizontal-logo
+
+        .. image:: ../../images/sponsors/logo-noaa.png
+           :class: img-logos
+           :width: 240 px
+           :target: https://nauticalcharts.noaa.gov/
+
 Bronze
 --------------------------------------------------------------------------------
 
@@ -98,6 +105,10 @@ Supporter
 
     .. container:: horizontal-logo
 
+        `GeoStandards.ch <https://geostandards.ch/>`__
+
+    .. container:: horizontal-logo
+
         `Kaplan Open Source Consulting <https://kaplanopensource.co.il/>`__
 
     .. container:: horizontal-logo
@@ -114,7 +125,11 @@ Supporter
 
     .. container:: horizontal-logo
 
-        `UAV4GEO <https://uav4geo.com/>`__
+        `WebODM <https://webodm.org/>`__
+
+    .. container:: horizontal-logo
+
+        `Equator Studios <https://equatorstudios.com/>`__
 
 
 .. raw:: html
@@ -161,6 +176,8 @@ Supporter
 
     .. note::
         Sponsors are listed in randomized order within their sponsorship level.
+
+.. _sponsorship_program:
 
 Sponsorship Program
 --------------------------------------------------------------------------------

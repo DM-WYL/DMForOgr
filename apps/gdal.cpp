@@ -16,6 +16,7 @@
 
 #include "gdal.h"
 
+#include <algorithm>
 #include <cassert>
 #include <utility>
 
@@ -39,15 +40,9 @@ static void EmitCompletion(std::unique_ptr<GDALAlgorithm> rootAlg,
     std::vector<std::string> args = argsIn;
 
     std::string ret;
-    const auto addSpace = [&ret]()
-    {
-        if (!ret.empty())
-            ret += " ";
-    };
-
     if (!args.empty() &&
         (args.back() == "--config" ||
-         STARTS_WITH(args.back().c_str(), "--config=") ||
+         cpl::starts_with(args.back(), "--config=") ||
          (args.size() >= 2 && args[args.size() - 2] == "--config")))
     {
         if (args.back() == "--config=" || args.back().back() != '=')
@@ -55,9 +50,8 @@ static void EmitCompletion(std::unique_ptr<GDALAlgorithm> rootAlg,
             CPLStringList aosConfigOptions(CPLGetKnownConfigOptions());
             for (const char *pszOpt : cpl::Iterate(aosConfigOptions))
             {
-                addSpace();
                 ret += pszOpt;
-                ret += '=';
+                ret += "=\n";
             }
             printf("%s", ret.c_str());
         }
@@ -67,8 +61,8 @@ static void EmitCompletion(std::unique_ptr<GDALAlgorithm> rootAlg,
     for (const auto &choice : rootAlg->GetAutoComplete(
              args, lastWordIsComplete, /*showAllOptions = */ true))
     {
-        addSpace();
-        ret += CPLString(choice).replaceAll(" ", "\\ ");
+        ret += choice;
+        ret += '\n';
     }
 
 #ifdef DEBUG_COMPLETION
@@ -108,7 +102,8 @@ MAIN_START(argc, argv)
                     if (strcmp(line.c_str(), "--config\n") == 0 &&
                         fgets(line.data(), LINE_SIZE, stdin))
                     {
-                        std::string osLine(line.c_str());
+                        const size_t nLen = strlen(line.c_str());
+                        std::string osLine(line.substr(0, nLen));
                         if (!osLine.empty() && osLine.back() == '\n')
                         {
                             osLine.pop_back();
@@ -204,7 +199,7 @@ MAIN_START(argc, argv)
         }
     }
 
-    // Process generic cmomand options
+    // Process generic command options
     argc = GDALGeneralCmdLineProcessor(
         argc, &argv, GDAL_OF_RASTER | GDAL_OF_VECTOR | GDAL_OF_MULTIDIM_RASTER);
     for (auto &pair : apOrigFormat)
@@ -254,14 +249,19 @@ MAIN_START(argc, argv)
         outputArg->IsOutput())
     {
         printf("%s", outputArg->Get<std::string>().c_str());
+        fflush(stdout);
     }
 
     const auto retCodeArg = alg->GetActualAlgorithm().GetArg("return-code");
     if (retCodeArg && retCodeArg->GetType() == GAAT_INTEGER &&
         retCodeArg->IsOutput())
     {
-        ret = retCodeArg->Get<int>();
+        ret = std::min(retCodeArg->Get<int>(), 255);
     }
+
+    alg.reset();
+
+    GDALDestroy();
 
     return ret;
 }

@@ -258,6 +258,7 @@ class MrSIDDataset final : public GDALJP2AbstractDataset
     explicit MrSIDDataset(int bIsJPEG2000);
     ~MrSIDDataset() override;
 
+    static GDALPamDataset *OpenPAM(GDALOpenInfo *poOpenInfo, int bIsJP2);
     static GDALDataset *Open(GDALOpenInfo *poOpenInfo, int bIsJP2);
 
     char **GetFileList() override;
@@ -1044,7 +1045,7 @@ CPLErr MrSIDDataset::IBuildOverviews(const char *, int, const int *, int,
 {
     CPLError(CE_Warning, CPLE_AppDefined,
              "MrSID overviews are built-in, so building external "
-             "overviews is unnecessary. Ignoring.\n");
+             "overviews is unnecessary. Ignoring.");
 
     return CE_None;
 }
@@ -1309,7 +1310,7 @@ CPLErr MrSIDDataset::OpenZoomLevel(lt_int32 iZoom)
     /*      projection                                                      */
     /* -------------------------------------------------------------------- */
     if (iZoom == 0 && m_oSRS.IsEmpty() &&
-        EQUAL(CPLGetExtensionSafe(GetDescription()).c_str(), "sid"))
+        cpl::equals_ci(CPLGetExtensionSafe(GetDescription()), "sid"))
     {
         const std::string l_osMETFilename =
             CPLResetExtensionSafe(GetDescription(), "met");
@@ -1411,6 +1412,11 @@ static GDALDataset *JP2Open(GDALOpenInfo *poOpenInfo)
 /************************************************************************/
 
 GDALDataset *MrSIDDataset::Open(GDALOpenInfo *poOpenInfo, int bIsJP2)
+{
+    return OpenPAM(poOpenInfo, bIsJP2);
+}
+
+GDALPamDataset *MrSIDDataset::OpenPAM(GDALOpenInfo *poOpenInfo, int bIsJP2)
 {
     if (poOpenInfo->fpL)
     {
@@ -1622,7 +1628,8 @@ GDALDataset *MrSIDDataset::Open(GDALOpenInfo *poOpenInfo, int bIsJP2)
              poDS->nRasterXSize, poDS->nRasterYSize, poDS->nBands);
 
     if (poDS->nBands > 1)
-        poDS->SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                              GDAL_MDD_IMAGE_STRUCTURE);
 
     if (bIsJP2)
     {
@@ -3198,7 +3205,7 @@ static GDALDataset *MrSIDCreateCopy(const char *pszFilename,
                  "MrSID driver ignores color table. "
                  "The source raster band will be considered as grey level.\n"
                  "Consider using color table expansion (-expand option in "
-                 "gdal_translate)\n");
+                 "gdal_translate)");
         if (bStrict)
             return nullptr;
     }
@@ -3266,7 +3273,7 @@ static GDALDataset *MrSIDCreateCopy(const char *pszFilename,
 
             // check for compression option
             const char *pszValue =
-                CSLFetchNameValue(papszOptions, "COMPRESSION");
+                CSLFetchNameValue(papszOptions, GDALMD_COMPRESSION);
             if (pszValue != nullptr)
                 poMG2ImageWriter->params().setCompressionRatio(
                     (float)CPLAtof(pszValue));
@@ -3412,7 +3419,8 @@ static GDALDataset *MrSIDCreateCopy(const char *pszFilename,
     /* -------------------------------------------------------------------- */
     /*      Re-open dataset, and copy any auxiliary pam information.         */
     /* -------------------------------------------------------------------- */
-    GDALPamDataset *poDS = (GDALPamDataset *)GDALOpen(pszFilename, GA_ReadOnly);
+    GDALOpenInfo oOpenInfo(pszFilename, GA_ReadOnly);
+    GDALPamDataset *poDS = OpenPAM(&oOpenInfo, /* bIsJP2 = */ false);
 
     if (poDS)
         poDS->CloneInfo(poSrcDS, GCIF_PAM_DEFAULT);
@@ -3447,7 +3455,7 @@ static GDALDataset *JP2CreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
                  "MrSID driver ignores color table. "
                  "The source raster band will be considered as grey level.\n"
                  "Consider using color table expansion (-expand option in "
-                 "gdal_translate)\n");
+                 "gdal_translate)");
         if (bStrict)
             return nullptr;
     }
@@ -3511,7 +3519,7 @@ static GDALDataset *JP2CreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
         oImageWriter.setWorldFileSupport(true);
 
     // check for compression option
-    const char *pszValue = CSLFetchNameValue(papszOptions, "COMPRESSION");
+    const char *pszValue = CSLFetchNameValue(papszOptions, GDALMD_COMPRESSION);
     if (pszValue != nullptr)
         oImageWriter.params().setCompressionRatio((float)CPLAtof(pszValue));
 
@@ -3544,7 +3552,7 @@ static GDALDataset *JP2CreateCopy(const char *pszFilename, GDALDataset *poSrcDS,
     /*      Re-open dataset, and copy any auxiliary pam information.         */
     /* -------------------------------------------------------------------- */
     GDALOpenInfo oOpenInfo(pszFilename, GA_ReadOnly);
-    GDALPamDataset *poDS = (GDALPamDataset *)JP2Open(&oOpenInfo);
+    GDALPamDataset *poDS = OpenPAM(&oOpenInfo, /* bIsJP2 = */ true);
 
     if (poDS)
         poDS->CloneInfo(poSrcDS, GCIF_PAM_DEFAULT);

@@ -497,7 +497,7 @@ IdrisiDataset::~IdrisiDataset()
             IdrisiRasterBand *poBand =
                 cpl::down_cast<IdrisiRasterBand *>(GetRasterBand(i + 1));
             poBand->ComputeStatistics(false, &dfMin, &dfMax, &dfMean, &dfStdDev,
-                                      nullptr, nullptr);
+                                      nullptr, nullptr, nullptr);
             /*
               dfMin = poBand->GetMinimum( &bSuccessMin );
               dfMax = poBand->GetMaximum( &bSuccessMax );
@@ -773,11 +773,12 @@ GDALDataset *IdrisiDataset::Open(GDALOpenInfo *poOpenInfo)
         // ----------------------------------------------------------------
 
         int nLine = -1;
-        for (int i = 0; (i < CSLCount(poDS->papszRDC)) && (nLine == -1); i++)
+        const int nRDCCount = CSLCount(poDS->papszRDC);
+        for (int i = 0; (i < nRDCCount) && (nLine == -1); i++)
             if (EQUALN(poDS->papszRDC[i], rdcLEGEND_CATS, 11))
                 nLine = i;  // get the line where legend cats is
 
-        if (nLine > 0)
+        if (nLine > 0 && nLine + 1 < nRDCCount)
         {
             int nCode = 0;
             int nCount = 0;
@@ -791,8 +792,11 @@ GDALDataset *IdrisiDataset::Open(GDALOpenInfo *poOpenInfo)
                         poDS->papszCategories,
                         CPLParseNameValue(poDS->papszRDC[nLine], nullptr));
                     nCount++;
-                    if (nCount < nCatCount)
-                        sscanf(poDS->papszRDC[++nLine], rdcCODE_N, &nCode);
+                    if (nCount >= nCatCount)
+                        break;
+                    if (nLine + 1 >= nRDCCount)
+                        break;
+                    sscanf(poDS->papszRDC[++nLine], rdcCODE_N, &nCode);
                 }
                 else
                     poDS->papszCategories =
@@ -992,7 +996,8 @@ GDALDataset *IdrisiDataset::Create(const char *pszFilename, int nXSize,
                   static_cast<vsi_l_offset>(nXSize) * nYSize * nTargetDTSize);
     VSIFCloseL(fp);
 
-    return (IdrisiDataset *)GDALOpen(pszFilename, GA_Update);
+    GDALOpenInfo oOpenInfo(pszFilename, GA_Update);
+    return Open(&oOpenInfo);
 }
 
 /************************************************************************/
@@ -1029,7 +1034,7 @@ GDALDataset *IdrisiDataset::CreateCopy(const char *pszFilename,
             CE_Failure, CPLE_AppDefined,
             "Attempt to create IDRISI dataset with an unsupported "
             "data type when there are three bands. Only BYTE allowed.\n"
-            "Try again by selecting a specific band to convert if possible.\n");
+            "Try again by selecting a specific band to convert if possible.");
         return nullptr;
     }
 
@@ -1282,7 +1287,7 @@ CPLErr IdrisiDataset::SetGeoTransform(const GDALGeoTransform &gt)
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "Attempt to set rotated geotransform on Idrisi Raster file.\n"
-                 "Idrisi Raster does not support rotation.\n");
+                 "Idrisi Raster does not support rotation.");
         return CE_Failure;
     }
 

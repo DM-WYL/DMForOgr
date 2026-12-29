@@ -35,11 +35,13 @@ class OGRGeoJSONSeqDataSource final : public GDALDataset
     friend class OGRGeoJSONSeqLayer;
 
     std::vector<std::unique_ptr<OGRLayer>> m_apoLayers{};
-    CPLString m_osTmpFile;
+    CPLString m_osTmpFile{};
     VSILFILE *m_fp = nullptr;
     bool m_bSupportsRead = true;
     bool m_bAtEOF = false;
     bool m_bIsRSSeparated = false;
+
+    CPL_DISALLOW_COPY_ASSIGN(OGRGeoJSONSeqDataSource)
 
   public:
     OGRGeoJSONSeqDataSource();
@@ -54,7 +56,7 @@ class OGRGeoJSONSeqDataSource final : public GDALDataset
     OGRLayer *ICreateLayer(const char *pszName,
                            const OGRGeomFieldDefn *poGeomFieldDefn,
                            CSLConstList papszOptions) override;
-    int TestCapability(const char *pszCap) const override;
+    bool TestCapability(const char *pszCap) const override;
 
     bool Open(GDALOpenInfo *poOpenInfo, GeoJSONSourceType nSrcType);
     bool Create(const char *pszName, CSLConstList papszOptions);
@@ -71,12 +73,12 @@ class OGRGeoJSONSeqLayer final : public OGRLayer
     bool m_bLayerDefnEstablished = false;
     bool m_bWriteOnlyLayer = false;
 
-    OGRGeoJSONBaseReader m_oReader;
-    CPLString m_osFIDColumn;
+    OGRGeoJSONBaseReader m_oReader{};
+    CPLString m_osFIDColumn{};
 
     size_t m_nMaxObjectSize = 0;
-    std::string m_osBuffer;
-    std::string m_osFeatureBuffer;
+    std::string m_osBuffer{};
+    std::string m_osFeatureBuffer{};
     size_t m_nPosInBuffer = 0;
     size_t m_nBufferValidSize = 0;
 
@@ -87,10 +89,12 @@ class OGRGeoJSONSeqLayer final : public OGRLayer
     GIntBig m_nNextFID = 0;
 
     std::unique_ptr<OGRCoordinateTransformation> m_poCT{};
-    OGRGeometryFactory::TransformWithOptionsCache m_oTransformCache;
-    OGRGeoJSONWriteOptions m_oWriteOptions;
+    OGRGeometryFactory::TransformWithOptionsCache m_oTransformCache{};
+    OGRGeoJSONWriteOptions m_oWriteOptions{};
 
     json_object *GetNextObject(bool bLooseIdentification);
+
+    CPL_DISALLOW_COPY_ASSIGN(OGRGeoJSONSeqLayer)
 
   public:
     OGRGeoJSONSeqLayer(OGRGeoJSONSeqDataSource *poDS, const char *pszName);
@@ -119,7 +123,7 @@ class OGRGeoJSONSeqLayer final : public OGRLayer
     }
 
     GIntBig GetFeatureCount(int) override;
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
     OGRErr ICreateFeature(OGRFeature *poFeature) override;
     OGRErr CreateField(const OGRFieldDefn *, int) override;
 
@@ -133,9 +137,7 @@ class OGRGeoJSONSeqLayer final : public OGRLayer
 /*                      OGRGeoJSONSeqDataSource()                       */
 /************************************************************************/
 
-OGRGeoJSONSeqDataSource::OGRGeoJSONSeqDataSource()
-{
-}
+OGRGeoJSONSeqDataSource::OGRGeoJSONSeqDataSource() = default;
 
 /************************************************************************/
 /*                      ~OGRGeoJSONSeqDataSource()                      */
@@ -149,7 +151,7 @@ OGRGeoJSONSeqDataSource::~OGRGeoJSONSeqDataSource()
     }
     if (!m_osTmpFile.empty())
     {
-        VSIUnlink(m_osTmpFile);
+        VSIUnlinkOrEmit(m_osTmpFile, CE_Failure);
     }
 }
 
@@ -284,7 +286,7 @@ OGRLayer *OGRGeoJSONSeqDataSource::ICreateLayer(
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRGeoJSONSeqDataSource::TestCapability(const char *pszCap) const
+bool OGRGeoJSONSeqDataSource::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, ODsCCreateLayer))
         return eAccess == GA_Update;
@@ -536,7 +538,7 @@ json_object *OGRGeoJSONSeqLayer::GetNextObject(bool bLooseIdentification)
         }
         else
         {
-            // No separator ? then accummulate
+            // No separator ? then accumulate
             m_osFeatureBuffer.append(m_osBuffer.data() + m_nPosInBuffer,
                                      m_nBufferValidSize - m_nPosInBuffer);
             if (m_nMaxObjectSize > 0 &&
@@ -666,7 +668,7 @@ GIntBig OGRGeoJSONSeqLayer::GetFeatureCount(int bForce)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRGeoJSONSeqLayer::TestCapability(const char *pszCap) const
+bool OGRGeoJSONSeqLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCStringsAsUTF8))
         return true;
@@ -843,8 +845,8 @@ bool OGRGeoJSONSeqDataSource::Open(GDALOpenInfo *poOpenInfo,
         }
         else
         {
-            CPLHTTPResult *pResult =
-                GeoJSONHTTPFetchWithContentTypeHeader(pszUnprefixedFilename);
+            CPLHTTPResult *pResult = GeoJSONHTTPFetchWithContentTypeHeader(
+                pszUnprefixedFilename, false, nullptr);
             if (!pResult)
             {
                 return FALSE;
@@ -918,7 +920,7 @@ bool OGRGeoJSONSeqDataSource::Create(const char *pszName,
 
     eAccess = GA_Update;
 
-    m_bIsRSSeparated = EQUAL(CPLGetExtensionSafe(pszName).c_str(), "GEOJSONS");
+    m_bIsRSSeparated = cpl::equals_ci(CPLGetExtensionSafe(pszName), "GEOJSONS");
 
     return true;
 }

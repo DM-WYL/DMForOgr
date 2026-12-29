@@ -79,6 +79,7 @@ June 05, 2003 Abe Taaheri / Bruce Beaumont
 #include "mfhdf.h"
 #include "hcomp.h"
 #include "HdfEosDef.h"
+#include "hfile.h"
 #include <math.h>
 
 #include "hdf4compat.h"
@@ -146,14 +147,14 @@ static struct swathRegion *SWXRegion[NSWATHREGN];
 /* Swath Prototypes (internal routines) */
 static intn SWchkswid(int32, const char *, int32 *, int32 *, int32 *);
 static int32 SWfinfo(int32, const char *, const char *, int32 *,
-                     int32 [], int32 *, char *);
+                     int32 [], int32 *, char *, size_t dimlistsize);
 static intn SWwrrdattr(int32, const char *, int32, int32, const char *, VOIDP);
 static intn SW1dfldsrch(int32, int32, const char *, const char *, int32 *,
                         int32 *, int32 *);
 static intn SWSDfldsrch(int32, int32, const char *, int32 *, int32 *,
                         int32 *, int32 *, int32 [], int32 *);
 static intn SWwrrdfield(int32, const char *, const char *,
-                        int32 [], int32 [], int32 [], VOIDP);
+                        int32 [], int32 [], int32 [], VOIDP, size_t datbufsize);
 static int32 SWinqfields(int32, const char *, char *, int32 [], int32 []);
 
 /*----------------------------------------------------------------------------|
@@ -301,9 +302,13 @@ SWattach(int32 fid, const char *swathname)
 		/* Get name and class of Vgroup */
 		/* ---------------------------- */
 		vgid[0] = Vattach(HDFfid, vgRef, "r");
-		Vgetname(vgid[0], name);
+		VgetnameSafe(vgid[0], name, sizeof(name));
+#if LIBVER_MAJOR == 4 && LIBVER_MINOR >= 4
+        size_t sz = sizeof(class);
+        Vgetclass(vgid[0], class, &sz);
+#else
 		Vgetclass(vgid[0], class);
-
+#endif
 
 		/*
 		 * If Vgroup with swathname and class SWATH found, load
@@ -363,7 +368,8 @@ SWattach(int32 fid, const char *swathname)
 		    /* -------------------- */
 		    status = SWchkswid(swathID, "SWattach", &dum,
 				       &sdInterfaceID, &dum);
-
+            if (status < 0)
+                return -1;
 
 		    /* Access swath "Geolocation" SDS */
 		    /* ------------------------------ */
@@ -681,7 +687,7 @@ SWdiminfo(int32 swathID, const char *dimname)
 	    free(utlstr);
 	    return -1;
 	}
-	Vgetname(SWXSwath[sID].IDTable, swathname);
+	VgetnameSafe(SWXSwath[sID].IDTable, swathname, sizeof(swathname));
 
 	/* Get pointers to "Dimension" section within SM */
 	metabuf = (char *) EHmetagroup(sdInterfaceID, swathname, "s",
@@ -705,7 +711,7 @@ SWdiminfo(int32 swathID, const char *dimname)
 	    /* Set endptr at end of dimension definition entry */
 	    metaptrs[1] = strstr(metaptrs[0], "\t\t\tEND_OBJECT");
 
-	    status = EHgetmetavalue(metaptrs, "Size", utlstr);
+	    status = EHgetmetavalue(metaptrs, "Size", utlstr, UTLSTR_MAX_SIZE);
 
 	    if (status == 0)
 	    {
@@ -728,433 +734,6 @@ SWdiminfo(int32 swathID, const char *dimname)
     free(utlstr);
 
     return (size);
-}
-
-
-
-
-/*----------------------------------------------------------------------------|
-|  BEGIN_PROLOG                                                               |
-|                                                                             |
-|  FUNCTION: SWmapinfo                                                        |
-|                                                                             |
-|  DESCRIPTION: Returns dimension mapping information                         |
-|                                                                             |
-|                                                                             |
-|  Return Value    Type     Units     Description                             |
-|  ============   ======  =========   =====================================   |
-|  status         intn                return status (0) SUCCEED, (-1) FAIL    |
-|                                                                             |
-|  INPUTS:                                                                    |
-|  swathID        int32               swath structure id                      |
-|  geodim         char                geolocation dimension name              |
-|  datadim        char                data dimension name                     |
-|                                                                             |
-|  OUTPUTS:                                                                   |
-|  offset         int32               mapping offset                          |
-|  increment      int32               mapping increment                       |
-|                                                                             |
-|  NOTES:                                                                     |
-|                                                                             |
-|                                                                             |
-|   Date     Programmer   Description                                         |
-|  ======   ============  =================================================   |
-|  Jun 96   Joel Gales    Original Programmer                                 |
-|  Aug 96   Joel Gales    Make metadata ODL compliant                         |
-|  Jan 97   Joel Gales    Check for metadata error status from EHgetmetavalue |
-|                                                                             |
-|  END_PROLOG                                                                 |
------------------------------------------------------------------------------*/
-intn
-SWmapinfo(int32 swathID, const char *geodim, const char *datadim, int32 * offset,
-	  int32 * increment)
-
-{
-    intn            status;	/* routine return status variable */
-    intn            statmeta = 0;	/* EHgetmetavalue return status */
-
-    int32           fid;	/* HDF-EOS file ID */
-    int32           sdInterfaceID;	/* HDF SDS interface ID */
-    int32           swVgrpID;	/* Swath root Vgroup ID */
-    int32           idOffset = SWIDOFFSET;	/* Swath ID offset */
-
-    char           *metabuf;	/* Pointer to structural metadata (SM) */
-    char           *metaptrs[2];/* Pointers to begin and end of SM section */
-    char            swathname[80];	/* Swath Name */
-    char           *utlstr;	/* Utility string */
-
-
-    /* Allocate space for utility string */
-    /* --------------------------------- */
-    utlstr = (char *) calloc(UTLSTR_MAX_SIZE, sizeof(char));
-    if(utlstr == NULL)
-    {
-	HEpush(DFE_NOSPACE,"SWmapinfo", __FILE__, __LINE__);
-	return(-1);
-    }
-    /* Initialize return values */
-    *offset = -1;
-    *increment = -1;
-
-    /* Check Swath ID */
-    status = SWchkswid(swathID, "SWmapinfo", &fid, &sdInterfaceID, &swVgrpID);
-
-    if (status == 0)
-    {
-	/* Get swath name */
-	int sID = swathID % idOffset;
-	if (sID >= NSWATH)
-	{
-	    free(utlstr);
-	    return -1;
-	}
-	Vgetname(SWXSwath[sID].IDTable, swathname);
-
-	/* Get pointers to "DimensionMap" section within SM */
-	metabuf = (char *) EHmetagroup(sdInterfaceID, swathname, "s",
-				       "DimensionMap", metaptrs);
-	if(metabuf == NULL)
-	{
-	    free(utlstr);
-	    return(-1);
-	}
-
-	/* Search for mapping - GeoDim/DataDim (surrounded by quotes) */
-	snprintf(utlstr, UTLSTR_MAX_SIZE, "%s%s%s%s%s", "\t\t\t\tGeoDimension=\"", geodim,
-		"\"\n\t\t\t\tDataDimension=\"", datadim, "\"\n");
-	metaptrs[0] = strstr(metaptrs[0], utlstr);
-
-	/*
-	 * If mapping found within swath structure then get offset and
-	 * increment value
-	 */
-	if (metaptrs[0] < metaptrs[1] && metaptrs[0] != NULL)
-	{
-	    /* Get Offset */
-	    statmeta = EHgetmetavalue(metaptrs, "Offset", utlstr);
-	    if (statmeta == 0)
-	    {
-		*offset = atoi(utlstr);
-	    }
-	    else
-	    {
-		status = -1;
-		HEpush(DFE_GENAPP, "SWmapinfo", __FILE__, __LINE__);
-		HEreport("\"Offset\" string not found in metadata.\n");
-	    }
-
-
-	    /* Get Increment */
-	    statmeta = EHgetmetavalue(metaptrs, "Increment", utlstr);
-	    if (statmeta == 0)
-	    {
-		*increment = atoi(utlstr);
-	    }
-	    else
-	    {
-		status = -1;
-		HEpush(DFE_GENAPP, "SWmapinfo", __FILE__, __LINE__);
-		HEreport("\"Increment\" string not found in metadata.\n");
-	    }
-	}
-	else
-	{
-	    status = -1;
-	    HEpush(DFE_GENAPP, "SWmapinfo", __FILE__, __LINE__);
-	    HEreport("Mapping \"%s/%s\" not found.\n", geodim, datadim);
-	}
-
-	free(metabuf);
-    }
-    free(utlstr);
-    return (status);
-}
-
-
-
-
-/*----------------------------------------------------------------------------|
-|  BEGIN_PROLOG                                                               |
-|                                                                             |
-|  FUNCTION: SWidxmapinfo                                                     |
-|                                                                             |
-|  DESCRIPTION: Returns l_indexed mapping information                           |
-|                                                                             |
-|                                                                             |
-|  Return Value    Type     Units     Description                             |
-|  ============   ======  =========   =====================================   |
-|  gsize          int32               Number of l_index values (sz of geo dim)  |
-|                                                                             |
-|  INPUTS:                                                                    |
-|  swathID        int32               swath structure id                      |
-|  geodim         char                geolocation dimension name              |
-|  datadim        char                data dimension name                     |
-|                                                                             |
-|                                                                             |
-|  OUTPUTS:                                                                   |
-|  l_index          int32               array of l_index values                   |
-|                                                                             |
-|  NOTES:                                                                     |
-|                                                                             |
-|                                                                             |
-|   Date     Programmer   Description                                         |
-|  ======   ============  =================================================   |
-|  Jun 96   Joel Gales    Original Programmer                                 |
-|                                                                             |
-|  END_PROLOG                                                                 |
------------------------------------------------------------------------------*/
-int32
-SWidxmapinfo(int32 swathID, const char *geodim, const char *datadim, int32 l_index[])
-{
-    intn            status;	/* routine return status variable */
-
-    int32           fid;	/* HDF-EOS file ID */
-    int32           sdInterfaceID;	/* HDF SDS interface ID */
-    int32           swVgrpID;	/* Swath root Vgroup ID */
-    int32           idOffset = SWIDOFFSET;	/* Swath ID offset */
-    int32           vgid;	/* Swath Attributes Vgroup ID */
-    int32           vdataID;	/* Index Mapping Vdata ID */
-    int32           gsize = -1;	/* Size of geo dim */
-
-    char            utlbuf[256];/* Utility buffer */
-
-
-    /* Check Swath ID */
-    status = SWchkswid(swathID, "SWidxmapinfo",
-		       &fid, &sdInterfaceID, &swVgrpID);
-
-    if (status == 0)
-    {
-	/* Find Index Mapping Vdata with Swath Attributes Vgroup */
-	snprintf(utlbuf, sizeof(utlbuf), "%s%s%s%s", "INDXMAP:", geodim, "/", datadim);
-	int sID = swathID % idOffset;
-	if (sID >= NSWATH)
-	{
-	    return -1;
-	}
-	vgid = SWXSwath[sID].VIDTable[2];
-	vdataID = EHgetid(fid, vgid, utlbuf, 1, "r");
-
-	/* If found then get geodim size & read l_index mapping values */
-	if (vdataID != -1)
-	{
-	    gsize = SWdiminfo(swathID, geodim);
-
-	    VSsetfields(vdataID, "Index");
-	    VSread(vdataID, (uint8 *) l_index, 1, FULL_INTERLACE);
-	    VSdetach(vdataID);
-	}
-	else
-	{
-	    /*status = -1;*/
-	    HEpush(DFE_GENAPP, "SWidxmapinfo", __FILE__, __LINE__);
-	    HEreport("Index Mapping \"%s\" not found.\n", utlbuf);
-	}
-    }
-    return (gsize);
-}
-
-
-
-
-/*----------------------------------------------------------------------------|
-|  BEGIN_PROLOG                                                               |
-|                                                                             |
-|  FUNCTION: SWcompinfo                                                       |
-|                                                                             |
-|  DESCRIPTION:                                                               |
-|                                                                             |
-|                                                                             |
-|  Return Value    Type     Units     Description                             |
-|  ============   ======  =========   =====================================   |
-|  status         intn                                                        |
-|                                                                             |
-|  INPUTS:                                                                    |
-|  swathID        int32                                                       |
-|  compcode       int32                                                       |
-|  compparm       intn                                                        |
-|                                                                             |
-|                                                                             |
-|  OUTPUTS:                                                                   |
-|             None                                                            |
-|                                                                             |
-|  NOTES:                                                                     |
-|                                                                             |
-|                                                                             |
-|   Date     Programmer   Description                                         |
-|  ======   ============  =================================================   |
-|  Oct 96   Joel Gales    Original Programmer                                 |
-|  Jan 97   Joel Gales    Check for metadata error status from EHgetmetavalue |
-|                                                                             |
-|  END_PROLOG                                                                 |
------------------------------------------------------------------------------*/
-intn
-SWcompinfo(int32 swathID, const char *fieldname, int32 * compcode, intn compparm[])
-{
-    intn            i;		/* Loop Index */
-    intn            status;	/* routine return status variable */
-    intn            statmeta = 0;	/* EHgetmetavalue return status */
-
-    int32           fid;	/* HDF-EOS file ID */
-    int32           sdInterfaceID;	/* HDF SDS interface ID */
-    int32           swVgrpID;	/* Swath root Vgroup ID */
-    int32           idOffset = SWIDOFFSET;	/* Swath ID offset */
-
-    char           *metabuf;	/* Pointer to structural metadata (SM) */
-    char           *metaptrs[2];/* Pointers to begin and end of SM section */
-    char            swathname[80];	/* Swath Name */
-    char           *utlstr;     /* Utility string */
-
-    const char           *HDFcomp[5] = {"HDFE_COMP_NONE", "HDFE_COMP_RLE",
-	"HDFE_COMP_NBIT", "HDFE_COMP_SKPHUFF",
-    "HDFE_COMP_DEFLATE"};	/* Compression Codes */
-
-    /* Allocate space for utility string */
-    /* --------------------------------- */
-    utlstr = (char *) calloc(UTLSTR_MAX_SIZE, sizeof(char));
-    if(utlstr == NULL)
-    {
-	HEpush(DFE_NOSPACE,"SWcompinfo", __FILE__, __LINE__);
-	return(-1);
-    }
-
-    /* Check Swath ID */
-    status = SWchkswid(swathID, "SWcompinfo",
-		       &fid, &sdInterfaceID, &swVgrpID);
-
-    if (status == 0)
-    {
-	/* Get swath name */
-	int sID = swathID % idOffset;
-	if (sID >= NSWATH)
-	{
-	    free(utlstr);
-	    return -1;
-	}
-	Vgetname(SWXSwath[sID].IDTable, swathname);
-
-	/* Get pointers to "DataField" section within SM */
-	metabuf = (char *) EHmetagroup(sdInterfaceID, swathname, "s",
-				       "DataField", metaptrs);
-	if(metabuf == NULL)
-	{
-	    free(utlstr);
-	    return(-1);
-	}
-	/* Search for field */
-	snprintf(utlstr, UTLSTR_MAX_SIZE, "%s%s%s", "\"", fieldname, "\"\n");
-	metaptrs[0] = strstr(metaptrs[0], utlstr);
-
-	/* If not found then search in "GeoField" section */
-	if (metaptrs[0] > metaptrs[1] || metaptrs[0] == NULL)
-	{
-	    free(metabuf);
-
-	    /* Get pointers to "GeoField" section within SM */
-	    metabuf = (char *) EHmetagroup(sdInterfaceID, swathname, "s",
-					   "GeoField", metaptrs);
-	    if(metabuf == NULL)
-	    {
-		free(utlstr);
-		return(-1);
-	    }
-	    /* Search for field */
-	    snprintf(utlstr, UTLSTR_MAX_SIZE, "%s%s%s", "\"", fieldname, "\"\n");
-	    metaptrs[0] = strstr(metaptrs[0], utlstr);
-	}
-
-
-	/* If field found and user wants compression code ... */
-	if (metaptrs[0] < metaptrs[1] && metaptrs[0] != NULL)
-	{
-	    if (compcode != NULL)
-	    {
-		/* Set endptr at end of field's definition entry */
-		metaptrs[1] = strstr(metaptrs[0], "\t\t\tEND_OBJECT");
-
-		/* Get compression type */
-		statmeta = EHgetmetavalue(metaptrs, "CompressionType", utlstr);
-
-		/*
-		 * Default is no compression if "CompressionType" string not
-		 * in metadata
-		 */
-		*compcode = HDFE_COMP_NONE;
-
-		/* If compression code is found ... */
-		if (statmeta == 0)
-		{
-		    /* Loop through compression types until match */
-		    for (i = 0; i < 5; i++)
-		    {
-			if (strcmp(utlstr, HDFcomp[i]) == 0)
-			{
-			    *compcode = i;
-			    break;
-			}
-		    }
-		}
-	    }
-
-	    /* If user wants compression parameters ... */
-	    if (compparm != NULL && compcode != NULL)
-	    {
-		/* Initialize to zero */
-		for (i = 0; i < 4; i++)
-		{
-		    compparm[i] = 0;
-		}
-
-		/*
-		 * Get compression parameters if NBIT or DEFLATE compression
-		 */
-		if (*compcode == HDFE_COMP_NBIT)
-		{
-		    statmeta =
-			EHgetmetavalue(metaptrs, "CompressionParams", utlstr);
-		    if (statmeta == 0)
-		    {
-			sscanf(utlstr, "(%d,%d,%d,%d)",
-			       &compparm[0], &compparm[1],
-			       &compparm[2], &compparm[3]);
-		    }
-		    else
-		    {
-			status = -1;
-			HEpush(DFE_GENAPP, "SWcompinfo", __FILE__, __LINE__);
-			HEreport(
-				 "\"CompressionParams\" string not found in metadata.\n");
-		    }
-		}
-		else if (*compcode == HDFE_COMP_DEFLATE)
-		{
-		    statmeta =
-			EHgetmetavalue(metaptrs, "DeflateLevel", utlstr);
-		    if (statmeta == 0)
-		    {
-			sscanf(utlstr, "%d", &compparm[0]);
-		    }
-		    else
-		    {
-			status = -1;
-			HEpush(DFE_GENAPP, "SWcompinfo", __FILE__, __LINE__);
-			HEreport(
-			"\"DeflateLevel\" string not found in metadata.\n");
-		    }
-		}
-	    }
-	}
-	else
-	{
-	    HEpush(DFE_GENAPP, "SWcompinfo", __FILE__, __LINE__);
-	    HEreport("Fieldname \"%s\" not found.\n", fieldname);
-	}
-
-	free(metabuf);
-    }
-    free(utlstr);
-
-    return (status);
 }
 
 
@@ -1196,7 +775,7 @@ SWcompinfo(int32 swathID, const char *fieldname, int32 * compcode, intn compparm
 -----------------------------------------------------------------------------*/
 static int32
 SWfinfo(int32 swathID, const char *fieldtype, const char *fieldname,
-        int32 *rank, int32 dims[], int32 *numbertype, char *dimlist)
+        int32 *rank, int32 dims[], int32 *numbertype, char *dimlist, size_t dimlistsize)
 
 {
     intn            i;		/* Loop index */
@@ -1204,8 +783,8 @@ SWfinfo(int32 swathID, const char *fieldtype, const char *fieldname,
     intn            status;	/* routine return status variable */
     intn            statmeta = 0;	/* EHgetmetavalue return status */
 
-    int32           fid;	/* HDF-EOS file ID */
-    int32           sdInterfaceID;	/* HDF SDS interface ID */
+    int32           fid = 0;	/* HDF-EOS file ID */
+    int32           sdInterfaceID = 0;	/* HDF SDS interface ID */
     int32           idOffset = SWIDOFFSET;	/* Swath ID offset */
     int32           fsize;	/* field size in bytes */
     int32           ndims = 0;	/* Number of dimensions */
@@ -1247,7 +826,7 @@ SWfinfo(int32 swathID, const char *fieldtype, const char *fieldname,
         free(utlstr);
         return -1;
     }
-    Vgetname(SWXSwath[sID].IDTable, swathname);
+    VgetnameSafe(SWXSwath[sID].IDTable, swathname, sizeof(swathname));
 
     /* Get pointers to appropriate "Field" section within SM */
     if (strcmp(fieldtype, "Geolocation Fields") == 0)
@@ -1272,6 +851,12 @@ SWfinfo(int32 swathID, const char *fieldtype, const char *fieldname,
 	}
     }
 
+    if (!metaptrs[0])
+    {
+        free(utlstr);
+        free(metabuf);
+        return -1;
+    }
 
     /* Search for field */
     snprintf(utlstr, UTLSTR_MAX_SIZE, "%s%s%s", "\"", fieldname, "\"\n");
@@ -1281,7 +866,7 @@ SWfinfo(int32 swathID, const char *fieldtype, const char *fieldname,
     if (metaptrs[0] < metaptrs[1] && metaptrs[0] != NULL)
     {
 	/* Get DataType string */
-	statmeta = EHgetmetavalue(metaptrs, "DataType", utlstr);
+	statmeta = EHgetmetavalue(metaptrs, "DataType", utlstr, UTLSTR_MAX_SIZE);
 
 	/* Convert to numbertype code */
 	if (statmeta == 0)
@@ -1297,15 +882,26 @@ SWfinfo(int32 swathID, const char *fieldtype, const char *fieldname,
 	/*
 	 * Get DimList string and trim off leading and trailing parens "()"
 	 */
-	statmeta = EHgetmetavalue(metaptrs, "DimList", utlstr);
+	statmeta = EHgetmetavalue(metaptrs, "DimList", utlstr, UTLSTR_MAX_SIZE);
 
 	if (statmeta == 0)
 	{
-	    memmove(utlstr, utlstr + 1, strlen(utlstr) - 2);
-	    utlstr[strlen(utlstr) - 2] = 0;
+	    const size_t len = strlen(utlstr);
+	    if (len >= 2 && utlstr[0] == '(' && utlstr[len-1] == ')')
+	    {
+	        memmove(utlstr, utlstr + 1, len - 2);
+	        utlstr[len - 2] = '\0';
+	    }
 
 	    /* Parse trimmed DimList string and get rank */
-	    ndims = EHparsestr(utlstr, ',', ptr, slen);
+	    ndims = EHparsestr(utlstr, ',', ptr, CPL_ARRAYSIZE(ptr), slen, CPL_ARRAYSIZE(slen));
+        if (ndims < 0)
+        {
+            free(utlstr);
+            free(metabuf);
+            HEpush(DFE_NOSPACE, "SWfinfo", __FILE__, __LINE__);
+            return -1;
+        }
 	    *rank = ndims;
 	}
 	else
@@ -1326,21 +922,44 @@ SWfinfo(int32 swathID, const char *fieldtype, const char *fieldname,
 	 * Get dimension sizes and concatenate dimension names to dimension
 	 * list
 	 */
-	for (i = 0; i < ndims; i++)
-	{
-	    memcpy(dimstr, ptr[i] + 1, slen[i] - 2);
-	    dimstr[slen[i] - 2] = 0;
-	    dims[i] = SWdiminfo(swathID, dimstr);
-	    if (dimlist != NULL)
-	    {
-		if (i > 0)
-		{
-		    strcat(dimlist, ",");
-		}
-		strcat(dimlist, dimstr);
-	    }
-
-	}
+    size_t dimlistlen = 0;
+    dims[0] = 0;
+    for (i = 0; i < ndims; i++)
+    {
+        if (slen[i] >= 2)
+        {
+            if ((size_t)(slen[i] - 2) >= sizeof(dimstr))
+            {
+                HEpush(DFE_GENAPP, "SWfinfo", __FILE__, __LINE__);
+                HEreport("Size of dimstr variable too short.\n");
+                return -1;
+            }
+            memcpy(dimstr, ptr[i] + 1, slen[i] - 2);
+            dimstr[slen[i] - 2] = 0;
+        }
+        else
+        {
+            dimstr[0] = 0;
+        }
+        dims[i] = SWdiminfo(swathID, dimstr);
+        if (dimlist != NULL)
+        {
+            const int spaceForComma = ((i > 0) ? 1 : 0);
+            if (dimlistlen + spaceForComma + strlen(dimstr) >= dimlistsize)
+            {
+                HEpush(DFE_GENAPP, "SWfinfo", __FILE__, __LINE__);
+                HEreport("Size of dimlist variable too short.\n");
+                return -1;
+            }
+            if (i > 0)
+            {
+                strcpy(dimlist + dimlistlen, ",");
+                ++dimlistlen;
+            }
+            strcpy(dimlist + dimlistlen, dimstr);
+            dimlistlen += strlen(dimstr);
+        }
+    }
 
 
 	/* Appendable Field Section */
@@ -1454,7 +1073,7 @@ SWfinfo(int32 swathID, const char *fieldtype, const char *fieldname,
 -----------------------------------------------------------------------------*/
 intn
 SWfieldinfo(int32 swathID, const char *fieldname, int32 * rank, int32 dims[],
-	    int32 * numbertype, char *dimlist)
+	    int32 * numbertype, char *dimlist, size_t dimlistsize)
 
 {
     intn            status;	/* routine return status variable */
@@ -1471,13 +1090,13 @@ SWfieldinfo(int32 swathID, const char *fieldname, int32 * rank, int32 dims[],
     {
 	/* Check for field within Geolocatation Fields */
 	status = SWfinfo(swathID, "Geolocation Fields", fieldname,
-			 rank, dims, numbertype, dimlist);
+			 rank, dims, numbertype, dimlist, dimlistsize);
 
 	/* If not there then check within Data Fields */
 	if (status == -1)
 	{
 	    status = SWfinfo(swathID, "Data Fields", fieldname,
-			     rank, dims, numbertype, dimlist);
+			     rank, dims, numbertype, dimlist, dimlistsize);
 	}
 
 	/* If not there either then can't be found */
@@ -1821,7 +1440,7 @@ SWinqdims(int32 swathID, char *dimnames, int32 dims[])
 	        free(utlstr);
 	        return -1;
 	    }
-	    Vgetname(SWXSwath[sID].IDTable, swathname);
+	    VgetnameSafe(SWXSwath[sID].IDTable, swathname, sizeof(swathname));
 
 	    /* Get pointers to "Dimension" section within SM */
 	    metabuf = (char *) EHmetagroup(sdInterfaceID, swathname, "s",
@@ -1853,7 +1472,7 @@ SWinqdims(int32 swathID, char *dimnames, int32 dims[])
 		    {
 			/* Check 1st for old meta data then new */
 			/* ------------------------------------ */
-			EHgetmetavalue(metaptrs, "OBJECT", utlstr);
+			EHgetmetavalue(metaptrs, "OBJECT", utlstr, UTLSTR_MAX_SIZE);
 
 			/*
 			 * If OBJECT value begins with double quote then old
@@ -1864,7 +1483,7 @@ SWinqdims(int32 swathID, char *dimnames, int32 dims[])
 			{
 			    metaptrs[0] =
 				strstr(metaptrs[0], "\t\t\t\tDimensionName=");
-			    EHgetmetavalue(metaptrs, "DimensionName", utlstr);
+			    EHgetmetavalue(metaptrs, "DimensionName", utlstr, UTLSTR_MAX_SIZE);
 			}
 
 			/* Strip off double quotes */
@@ -1883,7 +1502,7 @@ SWinqdims(int32 swathID, char *dimnames, int32 dims[])
 		    /* Get Dimension Size (if desired) */
 		    if (dims != NULL)
 		    {
-			EHgetmetavalue(metaptrs, "Size", utlstr);
+			EHgetmetavalue(metaptrs, "Size", utlstr, UTLSTR_MAX_SIZE);
 			size = atoi(utlstr);
 			dims[nDim] = size;
 		    }
@@ -1992,7 +1611,7 @@ SWinqmaps(int32 swathID, char *dimmaps, int32 offset[], int32 increment[])
 	        free(utlstr);
 	        return -1;
 	    }
-	    Vgetname(SWXSwath[sID].IDTable, swathname);
+	    VgetnameSafe(SWXSwath[sID].IDTable, swathname, sizeof(swathname));
 
 	    /* Get pointers to "DimensionMap" section within SM */
 	    metabuf = (char *) EHmetagroup(sdInterfaceID, swathname, "s",
@@ -2022,7 +1641,7 @@ SWinqmaps(int32 swathID, char *dimmaps, int32 offset[], int32 increment[])
 		    if (dimmaps != NULL)
 		    {
 			/* Get Geo Dim, remove quotes, add "/" */
-			EHgetmetavalue(metaptrs, "GeoDimension", utlstr);
+			EHgetmetavalue(metaptrs, "GeoDimension", utlstr, UTLSTR_MAX_SIZE);
 			REMQUOTE(utlstr);
 			strcat(utlstr, "/");
 
@@ -2036,7 +1655,7 @@ SWinqmaps(int32 swathID, char *dimmaps, int32 offset[], int32 increment[])
 			strcat(dimmaps, utlstr);
 
 			/* Get Data Dim, remove quotes */
-			EHgetmetavalue(metaptrs, "DataDimension", utlstr);
+			EHgetmetavalue(metaptrs, "DataDimension", utlstr, UTLSTR_MAX_SIZE);
 			REMQUOTE(utlstr);
 
 			/* Add to map list */
@@ -2046,7 +1665,7 @@ SWinqmaps(int32 swathID, char *dimmaps, int32 offset[], int32 increment[])
 		    /* Get Offset (if desired) */
 		    if (offset != NULL)
 		    {
-			EHgetmetavalue(metaptrs, "Offset", utlstr);
+			EHgetmetavalue(metaptrs, "Offset", utlstr, UTLSTR_MAX_SIZE);
 			off = atoi(utlstr);
 			offset[nMap] = off;
 		    }
@@ -2054,7 +1673,7 @@ SWinqmaps(int32 swathID, char *dimmaps, int32 offset[], int32 increment[])
 		    /* Get Increment (if desired) */
 		    if (increment != NULL)
 		    {
-			EHgetmetavalue(metaptrs, "Increment", utlstr);
+			EHgetmetavalue(metaptrs, "Increment", utlstr, UTLSTR_MAX_SIZE);
 			incr = atoi(utlstr);
 			increment[nMap] = incr;
 		    }
@@ -2083,175 +1702,6 @@ SWinqmaps(int32 swathID, char *dimmaps, int32 offset[], int32 increment[])
 
     return (nMap);
 }
-
-
-
-
-
-/*----------------------------------------------------------------------------|
-|  BEGIN_PROLOG                                                               |
-|                                                                             |
-|  FUNCTION: SWinqidxmaps                                                     |
-|                                                                             |
-|  DESCRIPTION: Returns l_indexed mappings and l_index sizes                      |
-|                                                                             |
-|                                                                             |
-|  Return Value    Type     Units     Description                             |
-|  ============   ======  =========   =====================================   |
-|  nMap           int32               Number of l_indexed dimension mappings    |
-|                                                                             |
-|  INPUTS:                                                                    |
-|  swathID        int32               swath structure ID                      |
-|                                                                             |
-|  OUTPUTS:                                                                   |
-|  idxmaps        char                l_indexed dimension mappings              |
-|                                     (comma-separated)                       |
-|  idxsizes       int32               Number of elements in each mapping      |
-|                                                                             |
-|                                                                             |
-|  NOTES:                                                                     |
-|                                                                             |
-|                                                                             |
-|   Date     Programmer   Description                                         |
-|  ======   ============  =================================================   |
-|  Jun 96   Joel Gales    Original Programmer                                 |
-|  Aug 96   Joel Gales    Make metadata ODL compliant                         |
-|  Feb 97   Joel Gales    Set nMap to -1 if status = -1                       |
-|                                                                             |
-|  END_PROLOG                                                                 |
------------------------------------------------------------------------------*/
-int32
-SWinqidxmaps(int32 swathID, char *idxmaps, int32 idxsizes[])
-
-{
-    intn            status;	/* routine return status variable */
-
-    int32           fid;	/* HDF-EOS file ID */
-    int32           sdInterfaceID;	/* HDF SDS interface ID */
-    int32           swVgrpID;	/* Swath root Vgroup ID */
-    int32           idOffset = SWIDOFFSET;	/* Swath ID offset */
-    int32           nMap = 0;	/* Number of mappings */
-
-    char           *metabuf;	/* Pointer to structural metadata (SM) */
-    char           *metaptrs[2];/* Pointers to begin and end of SM section */
-    char            swathname[80];	/* Swath Name */
-    char           *utlstr;     /* Utility string */
-    char           *slash;	/* Pointer to slash */
-
-
-    /* Allocate space for utility string */
-    /* --------------------------------- */
-    utlstr = (char *) calloc(UTLSTR_MAX_SIZE, sizeof(char));
-    if(utlstr == NULL)
-    {
-	HEpush(DFE_NOSPACE,"SWinqidxmaps", __FILE__, __LINE__);
-	return(-1);
-    }
-    /* Check for valid swath id */
-    status = SWchkswid(swathID, "SWinqidxmaps", &fid,
-		       &sdInterfaceID, &swVgrpID);
-
-    if (status == 0)
-    {
-	/* If mapping names or l_index sizes desired ... */
-	/* ------------------------------------------- */
-	if (idxmaps != NULL || idxsizes != NULL)
-	{
-	    /* Get swath name */
-	    int sID = swathID % idOffset;
-	    if (sID >= NSWATH)
-	    {
-	        free(utlstr);
-	        return -1;
-	    }
-	    Vgetname(SWXSwath[sID].IDTable, swathname);
-
-	    /* Get pointers to "IndexDimensionMap" section within SM */
-	    metabuf = (char *) EHmetagroup(sdInterfaceID, swathname, "s",
-					   "IndexDimensionMap", metaptrs);
-	    if(metabuf == NULL)
-	    {
-		free(utlstr);
-		return(-1);
-	    }
-	    /* If mapping names are desired then "clear" name buffer */
-	    if (idxmaps != NULL)
-	    {
-		idxmaps[0] = 0;
-	    }
-
-	    /* Begin loop through mapping entries in metadata */
-	    /* ---------------------------------------------- */
-	    while (1)
-	    {
-		/* Search for OBJECT string */
-		metaptrs[0] = strstr(metaptrs[0], "\t\tOBJECT=");
-
-		/* If found within "IndexDimensionMap" metadata section ... */
-		if (metaptrs[0] < metaptrs[1] && metaptrs[0] != NULL)
-		{
-		    /* Get Geo & Data Dimensions and # of indices */
-		    if (idxmaps != NULL)
-		    {
-			/* Get Geo Dim, remove quotes, add "/" */
-			EHgetmetavalue(metaptrs, "GeoDimension", utlstr);
-			REMQUOTE(utlstr);
-			strcat(utlstr, "/");
-
-			/* If not first map then add comma delimiter. */
-			if (nMap > 0)
-			{
-			    strcat(idxmaps, ",");
-			}
-
-			/* Add to map list */
-			strcat(idxmaps, utlstr);
-
-
-			/* Get Index size (if desired) */
-			if (idxsizes != NULL)
-			{
-			    /* Parse off geo dimension and find its size */
-			    slash = strchr(utlstr, '/');
-			    if (slash) *slash = 0;
-			    idxsizes[nMap] = SWdiminfo(swathID, utlstr);
-			}
-
-
-			/* Get Data Dim, remove quotes */
-			EHgetmetavalue(metaptrs, "DataDimension", utlstr);
-			REMQUOTE(utlstr);
-
-			/* Add to map list */
-			    strcat(idxmaps, utlstr);
-		    }
-
-		    /* Increment number of maps */
-		    nMap++;
-		}
-		else
-		    /* No more mappings found */
-		{
-		    break;
-		}
-	    }
-	    free(metabuf);
-	}
-    }
-
-
-    /* Set nMap to -1 if error status exists */
-    /* ------------------------------------- */
-    if (status == -1)
-    {
-	nMap = -1;
-    }
-    free(utlstr);
-
-    return (nMap);
-}
-
-
 
 
 /*----------------------------------------------------------------------------|
@@ -2344,7 +1794,7 @@ SWinqfields(int32 swathID, const char *fieldtype, char *fieldlist, int32 rank[],
 	        free(utlstr2);
 	        return -1;
 	    }
-	    Vgetname(SWXSwath[sID].IDTable, swathname);
+	    VgetnameSafe(SWXSwath[sID].IDTable, swathname, sizeof(swathname));
 
 	    /* Get pointers to "GeoField" or "DataField" section within SM */
 	    if (strcmp(fieldtype, "Geolocation Fields") == 0)
@@ -2382,7 +1832,7 @@ SWinqfields(int32 swathID, const char *fieldtype, char *fieldlist, int32 rank[],
 
 	    /* Begin loop through mapping entries in metadata */
 	    /* ---------------------------------------------- */
-	    while (1)
+	    while (metaptrs[0])
 	    {
 		/* Search for OBJECT string */
 		metaptrs[0] = strstr(metaptrs[0], "\t\tOBJECT=");
@@ -2395,7 +1845,7 @@ SWinqfields(int32 swathID, const char *fieldtype, char *fieldlist, int32 rank[],
 		    {
 			/* Check 1st for old meta data then new */
 			/* ------------------------------------ */
-			EHgetmetavalue(metaptrs, "OBJECT", utlstr);
+			EHgetmetavalue(metaptrs, "OBJECT", utlstr, UTLSTR_MAX_SIZE);
 
 			/*
 			 * If OBJECT value begins with double quote then old
@@ -2410,7 +1860,7 @@ SWinqfields(int32 swathID, const char *fieldtype, char *fieldlist, int32 rank[],
 			    strcat(utlstr, utlstr2);
 			    strcat(utlstr, "=");
 			    metaptrs[0] = strstr(metaptrs[0], utlstr);
-			    EHgetmetavalue(metaptrs, utlstr2, utlstr);
+			    EHgetmetavalue(metaptrs, utlstr2, utlstr, UTLSTR_MAX_SIZE);
 			}
 
 			/* Strip off double quotes */
@@ -2430,7 +1880,7 @@ SWinqfields(int32 swathID, const char *fieldtype, char *fieldlist, int32 rank[],
 		    /* Get Numbertype */
 		    if (numbertype != NULL)
 		    {
-			EHgetmetavalue(metaptrs, "DataType", utlstr);
+			EHgetmetavalue(metaptrs, "DataType", utlstr, UTLSTR_MAX_SIZE);
 			numbertype[nFld] = EHnumstr(utlstr);
 		    }
 		    /*
@@ -2439,8 +1889,14 @@ SWinqfields(int32 swathID, const char *fieldtype, char *fieldlist, int32 rank[],
 		     */
 		    if (rank != NULL)
 		    {
-			EHgetmetavalue(metaptrs, "DimList", utlstr);
-			rank[nFld] = EHparsestr(utlstr, ',', ptr, slen);
+			EHgetmetavalue(metaptrs, "DimList", utlstr, UTLSTR_MAX_SIZE);
+			rank[nFld] = EHparsestr(utlstr, ',', ptr, CPL_ARRAYSIZE(ptr), slen, CPL_ARRAYSIZE(slen));
+            if (rank[nFld] < 0)
+            {
+                HEpush(DFE_NOSPACE, "SWinqfields", __FILE__, __LINE__);
+                status = -1;
+                break;
+            }
 		    }
 		    /* Increment number of fields */
 		    nFld++;
@@ -2646,7 +2102,7 @@ SWnentries(int32 swathID, int32 entrycode, int32 * strbufsize)
 	    free(utlstr);
 	    return -1;
 	}
-	Vgetname(SWXSwath[sID].IDTable, swathname);
+	VgetnameSafe(SWXSwath[sID].IDTable, swathname, sizeof(swathname));
 
 	/* Zero out string buffer size */
 	*strbufsize = 0;
@@ -2753,11 +2209,10 @@ SWnentries(int32 swathID, int32 entrycode, int32 * strbufsize)
 
             /* Begin loop through entries in metadata */
             /* -------------------------------------- */
-            while (1)
+            while (metaptrs[0])
             {
                 /* Search for first string */
-                strcpy(utlstr, &valName[0][0]);
-                strcat(utlstr, "=");
+                snprintf(utlstr, UTLSTR_MAX_SIZE, "%s=", &valName[0][0]);
                 metaptrs[0] = strstr(metaptrs[0], utlstr);
 
                 /* If found within relevant metadata section ... */
@@ -2768,8 +2223,12 @@ SWnentries(int32 swathID, int32 entrycode, int32 * strbufsize)
                         /*
                          * Get all string values Don't count quotes
                          */
-                        EHgetmetavalue(metaptrs, &valName[i][0], utlstr);
-                        *strbufsize += (int32)strlen(utlstr) - 2;
+                        EHgetmetavalue(metaptrs, &valName[i][0], utlstr, UTLSTR_MAX_SIZE);
+                        const size_t len = strlen(utlstr);
+                        if( len >= 2 && utlstr[0] == '"' && utlstr[len-1] == '"' )
+                            *strbufsize += (int32)len - 2;
+                        else
+                            *strbufsize += (int32)len;
                     }
                     /* Increment number of entries */
                     nEntries++;
@@ -3043,7 +2502,7 @@ SWSDfldsrch(int32 swathID, int32 sdInterfaceID, const char *fieldname,
 	    {
 		/* Get swath name */
 		/* -------------- */
-		Vgetname(SWXSwath[sID].IDTable, swathname);
+		VgetnameSafe(SWXSwath[sID].IDTable, swathname, sizeof(swathname));
 
 
 		/* Get pointers to "MergedFields" section within SM */
@@ -3076,11 +2535,20 @@ SWSDfldsrch(int32 swathID, int32 sdInterfaceID, const char *fieldname,
 		    metaptrs[0] = strstr(oldmetaptr, utlstr);
 		}
 
-
-		/* Get field list and strip off leading and trailing quotes */
-		EHgetmetavalue(metaptrs, "FieldList", name);  /* not return status --xhua */
-		memmove(name, name + 1, strlen(name) - 2);
-		name[strlen(name) - 2] = 0;
+        /* Get field list and strip off leading and trailing quotes */
+        if (EHgetmetavalue(metaptrs, "FieldList", name, sizeof(name)) == 0)
+        {
+            const size_t len = strlen(name);
+            if (len >= 2 && name[0] == '"' && name[len-1] == '"')
+            {
+                memmove(name, name + 1, strlen(name) - 2);
+                name[strlen(name) - 2] = 0;
+            }
+        }
+        else
+        {
+            name[0] = '\0';
+        }
 
 		/* Search for desired field within merged field list */
 		snprintf(utlstr, UTLSTR_MAX_SIZE, "%s%s%s", "\"", fieldname, "\"");
@@ -3208,7 +2676,7 @@ SWSDfldsrch(int32 swathID, int32 sdInterfaceID, const char *fieldname,
 -----------------------------------------------------------------------------*/
 static intn
 SWwrrdfield(int32 swathID, const char *fieldname, const char *code,
-	    int32 start[], int32 stride[], int32 edge[], VOIDP datbuf)
+	    int32 start[], int32 stride[], int32 edge[], VOIDP datbuf, size_t datbufsize)
 
 {
     intn            i;		/* Loop index */
@@ -3227,11 +2695,11 @@ SWwrrdfield(int32 swathID, const char *fieldname, const char *code,
     int32           fldsize;	/* Field size */
     int32           nrec;	/* Number of records in Vdata */
 
-    int32           offset[8];	/* I/O offset (start) */
-    int32           incr[8];	/* I/O increment (stride) */
-    int32           count[8];	/* I/O count (edge) */
-    int32           dims[8];	/* Field/SDS dimensions */
-    int32           mrgOffset;	/* Merged field offset */
+    int32           offset[H4_MAX_VAR_DIMS + 1] = {0};	/* I/O offset (start) */
+    int32           incr[H4_MAX_VAR_DIMS + 1];	/* I/O increment (stride) */
+    int32           count[H4_MAX_VAR_DIMS + 1];	/* I/O count (edge) */
+    int32           dims[H4_MAX_VAR_DIMS];	/* Field/SDS dimensions */
+    int32           mrgOffset = 0;	/* Merged field offset */
     int32           nflds;	/* Number of fields in Vdata */
     int32           strideOne;	/* Strides = 1 flag */
 
@@ -3242,6 +2710,8 @@ SWwrrdfield(int32 swathID, const char *fieldname, const char *code,
     char           *ptr[64];	/* String pointer array */
     char            fieldlist[256];	/* Vdata field list */
 
+    for (i = 0; i < H4_MAX_VAR_DIMS + 1; ++i)
+        incr[i] = 1;
 
     /* Check for valid swath ID */
     /* ------------------------ */
@@ -3429,6 +2899,35 @@ SWwrrdfield(int32 swathID, const char *fieldname, const char *code,
 	    }
 	    else
 	    {
+            /* Check consistency between SD and EOS metadata */
+            int32 iSWRank = 0;
+            int32 aiSWDimSizes[H4_MAX_VAR_DIMS] = {0};
+            int32 iSWNumType = 0;
+            char szGeoDimList[128] = {0};
+
+            int32 iRank = 0;
+            int32 aiDimSizes[H4_MAX_VAR_DIMS] = {0};
+            int32 iNumType = 0;
+            int32 nAttrs = 0;
+            if (SWfieldinfo(sdid, fieldname, &iSWRank, aiSWDimSizes,
+                            &iSWNumType, szGeoDimList,
+                            sizeof(szGeoDimList)) < 0 ||
+                SDgetinfo(sdid, (char*)fieldname, &iRank, aiDimSizes,
+                          &iNumType, &nAttrs) < 0 ||
+                iRank != iSWRank || iNumType != iSWNumType)
+            {
+                HEpush(DFE_NOSPACE,"SWwrrdfield", __FILE__, __LINE__);
+                return(-1);
+            }
+            for(i = 0; i < iRank; ++i)
+            {
+                if (aiDimSizes[i] != aiSWDimSizes[i])
+                {
+                    HEpush(DFE_NOSPACE,"SWwrrdfield", __FILE__, __LINE__);
+                    return(-1);
+                }
+            }
+
 		status = SDreaddata(sdid, offset, incr, count,
 				    (VOIDP) datbuf);
 	    }
@@ -3492,7 +2991,7 @@ SWwrrdfield(int32 swathID, const char *fieldname, const char *code,
 		    /* ---------------------------------------------- */
 		    VSgetfields(vdataID, fieldlist);
 		    dum = EHstrwithin(fieldname, fieldlist, ',');
-		    nflds = EHparsestr(fieldlist, ',', ptr, NULL);
+		    nflds = EHparsestr(fieldlist, ',', ptr, CPL_ARRAYSIZE(ptr), NULL, 0);
 
 
 		    /* Get Merged Field Offset (if any) */
@@ -3572,6 +3071,7 @@ SWwrrdfield(int32 swathID, const char *fieldname, const char *code,
 		    /* --------------------- */
 		    nrec = VSwrite(vdataID, buf, count[0] * incr[0],
 				   FULL_INTERLACE);
+            (void)nrec; // FIXME
 
 		    free(fillbuf);
                     if (status > 0)
@@ -3584,6 +3084,15 @@ SWwrrdfield(int32 swathID, const char *fieldname, const char *code,
 		    /* ------------ */
 		    status = VSsetfields(vdataID, fieldname);
 		    fldsize = VSsizeof(vdataID, (char *)fieldname);
+
+            if (count[0] < 0 || fldsize <= 0 ||
+                (size_t)count[0] > datbufsize / (size_t)fldsize)
+            {
+                VSdetach(vdataID);
+                HEpush(DFE_RANGE, "SWwrrdfield", __FILE__, __LINE__);
+                return(-1);
+            }
+
 		    buf = (uint8 *) calloc(fldsize, count[0] * incr[0]);
 		    if(buf == NULL)
 		    {
@@ -3663,13 +3172,13 @@ SWwrrdfield(int32 swathID, const char *fieldname, const char *code,
 -----------------------------------------------------------------------------*/
 intn
 SWreadfield(int32 swathID, const char *fieldname,
-	    int32 start[], int32 stride[], int32 edge[], VOIDP buffer)
+	    int32 start[], int32 stride[], int32 edge[], VOIDP buffer, size_t buffersize)
 
 {
     intn            status = 0;	/* routine return status variable */
 
     status = SWwrrdfield(swathID, fieldname, "r", start, stride, edge,
-			 buffer);
+			 buffer, buffersize);
     return (status);
 }
 
@@ -3710,7 +3219,7 @@ SWgetfillvalue(int32 swathID, const char *fieldname, VOIDP fillval)
     int32           dims[8];	/* Dimensions array */
     int32           dum;	/* Dummy variable */
 
-    char            name[80];	/* Fill value "attribute" name */
+    char            name[84];	/* Fill value "attribute" name */
 
     /* Check for valid swath ID */
     status = SWchkswid(swathID, "SWgetfillvalue", &dum, &dum, &dum);
@@ -3718,14 +3227,21 @@ SWgetfillvalue(int32 swathID, const char *fieldname, VOIDP fillval)
     if (status == 0)
     {
 	/* Get field info */
-	status = SWfieldinfo(swathID, fieldname, &dum, dims, &nt, NULL);
+	status = SWfieldinfo(swathID, fieldname, &dum, dims, &nt, NULL, 0);
 
 	if (status == 0)
 	{
 	    /* Read fill value attribute */
-	    strcpy(name, "_FV_");
-	    strcat(name, fieldname);
-	    status = SWreadattr(swathID, name, fillval);
+	    const int ret = snprintf(name, sizeof(name), "_FV_%s", fieldname);
+	    if (ret < 0 || (size_t) ret >= sizeof(name))
+	    {
+	        status = -1;
+	        HEpush(DFE_GENAPP, "SWgetfillvalue", __FILE__, __LINE__);
+	        HEreport("Attribute name \"_FV_%s\" exceeds the maximum allowable length.\n", fieldname);
+	    } else
+	    {
+	        status = SWreadattr(swathID, name, fillval);
+	    }
 	}
 	else
 	{
@@ -3803,7 +3319,7 @@ SWdetach(int32 swathID)
 	{
 	    return -1;
 	}
-	Vgetname(SWXSwath[sID].IDTable, swathname);
+	VgetnameSafe(SWXSwath[sID].IDTable, swathname, sizeof(swathname));
 
 
 	/* Create 1D "orphaned" fields */
@@ -3866,7 +3382,7 @@ SWdetach(int32 swathID)
 	{
 	    if (SWX1dcomb[3 * i + 1] == SWXSwath[sID].IDTable)
 	    {
-		memcpy(&SWX1dcomb[3 * i],
+		memmove(&SWX1dcomb[3 * i],
 		       &SWX1dcomb[3 * (i + 1)],
 		       (512 - i - 1) * 3 * 4);
 	    }
@@ -3963,142 +3479,6 @@ SWclose(int32 fid)
     /* Call EHclose to perform file close */
     /* ---------------------------------- */
     status = EHclose(fid);
-
-    return (status);
-}
-
-/*----------------------------------------------------------------------------|
-|  BEGIN_PROLOG                                                               |
-|                                                                             |
-|  FUNCTION: SWgeomapinfo                                                     |
-|                                                                             |
-|  DESCRIPTION: Returns mapping information for dimension                     |
-|                                                                             |
-|                                                                             |
-|  Return Value    Type     Units     Description                             |
-|  ============   ======  =========   =====================================   |
-|  status         intn                2 for l_indexed mapping, 1 for regular    |
-|                                     mapping, 0 if the dimension is not      |
-|                                     and (-1) FAIL                           |
-|                                                                             |
-|  INPUTS:                                                                    |
-|  swathID        int32               swath structure id                      |
-|  geodim         char                geolocation dimension name              |
-|                                                                             |
-|  OUTPUTS:                                                                   |
-|                                                                             |
-|  NONE                                                                       |
-|                                                                             |
-|  NOTES:                                                                     |
-|                                                                             |
-|                                                                             |
-|   Date     Programmer   Description                                         |
-|  ======   ============  =================================================   |
-|  Aug 97   Abe Taaheri   Original Programmer                                 |
-|  Sept 97  DaW           Modified return value so errors can be trapped      |
-|                                                                             |
-|  END_PROLOG                                                                 |
------------------------------------------------------------------------------*/
-intn
-SWgeomapinfo(int32 swathID, const char *geodim)
-
-{
-    intn            status;	/* routine return status variable */
-
-    int32           fid;	/* HDF-EOS file ID */
-    int32           sdInterfaceID;	/* HDF SDS interface ID */
-    int32           swVgrpID;	/* Swath root Vgroup ID */
-    int32           idOffset = SWIDOFFSET;	/* Swath ID offset */
-
-    char           *metabufr;	/* Pointer to structural metadata (SM) */
-    char           *metabufi;	/* Pointer to structural metadata (SM) */
-    char           *metaptrsr[2];/* Pointers to begin and end of SM section */
-    char           *metaptrsi[2];/* Pointers to begin and end of SM section */
-    char            swathname[80];	/* Swath Name */
-    char           *utlstrr;	 /* Utility string */
-    char           *utlstri;	 /* Utility string */
-
-
-    /* Allocate space for utility string */
-    /* --------------------------------- */
-    utlstrr = (char *) calloc(UTLSTR_MAX_SIZE, sizeof(char));
-    if(utlstrr == NULL)
-    {
-	HEpush(DFE_NOSPACE,"SWgeomapinfo", __FILE__, __LINE__);
-	return(-1);
-    }
-    utlstri = (char *) calloc(UTLSTR_MAX_SIZE, sizeof(char));
-    if(utlstri == NULL)
-    {
-	HEpush(DFE_NOSPACE,"SWgeomapinfo", __FILE__, __LINE__);
-	free(utlstrr);
-	return(-1);
-    }
-    status = -1;
-
-    /* Check for valid swath id */
-    status = SWchkswid(swathID, "SWgeomapinfo", &fid, &sdInterfaceID, &swVgrpID);
-    if (status == 0)
-    {
-	/* Get swath name */
-	int sID = swathID % idOffset;
-	if (sID >= NSWATH)
-	{
-	    free(utlstrr);
-	    free(utlstri);
-	    return -1;
-	}
-	Vgetname(SWXSwath[sID].IDTable, swathname);
-
-	/* Get pointers to "DimensionMap" section within SM */
-	metabufr = EHmetagroup(sdInterfaceID, swathname, "s",
-				       "DimensionMap", metaptrsr);
-
-	if(metabufr == NULL)
-	{
-	    free(utlstrr);
-	    free(utlstri);
-	    return(-1);
-	}
-	/* Search for mapping - GeoDim/DataDim (surrounded by quotes) */
-	snprintf(utlstrr, UTLSTR_MAX_SIZE, "%s%s%s", "\t\t\t\tGeoDimension=\"", geodim,
-		"\"\n\t\t\t\tDataDimension=");
-	metaptrsr[0] = strstr(metaptrsr[0], utlstrr);
-
-	/* Get pointers to "IndexDimensionMap" section within SM */
-	metabufi = EHmetagroup(sdInterfaceID, swathname, "s",
-				       "IndexDimensionMap", metaptrsi);
-	if(metabufi == NULL)
-	{
-	    free(utlstrr);
-	    free(utlstri);
-	    return(-1);
-	}
-	/* Search for mapping - GeoDim/DataDim (surrounded by quotes) */
-	snprintf(utlstri, UTLSTR_MAX_SIZE, "%s%s%s", "\t\t\t\tGeoDimension=\"", geodim,
-		"\"\n\t\t\t\tDataDimension=");
-	metaptrsi[0] = strstr(metaptrsi[0], utlstri);
-
-	/*
-	** If regular mapping found add 1 to status
-        ** If l_indexed mapping found add 2
-        */
-	if (metaptrsr[0] < metaptrsr[1] && metaptrsr[0] != NULL)
-	{
-	    status = status + 1;
-        }
-
-        if (metaptrsi[0] < metaptrsi[1] && metaptrsi[0] != NULL)
-        {
-           status = status + 2;
-        }
-
-	free(metabufr);
-	free(metabufi);
-    }
-
-    free(utlstrr);
-    free(utlstri);
 
     return (status);
 }

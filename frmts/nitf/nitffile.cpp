@@ -20,6 +20,7 @@
 #include <stdbool.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 
 #ifdef EMBED_RESOURCE_FILES
@@ -32,9 +33,8 @@
 static bool NITFWriteBLOCKA(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
                             int *pnOffset, CSLConstList papszOptions);
 static bool
-NITFWriteTREsFromOptions(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
-                         int *pnOffset, CSLConstList papszOptions,
-                         const char *pszTREPrefix,
+NITFWriteTREsFromOptions(VSILFILE *fp, vsi_l_offset nOffsetHDL, int *pnOffset,
+                         CSLConstList papszOptions, const char *pszTREPrefix,
                          GDALOffsetPatcher::OffsetPatcher *offsetPatcher);
 
 static int NITFCollectSegmentInfo(NITFFile *psFile, int nFileHeaderLenSize,
@@ -684,17 +684,19 @@ int NITFCreateEx(const char *pszFilename, int nPixels, int nLines, int nBands,
     nNPPBH = nPixels;
     nNPPBV = nLines;
 
-    if (CSLFetchNameValue(papszOptions, "BLOCKXSIZE") != nullptr)
-        nNPPBH = atoi(CSLFetchNameValue(papszOptions, "BLOCKXSIZE"));
+    if (const char *pszBlockXSize =
+            CSLFetchNameValue(papszOptions, "BLOCKXSIZE"))
+        nNPPBH = atoi(pszBlockXSize);
 
-    if (CSLFetchNameValue(papszOptions, "BLOCKYSIZE") != nullptr)
-        nNPPBV = atoi(CSLFetchNameValue(papszOptions, "BLOCKYSIZE"));
+    if (const char *pszBlockYSize =
+            CSLFetchNameValue(papszOptions, "BLOCKYSIZE"))
+        nNPPBV = atoi(pszBlockYSize);
 
-    if (CSLFetchNameValue(papszOptions, "NPPBH") != nullptr)
-        nNPPBH = atoi(CSLFetchNameValue(papszOptions, "NPPBH"));
+    if (const char *pszNPPBH = CSLFetchNameValue(papszOptions, "NPPBH"))
+        nNPPBH = atoi(pszNPPBH);
 
-    if (CSLFetchNameValue(papszOptions, "NPPBV") != nullptr)
-        nNPPBV = atoi(CSLFetchNameValue(papszOptions, "NPPBV"));
+    if (const char *pszNPPBV = CSLFetchNameValue(papszOptions, "NPPBV"))
+        nNPPBV = atoi(pszNPPBV);
 
     if ((EQUAL(pszIC, "NC") || EQUAL(pszIC, "C8")) &&
         (nPixels > 8192 || nLines > 8192) && nNPPBH == nPixels &&
@@ -1068,12 +1070,13 @@ int NITFCreateEx(const char *pszFilename, int nPixels, int nLines, int nBands,
             PLACE(nHL, UDHDL, "00000");
             nHL += 5;
         }
+        const int nOffsetXHDL = nHL;
         PLACE(nHL, XHDL, "00000");
         nHL += 5;
 
         if (CSLFetchNameValue(papszOptions, "FILE_TRE") != nullptr)
         {
-            bOK &= NITFWriteTREsFromOptions(fp, nHL - 10, &nHL, papszOptions,
+            bOK &= NITFWriteTREsFromOptions(fp, nOffsetXHDL, &nHL, papszOptions,
                                             "FILE_TRE=", offsetPatcher);
         }
 
@@ -1397,8 +1400,9 @@ int NITFCreateEx(const char *pszFilename, int nPixels, int nLines, int nBands,
             {
                 int iC, nCount = 256;
 
-                if (CSLFetchNameValue(papszOptions, "LUT_SIZE") != nullptr)
-                    nCount = atoi(CSLFetchNameValue(papszOptions, "LUT_SIZE"));
+                if (const char *pszLUTSize =
+                        CSLFetchNameValue(papszOptions, "LUT_SIZE"))
+                    nCount = atoi(pszLUTSize);
 
                 if (!(nCount >= 0 && nCount <= 99999))
                 {
@@ -1638,9 +1642,9 @@ static bool NITFWriteOption(VSILFILE *psFile, CSLConstList papszOptions,
 /*                            NITFWriteTRE()                            */
 /************************************************************************/
 
-static bool NITFWriteTRE(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
-                         int *pnOffset, const char *pszTREName,
-                         char *pabyTREData, int nTREDataSize,
+static bool NITFWriteTRE(VSILFILE *fp, vsi_l_offset nOffsetHDL, int *pnOffset,
+                         const char *pszTREName, char *pabyTREData,
+                         int nTREDataSize,
                          GDALOffsetPatcher::OffsetPatcher *offsetPatcher)
 
 {
@@ -1652,9 +1656,9 @@ static bool NITFWriteTRE(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
         return true;
 
     /* -------------------------------------------------------------------- */
-    /*      Update IXSHDL.                                                  */
+    /*      Update XHDL or IXSHDL.                                          */
     /* -------------------------------------------------------------------- */
-    bOK &= VSIFSeekL(fp, nOffsetIXSHDL, SEEK_SET) == 0;
+    bOK &= VSIFSeekL(fp, nOffsetHDL, SEEK_SET) == 0;
     bOK &= VSIFReadL(szTemp, 1, 5, fp) == 5;
     szTemp[5] = 0;
     nOldOffset = atoi(szTemp);
@@ -1662,7 +1666,7 @@ static bool NITFWriteTRE(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
     if (nOldOffset == 0)
     {
         nOldOffset = 3;
-        PLACE(nOffsetIXSHDL + 5, IXSOFL, "000");
+        PLACE(nOffsetHDL + 5, IXSOFL, "000");
         *pnOffset += 3;
     }
 
@@ -1674,13 +1678,13 @@ static bool NITFWriteTRE(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
     }
 
     snprintf(szTemp, sizeof(szTemp), "%05d", nOldOffset + 11 + nTREDataSize);
-    PLACE(nOffsetIXSHDL, IXSHDL, szTemp);
+    PLACE(nOffsetHDL, IXSHDL, szTemp);
 
     /* -------------------------------------------------------------------- */
     /*      Create TRE prefix.                                              */
     /* -------------------------------------------------------------------- */
     snprintf(szTemp, sizeof(szTemp), "%-6s%05d", pszTREName, nTREDataSize);
-    bOK &= VSIFSeekL(fp, nOffsetIXSHDL + 5 + nOldOffset, SEEK_SET) == 0;
+    bOK &= VSIFSeekL(fp, nOffsetHDL + 5 + nOldOffset, SEEK_SET) == 0;
     bOK &= VSIFWriteL(szTemp, 11, 1, fp) == 1;
 
     if (offsetPatcher)
@@ -1707,10 +1711,10 @@ static bool NITFWriteTRE(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
 /*                      NITFWriteTREsFromOptions()                      */
 /************************************************************************/
 
+/* nOffsetHDL might be the offset of the XHDL or IXSHDL field */
 static bool
-NITFWriteTREsFromOptions(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
-                         int *pnOffset, CSLConstList papszOptions,
-                         const char *pszTREPrefix,
+NITFWriteTREsFromOptions(VSILFILE *fp, vsi_l_offset nOffsetHDL, int *pnOffset,
+                         CSLConstList papszOptions, const char *pszTREPrefix,
                          GDALOffsetPatcher::OffsetPatcher *offsetPatcher)
 
 {
@@ -1793,7 +1797,7 @@ NITFWriteTREsFromOptions(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
             pszUnescapedContents[nContentLength] = '\0';
         }
 
-        if (!NITFWriteTRE(fp, nOffsetIXSHDL, pnOffset, pszTREName,
+        if (!NITFWriteTRE(fp, nOffsetHDL, pnOffset, pszTREName,
                           pszUnescapedContents, nContentLength, offsetPatcher))
         {
             CPLFree(pszTREName);
@@ -1809,21 +1813,21 @@ NITFWriteTREsFromOptions(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
     {
         /* --------------------------------------------------------------------
          */
-        /*      Update IXSHDL. */
+        /*      Update XHDL or IXSHDL. */
         /* --------------------------------------------------------------------
          */
         int nOldOffset;
         char szTemp[6];
-        bool bOK = VSIFSeekL(fp, nOffsetIXSHDL, SEEK_SET) == 0;
+        bool bOK = VSIFSeekL(fp, nOffsetHDL, SEEK_SET) == 0;
         bOK &= VSIFReadL(szTemp, 1, 5, fp) == 5;
         szTemp[5] = 0;
         nOldOffset = atoi(szTemp);
 
         if (nOldOffset == 0)
         {
-            PLACE(nOffsetIXSHDL, IXSHDL, "00003");
+            PLACE(nOffsetHDL, IXSHDL, "00003");
 
-            PLACE(nOffsetIXSHDL + 5, IXSOFL, "000");
+            PLACE(nOffsetHDL + 5, IXSOFL, "000");
             *pnOffset += 3;
         }
 
@@ -1848,8 +1852,8 @@ static bool NITFWriteBLOCKA(VSILFILE *fp, vsi_l_offset nOffsetIXSHDL,
         "FRLC_LOC",       "34",    "21",   "LRLC_LOC",      "55", "21",
         "LRFC_LOC",       "76",    "21",   "FRFC_LOC",      "97", "21",
         nullptr,          nullptr, nullptr};
-    int nBlockCount =
-        atoi(CSLFetchNameValue(papszOptions, "BLOCKA_BLOCK_COUNT"));
+    const int nBlockCount =
+        atoi(CSLFetchNameValueDef(papszOptions, "BLOCKA_BLOCK_COUNT", "0"));
     int iBlock;
 
     /* ==================================================================== */
@@ -2847,13 +2851,19 @@ static int NITFEvaluateCond(const char *pszCond, char **papszMD, int *pnMDSize,
         {
             CPLDebug("NITF", "Cannot find if cond variable %s", pszCondVar);
         }
-        else if ((bTestEqual && strcmp(pszCondVal, pszCondExpectedVal) == 0) ||
-                 (bTestNotEqual &&
-                  strcmp(pszCondVal, pszCondExpectedVal) != 0) ||
-                 (bTestGreaterOrEqual &&
-                  strcmp(pszCondVal, pszCondExpectedVal) >= 0))
+        else if (bTestEqual)
         {
-            nRet = 1;
+            nRet = (strcmp(pszCondVal, pszCondExpectedVal) == 0);
+        }
+        else if (bTestNotEqual)
+        {
+            nRet = (strcmp(pszCondVal, pszCondExpectedVal) != 0);
+        }
+        else
+        {
+            CPLAssert(bTestGreaterOrEqual);
+            CPL_IGNORE_RET_VAL(bTestGreaterOrEqual);
+            nRet = (strcmp(pszCondVal, pszCondExpectedVal) >= 0);
         }
         CPLFree(pszCondVar);
     }

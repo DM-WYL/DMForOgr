@@ -79,10 +79,14 @@ static CPLErr OGRFlatGoBufDriverDelete(const char *pszDataSource)
 
     if (VSI_ISREG(sStatBuf.st_mode))
     {
-        VSIUnlink(pszDataSource);
+        if (VSIUnlinkOrEmit(pszDataSource, CE_Failure) != 0)
+        {
+            return CE_Failure;
+        }
         return CE_None;
     }
 
+    CPLErr eErr = CE_None;
     if (VSI_ISDIR(sStatBuf.st_mode))
     {
         char **papszDirEntries = VSIReadDir(pszDataSource);
@@ -91,21 +95,29 @@ static CPLErr OGRFlatGoBufDriverDelete(const char *pszDataSource)
              papszDirEntries != nullptr && papszDirEntries[iFile] != nullptr;
              iFile++)
         {
-            if (EQUAL(CPLGetExtensionSafe(papszDirEntries[iFile]).c_str(),
-                      "fgb"))
+            if (cpl::equals_ci(CPLGetExtensionSafe(papszDirEntries[iFile]),
+                               "fgb"))
             {
-                VSIUnlink(CPLFormFilenameSafe(pszDataSource,
-                                              papszDirEntries[iFile], nullptr)
-                              .c_str());
+                const std::string osFilename = CPLFormFilenameSafe(
+                    pszDataSource, papszDirEntries[iFile], nullptr);
+                if (VSIUnlinkOrEmit(osFilename.c_str(), CE_Failure) != 0)
+                {
+                    eErr = CE_Failure;
+                }
             }
         }
 
         CSLDestroy(papszDirEntries);
 
-        VSIRmdir(pszDataSource);
+        if (VSIRmdir(pszDataSource) != 0)
+        {
+            CPLError(CE_Failure, CPLE_FileIO, "Cannot delete %s",
+                     pszDataSource);
+            eErr = CE_Failure;
+        }
     }
 
-    return CE_None;
+    return eErr;
 }
 
 /************************************************************************/
@@ -129,6 +141,9 @@ void RegisterOGRFlatGeobuf()
     poDriver->SetMetadataItem(GDAL_DCAP_Z_GEOMETRIES, "YES");
     poDriver->SetMetadataItem(GDAL_DCAP_REOPEN_AFTER_WRITE_REQUIRED, "YES");
     poDriver->SetMetadataItem(GDAL_DCAP_CAN_READ_AFTER_DELETE, "YES");
+    poDriver->SetMetadataItem(GDAL_DCAP_MULTIPLE_VECTOR_LAYERS_IN_DIRECTORY,
+                              "YES");
+
     poDriver->SetMetadataItem(GDAL_DMD_LONGNAME, "FlatGeobuf");
     poDriver->SetMetadataItem(GDAL_DMD_EXTENSION, "fgb");
     poDriver->SetMetadataItem(GDAL_DMD_HELPTOPIC,
@@ -226,11 +241,11 @@ GDALDataset *OGRFlatGeobufDataset::Open(GDALOpenInfo *poOpenInfo)
     if (OGRFlatGeobufDriverIdentify(poOpenInfo) == FALSE)
         return nullptr;
 
-    const auto bVerifyBuffers =
+    const bool bVerifyBuffers =
         CPLFetchBool(poOpenInfo->papszOpenOptions, "VERIFY_BUFFERS", true);
 
-    auto isDir = CPL_TO_BOOL(poOpenInfo->bIsDirectory);
-    auto bUpdate = poOpenInfo->eAccess == GA_Update;
+    const bool isDir = poOpenInfo->bIsDirectory;
+    const bool bUpdate = poOpenInfo->eAccess == GA_Update;
 
     if (isDir && bUpdate)
     {
@@ -249,7 +264,7 @@ GDALDataset *OGRFlatGeobufDataset::Open(GDALOpenInfo *poOpenInfo)
         {
             if (strcmp(aosFiles[i], ".") == 0 || strcmp(aosFiles[i], "..") == 0)
                 continue;
-            if (EQUAL(CPLGetExtensionSafe(aosFiles[i]).c_str(), "fgb"))
+            if (cpl::equals_ci(CPLGetExtensionSafe(aosFiles[i]), "fgb"))
                 nCountFGB++;
             else
                 nCountNonFGB++;
@@ -262,7 +277,7 @@ GDALDataset *OGRFlatGeobufDataset::Open(GDALOpenInfo *poOpenInfo)
         }
         for (int i = 0; i < aosFiles.size(); i++)
         {
-            if (EQUAL(CPLGetExtensionSafe(aosFiles[i]).c_str(), "fgb"))
+            if (cpl::equals_ci(CPLGetExtensionSafe(aosFiles[i]), "fgb"))
             {
                 const CPLString osFilename(CPLFormFilenameSafe(
                     poOpenInfo->pszFilename, aosFiles[i], nullptr));
@@ -339,7 +354,7 @@ GDALDataset *OGRFlatGeobufDataset::Create(const char *pszName, int /* nBands */,
     }
 
     bool bIsDir = false;
-    if (!EQUAL(CPLGetExtensionSafe(pszName).c_str(), "fgb"))
+    if (!cpl::equals_ci(CPLGetExtensionSafe(pszName), "fgb"))
     {
         if (VSIMkdir(pszName, 0755) != 0)
         {
@@ -361,7 +376,7 @@ const OGRLayer *OGRFlatGeobufDataset::GetLayer(int iLayer) const
     return m_apoLayers[iLayer]->GetLayer();
 }
 
-int OGRFlatGeobufDataset::TestCapability(const char *pszCap) const
+bool OGRFlatGeobufDataset::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, ODsCCreateLayer))
         return m_bCreate && (m_bIsDir || m_apoLayers.empty());

@@ -37,17 +37,17 @@ def test_gdalalg_raster_reproject(tmp_vsimem):
         return True
 
     alg = get_reproject_alg()
-    alg["src-crs"] = "EPSG:32611"
+    alg["input-crs"] = "EPSG:32611"
     srs = osr.SpatialReference()
     srs.ImportFromEPSG(4326)
-    alg["dst-crs"] = srs
+    alg["output-crs"] = srs
     alg["input"] = "../gcore/data/byte.tif"
     alg["output"] = out_filename
     alg["creation-option"] = {"COMPRESS": "LZW"}
     assert alg.Run(my_progress) and alg.Finalize()
     assert last_pct[0] == 1.0
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.GetRasterBand(1).Checksum() == 4727
         assert ds.GetMetadataItem("COMPRESSION", "IMAGE_STRUCTURE") == "LZW"
 
@@ -66,12 +66,12 @@ def test_gdalalg_raster_reproject_through_pipeline(tmp_vsimem):
     assert gdal.Run(
         "raster",
         "pipeline",
-        pipeline=f"read ../gcore/data/byte.tif ! reproject --src-crs=EPSG:32611 --dst-crs=EPSG:4326 ! write {out_filename} --co COMPRESS=LZW",
+        pipeline=f"read ../gcore/data/byte.tif ! reproject --input-crs=EPSG:32611 --output-crs=EPSG:4326 ! write {out_filename} --co COMPRESS=LZW",
         progress=my_progress,
     )
     assert last_pct[0] == 1.0
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.GetRasterBand(1).Checksum() == 4727
         assert ds.GetMetadataItem("COMPRESSION", "IMAGE_STRUCTURE") == "LZW"
 
@@ -95,7 +95,7 @@ def test_gdalalg_raster_reproject_through_pipeline_non_optimized_path(tmp_vsimem
     )
     assert last_pct[0] == 1.0
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.GetRasterBand(1).Checksum() == 4727
         assert ds.GetMetadataItem("COMPRESSION", "IMAGE_STRUCTURE") == "LZW"
 
@@ -129,7 +129,7 @@ def test_gdalalg_raster_reproject_size(tmp_vsimem):
         ],
     )
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.RasterXSize == 10
         assert ds.RasterYSize == 10
 
@@ -148,7 +148,7 @@ def test_gdalalg_raster_reproject_bbox_crs(tmp_vsimem):
         ],
     )
 
-    with gdal.OpenEx(out_filename) as ds:
+    with gdal.Open(out_filename) as ds:
         assert ds.RasterXSize == 17
         assert ds.RasterYSize == 17
 
@@ -269,18 +269,20 @@ def test_gdalalg_raster_reproject_both_num_threads_and_warp_option(tmp_vsimem):
         )
 
 
-def test_gdalalg_raster_reproject_complete_dst_crs():
+def test_gdalalg_raster_reproject_complete_output_crs():
     import gdaltest
     import test_cli_utilities
 
     gdal_path = test_cli_utilities.get_gdal_path()
     if gdal_path is None:
         pytest.skip("gdal binary missing")
+
     out = gdaltest.runexternal(
-        f"{gdal_path} completion gdal raster reproject ../gcore/data/byte.tif --dst-crs=EPSG:"
+        f"{gdal_path} completion gdal raster reproject ../gcore/data/byte.tif --output-crs=EPSG:"
     )
-    assert "4326\\ --" in out
-    assert "2193\\ --" not in out  # NZGD2000
+
+    assert "4326 --" in out
+    assert "2193 --" not in out  # NZGD2000
 
 
 @pytest.mark.require_proj(8, 1)
@@ -448,4 +450,33 @@ def test_rotated(tmp_vsimem):
         assert (
             "Dataset provided with --like has a geotransform with rotation. Ignoring it"
             in msgs[0]
+        )
+
+
+def test_gdalalg_raster_reproject_hidden_alias_dst_crs():
+
+    with gdal.alg.raster.reproject(
+        input="../gcore/data/byte.tif",
+        output="",
+        output_format="MEM",
+        dst_crs="EPSG:4326",
+    ) as alg:
+        ds = alg.Output()
+        assert ds.GetSpatialRef().GetAuthorityCode() == "4326"
+
+
+@pytest.mark.require_proj(9, 1)
+def test_gdalalg_raster_reproject_warn_different_coordinate_operations():
+    src_ds = gdal.GetDriverByName("MEM").Create("", 10, 10)
+    srs = osr.SpatialReference(epsg=4267)  # NAD27
+    srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    src_ds.SetSpatialRef(srs)
+    src_ds.SetGeoTransform([-100, 2, 0, 60, 0, -2])
+
+    with gdaltest.error_raised(
+        gdal.CE_Warning,
+        "Several coordinate operations are going to be used. Artifacts may appear. You may consider using the --transform-option ALLOW_BALLPARK=NO and/or --transform-option ONLY_BEST=YES transform options",
+    ):
+        gdal.alg.raster.reproject(
+            input=src_ds, output="", output_format="MEM", output_crs="EPSG:4326"
         )

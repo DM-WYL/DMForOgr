@@ -2455,6 +2455,29 @@ def test_gml_CircleByCenterPoint_srs_geog_unnhandled_uom():
 
 
 ###############################################################################
+# Test GML CircleByCenterPoint with uom="[nmi_i]", "[mi_i]" and "[ft_i]"
+
+
+def test_gml_CircleByCenterPoint_uom_ics():
+
+    gml = '<gml:CircleByCenterPoint srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>49 2</gml:pos><gml:radius uom="m">1000</gml:radius></gml:CircleByCenterPoint>'
+    geom1 = ogr.CreateGeometryFromGML(gml)
+
+    gml = '<gml:CircleByCenterPoint srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>49 2</gml:pos><gml:radius uom="[nmi_i]">0.5399568034557235</gml:radius></gml:CircleByCenterPoint>'
+    geom2 = ogr.CreateGeometryFromGML(gml)
+
+    gml = '<gml:CircleByCenterPoint srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>49 2</gml:pos><gml:radius uom="[mi_i]">0.6213711922373341</gml:radius></gml:CircleByCenterPoint>'
+    geom3 = ogr.CreateGeometryFromGML(gml)
+
+    gml = '<gml:CircleByCenterPoint srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>49 2</gml:pos><gml:radius uom="[ft_i]">3280.8398950131236</gml:radius></gml:CircleByCenterPoint>'
+    geom4 = ogr.CreateGeometryFromGML(gml)
+
+    ogrtest.check_feature_geometry(geom1, geom2)
+    ogrtest.check_feature_geometry(geom1, geom3)
+    ogrtest.check_feature_geometry(geom1, geom4)
+
+
+###############################################################################
 # Test compound curve of ArcByCenterPoint whose ends don't exactly match
 # with ends of neighbouring curves, as found in some AIXM files
 # with all curves in the same <segment> element as found in #2356)
@@ -3115,3 +3138,56 @@ def test_gml_aixm_ElevatedPoint():
         geom,
         "POINT (49 2)",
     )
+
+
+###############################################################################
+#
+
+
+@pytest.mark.require_proj(8, 0)
+def test_gml_export_compound_crs():
+
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(9518)  #  WGS 84 + EGM2008 height
+    wkt = "POINT (30 10 5)"
+    geometry = ogr.CreateGeometryFromWkt(wkt, srs)
+    gml = geometry.ExportToGML(
+        options=[
+            "FORMAT=GML32",
+            "SRSDIMENSION_LOC=GEOMETRY",
+            "SRSNAME_FORMAT=SHORT",
+            "GMLID=TestPoint-1",
+        ]
+    )
+    assert (
+        gml
+        == '<gml:Point srsName="EPSG:9518" srsDimension="3" gml:id="TestPoint-1"><gml:pos>30 10 5</gml:pos></gml:Point>'
+    )
+
+
+###############################################################################
+#
+
+
+def test_gml_ArcByCenterPoint_huge_endAngle():
+    gml = (
+        '<gml:ArcByCenterPoint xmlns:gml="http://www.opengis.net/gml">'
+        '<gml:radius uom="m">100</gml:radius><gml:startAngle>0</gml:startAngle>'
+        "<gml:endAngle>1e5</gml:endAngle><gml:pos>1 2</gml:pos></gml:ArcByCenterPoint>"
+    )
+    g = ogr.CreateGeometryFromGML(gml)
+    assert g.GetPointCount() == 3
+
+
+###############################################################################
+#
+
+
+def test_gml_ArcByCenterPoint_huge_startAngle():
+    gml = (
+        '<gml:ArcByCenterPoint xmlns:gml="http://www.opengis.net/gml">'
+        '<gml:radius uom="m">100</gml:radius><gml:startAngle>1e5</gml:startAngle>'
+        "<gml:endAngle>0</gml:endAngle><gml:pos>1 2</gml:pos></gml:ArcByCenterPoint>"
+    )
+    g = ogr.CreateGeometryFromGML(gml)
+    assert g.GetPointCount() == 3

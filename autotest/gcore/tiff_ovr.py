@@ -1235,7 +1235,7 @@ def test_tiff_ovr_32(tmp_path, both_endian):
     ds.BuildOverviews("cubic", overviewlist=[2, 5])
 
     cs = ds.GetRasterBand(1).GetOverview(0).Checksum()
-    expected_cs_band1_overview0 = 21296
+    expected_cs_band1_overview0 = 21615
     assert (
         cs == expected_cs_band1_overview0
     ), "Checksum is %d. Expected checksum is %d for overview 0." % (
@@ -1244,7 +1244,7 @@ def test_tiff_ovr_32(tmp_path, both_endian):
     )
 
     cs = ds.GetRasterBand(3).GetOverview(1).Checksum()
-    expected_cs_band3_overview1 = 1994
+    expected_cs_band3_overview1 = 2027
     assert (
         cs == expected_cs_band3_overview1
     ), "Checksum is %d. Expected checksum is %d for overview 1." % (
@@ -1807,7 +1807,7 @@ def test_tiff_ovr_propagate_sparse_ok_open_option_internal(apply_sparse):
 
     filename = "/vsimem/test_tiff_ovr_propagate_sparse_ok_open_option_internal.tif"
     gdal.GetDriverByName("GTiff").Create(filename, 100, 100)
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         filename,
         gdal.OF_UPDATE | gdal.OF_RASTER,
         open_options=["SPARSE_OK=YES"] if apply_sparse else [],
@@ -1837,7 +1837,7 @@ def test_tiff_ovr_propagate_sparse_ok_open_option_external(apply_sparse):
 
     filename = "/vsimem/test_tiff_ovr_propagate_sparse_ok_open_option_external.tif"
     gdal.GetDriverByName("GTiff").Create(filename, 100, 100)
-    ds = gdal.OpenEx(filename, open_options=["SPARSE_OK=YES"] if apply_sparse else [])
+    ds = gdal.Open(filename, open_options=["SPARSE_OK=YES"] if apply_sparse else [])
     ds.BuildOverviews("NEAREST", overviewlist=[2])
     ds = None
     ds = gdal.Open(filename)
@@ -2423,7 +2423,7 @@ def test_tiff_ovr_multiband_code_path_degenerate():
     ds = gdal.GetDriverByName("GTiff").Create(temp_path, 5, 6)
     ds.GetRasterBand(1).Fill(255)
     del ds
-    ds = gdal.OpenEx(temp_path, gdal.GA_ReadOnly)
+    ds = gdal.Open(temp_path, gdal.GA_ReadOnly)
     with gdaltest.config_option("COMPRESS_OVERVIEW", "LZW"):
         ds.BuildOverviews("nearest", overviewlist=[2, 4, 8])
     assert ds.GetRasterBand(1).GetOverview(0).Checksum() != 0
@@ -2444,7 +2444,7 @@ def test_tiff_ovr_color_table_bug_3336():
     ct.SetColorEntry(255, (255, 2552, 55))
     ds.GetRasterBand(1).SetRasterColorTable(ct)
     del ds
-    ds = gdal.OpenEx(temp_path, gdal.GA_ReadOnly)
+    ds = gdal.Open(temp_path, gdal.GA_ReadOnly)
     assert ds.BuildOverviews("nearest", overviewlist=[32]) == 0
     del ds
     gdal.GetDriverByName("GTiff").Delete(temp_path)
@@ -2461,7 +2461,7 @@ def test_tiff_ovr_color_table_bug_3336_bis():
     ct.SetColorEntry(255, (255, 2552, 55))
     ds.GetRasterBand(1).SetRasterColorTable(ct)
     del ds
-    ds = gdal.OpenEx(temp_path, gdal.GA_ReadOnly)
+    ds = gdal.Open(temp_path, gdal.GA_ReadOnly)
     assert ds.BuildOverviews("nearest", overviewlist=[128]) == 0
     del ds
     gdal.GetDriverByName("GTiff").Delete(temp_path)
@@ -2705,14 +2705,15 @@ def test_tiff_ovr_external_mask_update(tmp_vsimem):
         },
     ],
 )
-def test_tiff_ovr_fallback_to_multiband_overview_generate(config_options):
+def test_tiff_ovr_fallback_to_multiband_overview_generate(config_options, tmp_vsimem):
 
-    filename = "/vsimem/test_tiff_ovr_issue_4932_src.tif"
+    filename = tmp_vsimem / "test_tiff_ovr_issue_4932_src.tif"
     ds = gdal.Translate(
         filename,
         "data/byte.tif",
         options="-b 1 -b 1 -b 1 -co INTERLEAVE=BAND -co TILED=YES -outsize 1024 1024",
     )
+    config_options["CPL_TMPDIR"] = tmp_vsimem
     with gdaltest.config_options(config_options):
         ds.BuildOverviews("NEAR", overviewlist=[2, 4, 8])
     ds = None
@@ -2721,8 +2722,6 @@ def test_tiff_ovr_fallback_to_multiband_overview_generate(config_options):
     cs = ds.GetRasterBand(1).GetOverview(0).Checksum()
     assert cs == 36766
     ds = None
-
-    gdal.GetDriverByName("GTiff").Delete(filename)
 
 
 ###############################################################################
@@ -2736,11 +2735,11 @@ def test_tiff_ovr_int64():
         0, 0, 2, 1, struct.pack("q" * 2, -10000000000, -10000000000)
     )
     del ds
-    ds = gdal.OpenEx(temp_path, gdal.GA_ReadOnly)
+    ds = gdal.Open(temp_path, gdal.GA_ReadOnly)
     assert ds.GetRasterBand(1).DataType == gdal.GDT_Int64
     assert ds.BuildOverviews("nearest", overviewlist=[2]) == 0
     del ds
-    ds = gdal.OpenEx(temp_path, gdal.GA_ReadOnly)
+    ds = gdal.Open(temp_path, gdal.GA_ReadOnly)
     assert struct.unpack("q", ds.GetRasterBand(1).GetOverview(0).ReadRaster()) == (
         -10000000000,
     )
@@ -2759,11 +2758,11 @@ def test_tiff_ovr_uint64():
         0, 0, 2, 1, struct.pack("Q" * 2, 10000000000, 10000000000)
     )
     del ds
-    ds = gdal.OpenEx(temp_path, gdal.GA_ReadOnly)
+    ds = gdal.Open(temp_path, gdal.GA_ReadOnly)
     assert ds.GetRasterBand(1).DataType == gdal.GDT_UInt64
     assert ds.BuildOverviews("nearest", overviewlist=[2]) == 0
     del ds
-    ds = gdal.OpenEx(temp_path, gdal.GA_ReadOnly)
+    ds = gdal.Open(temp_path, gdal.GA_ReadOnly)
     assert struct.unpack("Q", ds.GetRasterBand(1).GetOverview(0).ReadRaster()) == (
         10000000000,
     )
@@ -2780,7 +2779,7 @@ def test_tiff_ovr_internal_overview_different_method():
     gdal.GetDriverByName("GTiff").Create(
         temp_path, 2, 1, 1, gdal.GDT_UInt8, options=["COMPRESS=LZW"]
     )
-    ds = gdal.OpenEx(temp_path, gdal.GA_Update)
+    ds = gdal.Open(temp_path, gdal.GA_Update)
     with gdaltest.config_options(
         {"COMPRESS_OVERVIEW": "DEFLATE", "PREDICTOR_OVERVIEW": "2"}
     ):
@@ -2804,7 +2803,7 @@ def test_tiff_ovr_internal_overview_different_method_propagate_predictor():
     gdal.GetDriverByName("GTiff").Create(
         temp_path, 2, 1, 1, gdal.GDT_UInt8, options=["COMPRESS=LZW", "PREDICTOR=2"]
     )
-    ds = gdal.OpenEx(temp_path, gdal.GA_Update)
+    ds = gdal.Open(temp_path, gdal.GA_Update)
     with gdaltest.config_options({"COMPRESS_OVERVIEW": "DEFLATE"}):
         assert ds.BuildOverviews("nearest", overviewlist=[2]) == 0
     del ds
@@ -2826,7 +2825,7 @@ def test_tiff_ovr_internal_overview_different_method_do_not_propagate_predictor(
     gdal.GetDriverByName("GTiff").Create(
         temp_path, 2, 1, 1, gdal.GDT_UInt8, options=["COMPRESS=LZW", "PREDICTOR=2"]
     )
-    ds = gdal.OpenEx(temp_path, gdal.GA_Update)
+    ds = gdal.Open(temp_path, gdal.GA_Update)
     with gdaltest.config_options({"COMPRESS_OVERVIEW": "PACKBITS"}):
         assert ds.BuildOverviews("nearest", overviewlist=[2]) == 0
     del ds
@@ -2848,7 +2847,7 @@ def test_tiff_ovr_internal_overview_different_planar_config_to_pixel():
     gdal.GetDriverByName("GTiff").Create(
         temp_path, 2, 1, 3, gdal.GDT_UInt8, options=["INTERLEAVE=BAND"]
     )
-    ds = gdal.OpenEx(temp_path, gdal.GA_Update)
+    ds = gdal.Open(temp_path, gdal.GA_Update)
     with gdaltest.config_options({"INTERLEAVE_OVERVIEW": "PIXEL"}):
         assert ds.BuildOverviews("nearest", overviewlist=[2]) == 0
     del ds
@@ -2869,7 +2868,7 @@ def test_tiff_ovr_internal_overview_different_planar_config_to_band():
     gdal.GetDriverByName("GTiff").Create(
         temp_path, 2, 1, 3, gdal.GDT_UInt8, options=["INTERLEAVE=PIXEL"]
     )
-    ds = gdal.OpenEx(temp_path, gdal.GA_Update)
+    ds = gdal.Open(temp_path, gdal.GA_Update)
     with gdaltest.config_options({"INTERLEAVE_OVERVIEW": "BAND"}):
         assert ds.BuildOverviews("nearest", overviewlist=[2]) == 0
     del ds
@@ -2890,7 +2889,7 @@ def test_tiff_ovr_external_1_px_wide_3_px_tall():
     ds = gdal.GetDriverByName("GTiff").Create(temp_path, 1, 3)
     ds.GetRasterBand(1).Fill(1)
     ds = None
-    ds = gdal.OpenEx(temp_path)
+    ds = gdal.Open(temp_path)
     with gdaltest.config_options({"COMPRESS_OVERVIEW": "LZW"}):
         assert ds.BuildOverviews("nearest", overviewlist=[2]) == 0
     del ds
@@ -2914,7 +2913,7 @@ def test_tiff_ovr_external_3_px_wide_1_px_tall():
     ds = gdal.GetDriverByName("GTiff").Create(temp_path, 3, 1)
     ds.GetRasterBand(1).Fill(1)
     ds = None
-    ds = gdal.OpenEx(temp_path)
+    ds = gdal.Open(temp_path)
     with gdaltest.config_options({"COMPRESS_OVERVIEW": "LZW"}):
         assert ds.BuildOverviews("nearest", overviewlist=[2]) == 0
     del ds
@@ -2988,6 +2987,10 @@ def test_tiff_ovr_JXL_DISTANCE_OVERVIEW(tmp_vsimem):
 @pytest.mark.require_creation_option("GTiff", "JXL")
 @pytest.mark.require_creation_option("GTiff", "JXL_ALPHA_DISTANCE")
 def test_tiff_ovr_JXL_ALPHA_DISTANCE_OVERVIEW(tmp_vsimem):
+
+    md = gdal.GetDriverByName("GTiff").GetMetadata()
+    if md["LIBTIFF"] != "INTERNAL":
+        pytest.skip("Test for internal libtiff")
 
     tmpfilename = str(tmp_vsimem / "test_tiff_ovr_JXL_ALPHA_DISTANCE_OVERVIEW.tif")
     gdal.Translate(tmpfilename, "data/stefan_full_rgba.tif")
@@ -3143,3 +3146,143 @@ def test_tiff_ovr_INT_MAX_reduction_factor_external(tmp_vsimem):
     gdal.GetDriverByName("GTIFF").Create(tmp_vsimem / "out.tif", 20, 20)
     ds = gdal.Open(tmp_vsimem / "out.tif")
     ds.BuildOverviews("NEAR", [(1 << 31) - 1])
+
+
+###############################################################################
+
+
+@gdaltest.enable_exceptions()
+def test_tiff_ovr_external_but_internal_mask(tmp_path):
+
+    with gdal.GetDriverByName("GTIFF").Create(tmp_path / "out.tif", 8, 4) as ds:
+        ds.CreateMaskBand(gdal.GMF_PER_DATASET)
+        ds.WriteRaster(0, 0, 4, 4, b"\xff" * 16)
+        ds.GetRasterBand(1).GetMaskBand().WriteRaster(4, 0, 4, 4, b"\xff" * 16)
+
+    # Generate ovr factor 2
+    with gdal.Open(tmp_path / "out.tif") as ds:
+        ds.BuildOverviews("NEAR", [2])
+        assert ds.GetRasterBand(1).GetOverviewCount() == 1
+        assert (
+            ds.GetRasterBand(1).GetOverview(0).ReadRaster()
+            == ((b"\xff" * 2) + (b"\x00" * 2)) * 2
+        )
+        assert ds.GetRasterBand(1).GetMaskFlags() == gdal.GMF_PER_DATASET
+        assert ds.GetRasterBand(1).GetMaskBand().GetOverviewCount() == 1
+        assert (
+            ds.GetRasterBand(1).GetMaskBand().GetOverview(0).ReadRaster()
+            == ((b"\x00" * 2) + (b"\xff" * 2)) * 2
+        )
+
+    # Re-open and check content
+    with gdal.Open(tmp_path / "out.tif") as ds:
+        assert ds.GetRasterBand(1).GetOverviewCount() == 1
+        assert (
+            ds.GetRasterBand(1).GetOverview(0).ReadRaster()
+            == ((b"\xff" * 2) + (b"\x00" * 2)) * 2
+        )
+        assert ds.GetRasterBand(1).GetMaskFlags() == gdal.GMF_PER_DATASET
+        assert ds.GetRasterBand(1).GetMaskBand().GetOverviewCount() == 1
+        assert (
+            ds.GetRasterBand(1).GetMaskBand().GetOverview(0).ReadRaster()
+            == ((b"\x00" * 2) + (b"\xff" * 2)) * 2
+        )
+        assert (
+            ds.GetRasterBand(1).GetOverview(0).GetMaskBand().ReadRaster()
+            == ((b"\x00" * 2) + (b"\xff" * 2)) * 2
+        )
+
+    # Clear overviews
+    with gdal.Open(tmp_path / "out.tif.ovr", gdal.GA_Update) as ds:
+        ds.GetRasterBand(1).Fill(0)
+        ds.GetRasterBand(1).GetMaskBand().Fill(0)
+
+    # Regenerate existing overviews
+    with gdal.Open(tmp_path / "out.tif") as ds:
+        ds.BuildOverviews("NEAR", [2])
+        assert ds.GetRasterBand(1).GetOverviewCount() == 1
+        assert (
+            ds.GetRasterBand(1).GetOverview(0).ReadRaster()
+            == ((b"\xff" * 2) + (b"\x00" * 2)) * 2
+        )
+        assert ds.GetRasterBand(1).GetMaskFlags() == gdal.GMF_PER_DATASET
+        assert ds.GetRasterBand(1).GetMaskBand().GetOverviewCount() == 1
+        assert (
+            ds.GetRasterBand(1).GetMaskBand().GetOverview(0).ReadRaster()
+            == ((b"\x00" * 2) + (b"\xff" * 2)) * 2
+        )
+        assert (
+            ds.GetRasterBand(1).GetOverview(0).GetMaskBand().ReadRaster()
+            == ((b"\x00" * 2) + (b"\xff" * 2)) * 2
+        )
+
+    # Add new overviews
+    with gdal.Open(tmp_path / "out.tif") as ds:
+        ds.BuildOverviews("NEAR", [4])
+        assert ds.GetRasterBand(1).GetOverviewCount() == 2
+        assert (
+            ds.GetRasterBand(1).GetOverview(0).ReadRaster()
+            == ((b"\xff" * 2) + (b"\x00" * 2)) * 2
+        )
+        assert ds.GetRasterBand(1).GetOverview(1).ReadRaster() == b"\xff\x00"
+        assert ds.GetRasterBand(1).GetMaskFlags() == gdal.GMF_PER_DATASET
+        assert ds.GetRasterBand(1).GetMaskBand().GetOverviewCount() == 2
+        assert (
+            ds.GetRasterBand(1).GetMaskBand().GetOverview(0).ReadRaster()
+            == ((b"\x00" * 2) + (b"\xff" * 2)) * 2
+        )
+        assert (
+            ds.GetRasterBand(1).GetOverview(0).GetMaskBand().ReadRaster()
+            == ((b"\x00" * 2) + (b"\xff" * 2)) * 2
+        )
+        assert (
+            ds.GetRasterBand(1).GetMaskBand().GetOverview(1).ReadRaster() == b"\x00\xff"
+        )
+        assert (
+            ds.GetRasterBand(1).GetOverview(1).GetMaskBand().ReadRaster() == b"\x00\xff"
+        )
+
+    # Re-open and check content
+    with gdal.Open(tmp_path / "out.tif") as ds:
+        assert ds.GetRasterBand(1).GetOverviewCount() == 2
+        assert (
+            ds.GetRasterBand(1).GetOverview(0).ReadRaster()
+            == ((b"\xff" * 2) + (b"\x00" * 2)) * 2
+        )
+        assert ds.GetRasterBand(1).GetOverview(1).ReadRaster() == b"\xff\x00"
+        assert ds.GetRasterBand(1).GetMaskFlags() == gdal.GMF_PER_DATASET
+        assert ds.GetRasterBand(1).GetMaskBand().GetOverviewCount() == 2
+        assert (
+            ds.GetRasterBand(1).GetMaskBand().GetOverview(0).ReadRaster()
+            == ((b"\x00" * 2) + (b"\xff" * 2)) * 2
+        )
+        assert (
+            ds.GetRasterBand(1).GetOverview(0).GetMaskBand().ReadRaster()
+            == ((b"\x00" * 2) + (b"\xff" * 2)) * 2
+        )
+        assert (
+            ds.GetRasterBand(1).GetMaskBand().GetOverview(1).ReadRaster() == b"\x00\xff"
+        )
+        assert (
+            ds.GetRasterBand(1).GetOverview(1).GetMaskBand().ReadRaster() == b"\x00\xff"
+        )
+
+
+###############################################################################
+
+
+@gdaltest.enable_exceptions()
+def test_tiff_ovr_bugfix_gh_14728_cubic_low_alpha_values(tmp_vsimem):
+
+    gdal.CopyFile("data/gtiff/fix_14728.tif", tmp_vsimem / "test.tif")
+    ds = gdal.Open(tmp_vsimem / "test.tif", gdal.GA_Update)
+    ds.BuildOverviews("CUBIC", [16])
+    # Would be [255, 255] without the fix
+    assert [
+        struct.unpack(
+            "B", ds.GetRasterBand(1).GetOverview(0).ReadRaster(271, 380, 1, 1)
+        )[0],
+        struct.unpack(
+            "B", ds.GetRasterBand(2).GetOverview(0).ReadRaster(271, 380, 1, 1)
+        )[0],
+    ] == [156, 25]

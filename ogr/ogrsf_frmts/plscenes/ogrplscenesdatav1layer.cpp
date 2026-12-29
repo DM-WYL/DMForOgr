@@ -1081,7 +1081,7 @@ OGRFeature *OGRPLScenesDataV1Layer::GetNextRawFeature()
             json_object_object_foreachC(poProperties, it)
             {
                 CPLString osPrefixedJSonFieldName(pszFeaturePart);
-                osPrefixedJSonFieldName += ".";
+                osPrefixedJSonFieldName += '.';
                 osPrefixedJSonFieldName += it.key;
                 if (!SetFieldFromPrefixedJSonFieldName(
                         poFeature, osPrefixedJSonFieldName, it.val))
@@ -1367,7 +1367,7 @@ OGRErr OGRPLScenesDataV1Layer::IGetExtent(int iGeomField, OGREnvelope *psExtent,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRPLScenesDataV1Layer::TestCapability(const char *pszCap) const
+bool OGRPLScenesDataV1Layer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCFastFeatureCount))
         return !m_bFilterMustBeClientSideEvaluated;

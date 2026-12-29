@@ -31,7 +31,6 @@
 #include "cpl_worker_thread_pool.h"
 #include "gdal_priv.h"
 #include "ogr_proj_p.h"  // OSRGetProjTLSContext()
-#include "tif_jxl.h"
 #include "tifvsi.h"
 #include "xtiffio.h"
 
@@ -70,7 +69,10 @@ const GTIFFTag *GTiffDataset::GetTIFFTags()
 /************************************************************************/
 
 GTiffDataset::GTiffDataset()
-    : m_bStreamingIn(false), m_bStreamingOut(false), m_bScanDeferred(true),
+    : m_apoJPEGOverviewDS(std::vector<std::unique_ptr<GTiffJPEGOverviewDS>>{}),
+      m_apoJPEGOverviewDSOld(
+          std::vector<std::unique_ptr<GTiffJPEGOverviewDS>>{}),
+      m_bStreamingIn(false), m_bStreamingOut(false), m_bScanDeferred(true),
       m_bSingleIFDOpened(false), m_bLoadedBlockDirty(false),
       m_bWriteError(false), m_bLookedForProjection(false),
       m_bLookedForMDAreaOrPoint(false), m_bGeoTransformValid(false),
@@ -139,7 +141,7 @@ CPLErr GTiffDataset::Close(GDALProgressFunc, void *)
 
         if (m_pszTmpFilename)
         {
-            VSIUnlink(m_pszTmpFilename);
+            VSIUnlinkOrEmit(m_pszTmpFilename, CE_Warning);
             CPLFree(m_pszTmpFilename);
         }
 
@@ -231,7 +233,9 @@ std::tuple<CPLErr, bool> GTiffDataset::Finalize()
             CPLFree(m_asCompressionJobs[i].pabyBuffer);
             if (m_asCompressionJobs[i].pszTmpFilename)
             {
-                VSIUnlink(m_asCompressionJobs[i].pszTmpFilename);
+                // in-mem
+                CPL_IGNORE_RET_VAL(
+                    VSIUnlink(m_asCompressionJobs[i].pszTmpFilename));
                 CPLFree(m_asCompressionJobs[i].pszTmpFilename);
             }
         }
@@ -482,7 +486,19 @@ CPLErr GTiffDataset::IRasterIO(GDALRWFlag eRWFlag, int nXOff, int nYOff,
             (m_nPlanarConfig == PLANARCONFIG_CONTIG ? 1 : nBandCount);
         if (nBlocks > 1)
         {
-            bCanUseMultiThreadedRead = true;
+            if (psExtraArg->bFloatingPointWindowValidity &&
+                (psExtraArg->dfXOff != nXOff || psExtraArg->dfYOff != nYOff ||
+                 psExtraArg->dfXSize != nXSize ||
+                 psExtraArg->dfYSize != nYSize))
+            {
+                CPLDebug("GTiff",
+                         "Multi-threaded reading is disabled because a "
+                         "floating point window is requested.");
+            }
+            else
+            {
+                bCanUseMultiThreadedRead = true;
+            }
         }
     }
 
@@ -983,7 +999,6 @@ void GTiffDataset::RestoreVolatileParameters(TIFF *hTIFF)
             TIFFSetField(hTIFF, TIFFTAG_WEBP_LEVEL, m_nWebPLevel);
         if (m_bWebPLossless && m_nCompression == COMPRESSION_WEBP)
             TIFFSetField(hTIFF, TIFFTAG_WEBP_LOSSLESS, 1);
-#ifdef HAVE_JXL
         if (m_nCompression == COMPRESSION_JXL ||
             m_nCompression == COMPRESSION_JXL_DNG_1_7)
         {
@@ -994,6 +1009,11 @@ void GTiffDataset::RestoreVolatileParameters(TIFF *hTIFF)
                          static_cast<double>(m_fJXLDistance));
             TIFFSetField(hTIFF, TIFFTAG_JXL_ALPHA_DISTANCE,
                          static_cast<double>(m_fJXLAlphaDistance));
+        }
+#ifdef TIFFTAG_JPEG2000_RATIO
+        if (m_nCompression == COMPRESSION_JP2000)
+        {
+            TIFFSetField(hTIFF, TIFFTAG_JPEG2000_RATIO, m_dfJPEG2000Ratio);
         }
 #endif
     }
@@ -1076,6 +1096,8 @@ void GTiffDataset::ScanDirectories()
 
     FlushDirectory();
 
+    bool bIsOverviewFile = false;
+
     do
     {
         toff_t nTopDir = TIFFCurrentDirOffset(m_hTIFF);
@@ -1106,6 +1128,11 @@ void GTiffDataset::ScanDirectories()
             break;
         }
 
+        uint32_t nIFDXSize = 0;
+        TIFFGetField(m_hTIFF, TIFFTAG_IMAGEWIDTH, &nIFDXSize);
+        uint32_t nIFDYSize = 0;
+        TIFFGetField(m_hTIFF, TIFFTAG_IMAGELENGTH, &nIFDYSize);
+
         for (uint16_t iSubIFD = 0; iSubIFD <= nSubIFDs; iSubIFD++)
         {
             toff_t nThisDir = nTopDir;
@@ -1126,6 +1153,15 @@ void GTiffDataset::ScanDirectories()
 
             if (!TIFFGetField(m_hTIFF, TIFFTAG_SUBFILETYPE, &nSubType))
                 nSubType = 0;
+
+            // If the first IFD is FILETYPE_REDUCEDIMAGE, then this is a .ovr
+            // file and one IFD with FILETYPE_REDUCEDIMAGE | FILETYPE_MASK
+            // could actually be a mask of the main dataset.
+            if (iDirIndex == 1 && nSubIFDs == 0 &&
+                nSubType == FILETYPE_REDUCEDIMAGE)
+            {
+                bIsOverviewFile = true;
+            }
 
             /* Embedded overview of the main image */
             if ((nSubType & FILETYPE_REDUCEDIMAGE) != 0 &&
@@ -1163,20 +1199,21 @@ void GTiffDataset::ScanDirectories()
                     // m_dfMaxZError of the overview
                     poODS->m_dfMaxZError = m_dfMaxZErrorOverview;
                     poODS->m_dfMaxZErrorOverview = m_dfMaxZErrorOverview;
-#if HAVE_JXL
                     poODS->m_bJXLLossless = m_bJXLLossless;
                     poODS->m_fJXLDistance = m_fJXLDistance;
                     poODS->m_fJXLAlphaDistance = m_fJXLAlphaDistance;
                     poODS->m_nJXLEffort = m_nJXLEffort;
-#endif
+                    poODS->m_dfJPEG2000Ratio = m_dfJPEG2000Ratio;
+
                     // Those ones are not serialized currently..
                     // poODS->m_nZLevel = m_nZLevel;
                     // poODS->m_nLZMAPreset = m_nLZMAPreset;
                     // poODS->m_nZSTDLevel = m_nZSTDLevel;
 
                     if (const char *pszOverviewResampling =
-                            m_oGTiffMDMD.GetMetadataItem("OVERVIEW_RESAMPLING",
-                                                         "IMAGE_STRUCTURE"))
+                            m_oGTiffMDMD.GetMetadataItem(
+                                "OVERVIEW_RESAMPLING",
+                                GDAL_MDD_IMAGE_STRUCTURE))
                     {
                         for (int iBand = 1; iBand <= poODS->GetRasterCount();
                              ++iBand)
@@ -1194,10 +1231,18 @@ void GTiffDataset::ScanDirectories()
                 }
             }
             // Embedded mask of the main image.
-            else if ((nSubType & FILETYPE_MASK) != 0 &&
-                     (nSubType & FILETYPE_REDUCEDIMAGE) == 0 &&
-                     ((nSubIFDs == 0 && iDirIndex != 1) || iSubIFD > 0) &&
-                     m_poMaskDS == nullptr)
+            else if (m_poMaskDS == nullptr && (nSubType & FILETYPE_MASK) != 0 &&
+                     // If it is flagged with FILETYPE_REDUCEDIMAGE, it might
+                     // still be a mask of the main IFD if the whole file is
+                     // an overview file.
+                     ((bIsOverviewFile &&
+                       (nSubType & FILETYPE_REDUCEDIMAGE) != 0 &&
+                       nIFDXSize == static_cast<uint32_t>(nRasterXSize) &&
+                       nIFDYSize == static_cast<uint32_t>(nRasterYSize))
+                      // Nominal case: FILETYPE_REDUCEDIMAGE not set
+                      || (!bIsOverviewFile &&
+                          (nSubType & FILETYPE_REDUCEDIMAGE) == 0)) &&
+                     ((nSubIFDs == 0 && iDirIndex != 1) || iSubIFD > 0))
             {
                 m_poMaskDS = std::make_shared<GTiffDataset>();
                 m_poMaskDS->ShareLockWithParentDataset(this);
@@ -1395,7 +1440,7 @@ void GTiffDataset::ScanDirectories()
     /* -------------------------------------------------------------------- */
     if (aosSubdatasets.size() > 2)
     {
-        m_oGTiffMDMD.SetMetadata(aosSubdatasets.List(), "SUBDATASETS");
+        m_oGTiffMDMD.SetMetadata(aosSubdatasets.List(), GDAL_MDD_SUBDATASETS);
     }
 }
 
@@ -1450,9 +1495,8 @@ char **GTiffDataset::GetFileList()
         aosFiles.AddString(m_pszXMLFilename);
     }
 
-    const std::string osVATDBF = m_osFilename + ".vat.dbf";
-    VSIStatBufL sStat;
-    if (VSIStatL(osVATDBF.c_str(), &sStat) == 0)
+    std::string osVATDBF = m_osFilename + ".vat.dbf";
+    if (CPLCheckForFile(&osVATDBF[0], GetSiblingFiles()))
     {
         aosFiles.AddString(osVATDBF.c_str());
     }

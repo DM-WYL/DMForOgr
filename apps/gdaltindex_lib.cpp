@@ -600,7 +600,7 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
             if (hDriver)
                 GDALDeleteDataset(hDriver, pszDest);
             else
-                VSIUnlink(pszDest);
+                CPL_IGNORE_RET_VAL(VSIUnlink(pszDest));
             CPLPopErrorHandler();
         }
 
@@ -684,7 +684,7 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
     }
 
     const bool bIsSTACGeoParquet =
-        EQUAL(psOptions->osProfile.c_str(), "STAC-GeoParquet");
+        cpl::equals_ci(psOptions->osProfile, "STAC-GeoParquet");
 
     auto poOutDrv = poTileIndexDS->GetDriver();
     if (osFormat.empty() && poOutDrv)
@@ -730,7 +730,7 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
         if (psOptions->osIndexLayerName.empty())
         {
             VSIStatBuf sStat;
-            if (EQUAL(osFormat.c_str(), "ESRI Shapefile") ||
+            if (cpl::equals_ci(osFormat, "ESRI Shapefile") ||
                 VSIStat(pszDest, &sStat) == 0)
             {
                 osLayerName = CPLGetBasenameSafe(pszDest);
@@ -1191,6 +1191,7 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
         topSchema.children = topSchemasPointers.data();
     }
 
+    CPLXMLTreeCloser psRoot(nullptr);
     if (!psOptions->osGTIFilename.empty())
     {
         if (!psOptions->aosMetadata.empty())
@@ -1199,28 +1200,29 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
                      "-mo is not supported when -gti_filename is used");
             return nullptr;
         }
-        CPLXMLNode *psRoot =
-            CPLCreateXMLNode(nullptr, CXT_Element, "GDALTileIndexDataset");
-        CPLCreateXMLElementAndValue(psRoot, "IndexDataset", pszDest);
-        CPLCreateXMLElementAndValue(psRoot, "IndexLayer", poLayer->GetName());
-        CPLCreateXMLElementAndValue(psRoot, "LocationField",
+        psRoot.reset(
+            CPLCreateXMLNode(nullptr, CXT_Element, "GDALTileIndexDataset"));
+        CPLCreateXMLElementAndValue(psRoot.get(), "IndexDataset", pszDest);
+        CPLCreateXMLElementAndValue(psRoot.get(), "IndexLayer",
+                                    poLayer->GetName());
+        CPLCreateXMLElementAndValue(psRoot.get(), "LocationField",
                                     psOptions->osLocationField.c_str());
         if (!std::isnan(psOptions->xres))
         {
-            CPLCreateXMLElementAndValue(psRoot, "ResX",
+            CPLCreateXMLElementAndValue(psRoot.get(), "ResX",
                                         CPLSPrintf("%.18g", psOptions->xres));
-            CPLCreateXMLElementAndValue(psRoot, "ResY",
+            CPLCreateXMLElementAndValue(psRoot.get(), "ResY",
                                         CPLSPrintf("%.18g", psOptions->yres));
         }
         if (!std::isnan(psOptions->xmin))
         {
-            CPLCreateXMLElementAndValue(psRoot, "MinX",
+            CPLCreateXMLElementAndValue(psRoot.get(), "MinX",
                                         CPLSPrintf("%.18g", psOptions->xmin));
-            CPLCreateXMLElementAndValue(psRoot, "MinY",
+            CPLCreateXMLElementAndValue(psRoot.get(), "MinY",
                                         CPLSPrintf("%.18g", psOptions->ymin));
-            CPLCreateXMLElementAndValue(psRoot, "MaxX",
+            CPLCreateXMLElementAndValue(psRoot.get(), "MaxX",
                                         CPLSPrintf("%.18g", psOptions->xmax));
-            CPLCreateXMLElementAndValue(psRoot, "MaxY",
+            CPLCreateXMLElementAndValue(psRoot.get(), "MaxY",
                                         CPLSPrintf("%.18g", psOptions->ymax));
         }
 
@@ -1260,7 +1262,7 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
 
         for (int i = 0; i < nBandCount; ++i)
         {
-            auto psBand = CPLCreateXMLNode(psRoot, CXT_Element, "Band");
+            auto psBand = CPLCreateXMLNode(psRoot.get(), CXT_Element, "Band");
             CPLAddXMLAttributeAndValue(psBand, "band", CPLSPrintf("%d", i + 1));
             if (!psOptions->osDataType.empty())
             {
@@ -1299,13 +1301,8 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
 
         if (psOptions->bMaskBand)
         {
-            CPLCreateXMLElementAndValue(psRoot, "MaskBand", "true");
+            CPLCreateXMLElementAndValue(psRoot.get(), "MaskBand", "true");
         }
-        int res =
-            CPLSerializeXMLTreeToFile(psRoot, psOptions->osGTIFilename.c_str());
-        CPLDestroyXMLNode(psRoot);
-        if (!res)
-            return nullptr;
     }
     else
     {
@@ -1791,6 +1788,8 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
 
     int iCur = 0;
     int nTotal = nSrcCount + 1;
+    int nBandInterleavedCount = 0;
+    int nPixelInterleavedCount = 0;
     while (true)
     {
         const std::string osSrcFilename = oGDALTileIndexTileIterator.next();
@@ -1815,7 +1814,7 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
         }
         else
         {
-            osFileNameToWrite = osSrcFilename.c_str();
+            osFileNameToWrite = osSrcFilename;
         }
 
         // Checks that file is not already in tileindex.
@@ -1849,6 +1848,19 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
                 if (bFailOnErrors)
                     return nullptr;
                 continue;
+            }
+        }
+
+        if (poSrcDS->GetRasterCount() > 1)
+        {
+            const char *pszInterleaving = poSrcDS->GetMetadataItem(
+                GDALMD_INTERLEAVE, GDAL_MDD_IMAGE_STRUCTURE);
+            if (pszInterleaving)
+            {
+                if (EQUAL(pszInterleaving, "BAND"))
+                    ++nBandInterleavedCount;
+                else if (EQUAL(pszInterleaving, "PIXEL"))
+                    ++nPixelInterleavedCount;
             }
         }
 
@@ -2014,7 +2026,7 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
             CPLError(
                 CE_Failure, CPLE_AppDefined,
                 "%s is not using the same projection system "
-                "as other files in the tileindex. This is not compatible of "
+                "as other files in the tileindex. This is not compatible with "
                 "GTI use. Use -t_srs option to reproject tile extents "
                 "to a common SRS.",
                 osSrcFilename.c_str());
@@ -2202,19 +2214,19 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
                         osHref = "file://" + osHref;
                     }
                 }
-                else if (STARTS_WITH(osHref.c_str(), "/vsicurl/"))
+                else if (cpl::starts_with(osHref, "/vsicurl/"))
                 {
                     osHref = osHref.substr(strlen("/vsicurl/"));
                 }
-                else if (STARTS_WITH(osHref.c_str(), "/vsis3/"))
+                else if (cpl::starts_with(osHref, "/vsis3/"))
                 {
                     osHref = "s3://" + osHref.substr(strlen("/vsis3/"));
                 }
-                else if (STARTS_WITH(osHref.c_str(), "/vsigs/"))
+                else if (cpl::starts_with(osHref, "/vsigs/"))
                 {
                     osHref = "gcs://" + osHref.substr(strlen("/vsigs/"));
                 }
-                else if (STARTS_WITH(osHref.c_str(), "/vsiaz/"))
+                else if (cpl::starts_with(osHref, "/vsiaz/"))
                 {
                     osHref = "azure://" + osHref.substr(strlen("/vsiaz/"));
                 }
@@ -2250,8 +2262,8 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
             // Write "assets.image.type"
             if (pszDriverName && EQUAL(pszDriverName, "GTiff"))
             {
-                const char *pszLayout =
-                    poSrcDS->GetMetadataItem("LAYOUT", "IMAGE_STRUCTURE");
+                const char *pszLayout = poSrcDS->GetMetadataItem(
+                    "LAYOUT", GDAL_MDD_IMAGE_STRUCTURE);
                 if (pszLayout && EQUAL(pszLayout, "COG"))
                 {
                     constexpr const char TYPE[] =
@@ -2451,8 +2463,8 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
                     bandsCommonNameArray->length++;
 
                     if (const char *pszCenterWavelength =
-                            poBand->GetMetadataItem("CENTRAL_WAVELENGTH_UM",
-                                                    "IMAGERY"))
+                            poBand->GetMetadataItem(
+                                GDALMD_CENTRAL_WAVELENGTH_UM, GDAL_MDD_IMAGERY))
                     {
                         float *values = static_cast<float *>(
                             const_cast<void *>(bandsCenterWavelengthArray
@@ -2468,8 +2480,8 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
                     }
                     bandsCenterWavelengthArray->length++;
 
-                    if (const char *pszFWHM =
-                            poBand->GetMetadataItem("FWHM_UM", "IMAGERY"))
+                    if (const char *pszFWHM = poBand->GetMetadataItem(
+                            GDALMD_FWHM_UM, GDAL_MDD_IMAGERY))
                     {
                         float *values = static_cast<float *>(const_cast<void *>(
                             bandsFWHMArray->buffers[ARROW_BUF_DATA]));
@@ -2575,9 +2587,9 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
             {
                 auto psArray = topArrays[iProjCode];
                 const char *pszSRSAuthName =
-                    poSrcSRS ? poSrcSRS->GetAuthorityName(nullptr) : nullptr;
+                    poSrcSRS ? poSrcSRS->GetAuthorityName() : nullptr;
                 const char *pszSRSAuthCode =
-                    poSrcSRS ? poSrcSRS->GetAuthorityCode(nullptr) : nullptr;
+                    poSrcSRS ? poSrcSRS->GetAuthorityCode() : nullptr;
                 if (pszSRSAuthName && pszSRSAuthCode)
                 {
                     std::string osCode(pszSRSAuthName);
@@ -2721,10 +2733,8 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
 
             if (i_SrcSRSName >= 0 && poSrcSRS)
             {
-                const char *pszAuthorityCode =
-                    poSrcSRS->GetAuthorityCode(nullptr);
-                const char *pszAuthorityName =
-                    poSrcSRS->GetAuthorityName(nullptr);
+                const char *pszAuthorityCode = poSrcSRS->GetAuthorityCode();
+                const char *pszAuthorityName = poSrcSRS->GetAuthorityName();
                 if (psOptions->eSrcSRSFormat == FORMAT_AUTO)
                 {
                     if (pszAuthorityName != nullptr &&
@@ -2794,7 +2804,7 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
 
             for (const auto &oFetchMD : psOptions->aoFetchMD)
             {
-                if (EQUAL(oFetchMD.osRasterItemName.c_str(), "{PIXEL_SIZE}"))
+                if (cpl::equals_ci(oFetchMD.osRasterItemName, "{PIXEL_SIZE}"))
                 {
                     poFeature->SetField(oFetchMD.osFieldName.c_str(), dfRes);
                     continue;
@@ -2804,8 +2814,8 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
                     poSrcDS->GetMetadataItem(oFetchMD.osRasterItemName.c_str());
                 if (pszMD)
                 {
-                    if (EQUAL(oFetchMD.osRasterItemName.c_str(),
-                              "TIFFTAG_DATETIME"))
+                    if (cpl::equals_ci(oFetchMD.osRasterItemName,
+                                       "TIFFTAG_DATETIME"))
                     {
                         int nYear, nMonth, nDay, nHour, nMin, nSec;
                         if (sscanf(pszMD, "%04d:%02d:%02d %02d:%02d:%02d",
@@ -2846,6 +2856,29 @@ GDALDatasetH GDALTileIndexInternal(const char *pszDest,
     }
     if (psOptions->pfnProgress)
         psOptions->pfnProgress(1.0, "", psOptions->pProgressData);
+
+    if (nBandInterleavedCount > 0 &&
+        nBandInterleavedCount > nPixelInterleavedCount)
+    {
+        if (psRoot)
+            CPLCreateXMLElementAndValue(psRoot.get(), "Interleave", "Band");
+        else
+            poLayer->SetMetadataItem(GDALMD_INTERLEAVE, "BAND");
+    }
+    else if (nPixelInterleavedCount > 0)
+    {
+        if (psRoot)
+            CPLCreateXMLElementAndValue(psRoot.get(), "Interleave", "Pixel");
+        else
+            poLayer->SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL");
+    }
+
+    if (!psOptions->osGTIFilename.empty())
+    {
+        if (!CPLSerializeXMLTreeToFile(psRoot.get(),
+                                       psOptions->osGTIFilename.c_str()))
+            return nullptr;
+    }
 
     if (bIsSTACGeoParquet && nBatchSize != 0 && !FlushArrays())
     {

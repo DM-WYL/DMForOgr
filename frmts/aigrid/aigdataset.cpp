@@ -403,7 +403,7 @@ void AIGDataset::ReadRAT()
         return;
     }
 
-    osInfoPath += "/";
+    osInfoPath += '/';
 
     /* -------------------------------------------------------------------- */
     /*      Attempt to open the VAT table associated with this coverage.    */
@@ -448,9 +448,9 @@ void AIGDataset::ReadRAT()
         CPLString osFName = psFDef->szName;
         osFName.Trim();
 
-        if (EQUAL(osFName, "VALUE"))
+        if (cpl::equals_ci(osFName, "VALUE"))
             eFUsage = GFU_MinMax;
-        else if (EQUAL(osFName, "COUNT"))
+        else if (cpl::equals_ci(osFName, "COUNT"))
             eFUsage = GFU_PixelCount;
 
         if (psFDef->nType1 * 10 == AVC_FT_BININT)
@@ -538,7 +538,7 @@ GDALDataset *AIGDataset::Open(GDALOpenInfo *poOpenInfo)
 
     osCoverName = poOpenInfo->pszFilename;
     if (osCoverName.size() > 4 &&
-        EQUAL(osCoverName.c_str() + osCoverName.size() - 4, ".adf"))
+        cpl::equals_ci(osCoverName.c_str() + osCoverName.size() - 4, ".adf"))
     {
         osCoverName = CPLGetDirnameSafe(poOpenInfo->pszFilename);
         if (osCoverName == "")
@@ -665,7 +665,7 @@ GDALDataset *AIGDataset::Open(GDALOpenInfo *poOpenInfo)
          iFile++)
     {
         const std::string osExt = CPLGetExtensionSafe(papszFiles[iFile]);
-        if (!EQUAL(osExt.c_str(), "clr") && !EQUAL(osExt.c_str(), "CLR"))
+        if (!cpl::equals_ci(osExt, "clr") && !cpl::equals_ci(osExt, "CLR"))
             continue;
 
         osClrFilename = CPLFormFilenameSafe(psInfo->pszCoverName,
@@ -726,7 +726,7 @@ GDALDataset *AIGDataset::Open(GDALOpenInfo *poOpenInfo)
             // If geographic values are in seconds, we must transform.
             // Is there a code for minutes too?
             if (oSRS.IsGeographic() &&
-                EQUAL(OSR_GDS(poDS->papszPrj, "Units", ""), "DS"))
+                cpl::equals_ci(OSR_GDS(poDS->papszPrj, "Units", ""), "DS"))
             {
                 psInfo->dfLLX /= 3600.0;
                 psInfo->dfURY /= 3600.0;
@@ -892,35 +892,35 @@ static CPLErr AIGRename(const char *pszNewName, const char *pszOldName)
     /* -------------------------------------------------------------------- */
     /*      Get file list.                                                  */
     /* -------------------------------------------------------------------- */
-
-    GDALDatasetH hDS = GDALOpen(osOldPath, GA_ReadOnly);
+    GDALOpenInfo oOpenInfo(osOldPath, GA_ReadOnly);
+    GDALDatasetH hDS = GDALDataset::ToHandle(AIGDataset::Open(&oOpenInfo));
     if (hDS == nullptr)
         return CE_Failure;
 
-    char **papszFileList = GDALGetFileList(hDS);
+    const CPLStringList aosFileList(GDALGetFileList(hDS));
     GDALClose(hDS);
 
-    if (papszFileList == nullptr)
+    if (aosFileList.empty())
         return CE_Failure;
 
     /* -------------------------------------------------------------------- */
     /*      Work out the corresponding new names.                           */
     /* -------------------------------------------------------------------- */
-    char **papszNewFileList = nullptr;
+    CPLStringList aosNewFileList;
 
-    for (int i = 0; papszFileList[i] != nullptr; i++)
+    for (const char *pszFilename : cpl::Iterate(aosFileList))
     {
         CPLString osNewFilename;
 
-        if (!EQUALN(papszFileList[i], osOldPath, osOldPath.size()))
+        if (!EQUALN(pszFilename, osOldPath, osOldPath.size()))
         {
             CPLAssert(false);
             return CE_Failure;
         }
 
-        osNewFilename = osNewPath + (papszFileList[i] + osOldPath.size());
+        osNewFilename = osNewPath + (pszFilename + osOldPath.size());
 
-        papszNewFileList = CSLAddString(papszNewFileList, osNewFilename);
+        aosNewFileList.push_back(osNewFilename);
     }
 
     /* -------------------------------------------------------------------- */
@@ -933,7 +933,6 @@ static CPLErr AIGRename(const char *pszNewName, const char *pszOldName)
             CPLError(CE_Failure, CPLE_AppDefined,
                      "Unable to create directory %s:\n%s", osNewPath.c_str(),
                      VSIStrerror(errno));
-            CSLDestroy(papszNewFileList);
             return CE_Failure;
         }
     }
@@ -943,17 +942,16 @@ static CPLErr AIGRename(const char *pszNewName, const char *pszOldName)
     /* -------------------------------------------------------------------- */
     VSIStatBufL sStatBuf;
 
-    for (int i = 0; papszFileList[i] != nullptr; i++)
+    for (int i = 0; i < aosFileList.size() && i < aosNewFileList.size(); ++i)
     {
-        if (VSIStatL(papszFileList[i], &sStatBuf) == 0 &&
+        if (VSIStatL(aosFileList[i], &sStatBuf) == 0 &&
             VSI_ISREG(sStatBuf.st_mode))
         {
-            if (CPLMoveFile(papszNewFileList[i], papszFileList[i]) != 0)
+            if (CPLMoveFile(aosNewFileList[i], aosFileList[i]) != 0)
             {
                 CPLError(CE_Failure, CPLE_AppDefined,
-                         "Unable to move %s to %s:\n%s", papszFileList[i],
-                         papszNewFileList[i], VSIStrerror(errno));
-                CSLDestroy(papszNewFileList);
+                         "Unable to move %s to %s:\n%s", aosFileList[i],
+                         aosNewFileList[i], VSIStrerror(errno));
                 return CE_Failure;
             }
         }
@@ -968,8 +966,6 @@ static CPLErr AIGRename(const char *pszNewName, const char *pszOldName)
         }
     }
 
-    CSLDestroy(papszFileList);
-    CSLDestroy(papszNewFileList);
     return CE_None;
 }
 
@@ -985,29 +981,30 @@ static CPLErr AIGDelete(const char *pszDatasetname)
     /* -------------------------------------------------------------------- */
     /*      Get file list.                                                  */
     /* -------------------------------------------------------------------- */
-    GDALDatasetH hDS = GDALOpen(pszDatasetname, GA_ReadOnly);
+    GDALOpenInfo oOpenInfo(pszDatasetname, GA_ReadOnly);
+    GDALDatasetH hDS = GDALDataset::ToHandle(AIGDataset::Open(&oOpenInfo));
     if (hDS == nullptr)
         return CE_Failure;
 
-    char **papszFileList = GDALGetFileList(hDS);
+    const CPLStringList aosFileList(GDALGetFileList(hDS));
     GDALClose(hDS);
 
-    if (papszFileList == nullptr)
+    if (aosFileList.empty())
         return CE_Failure;
 
     /* -------------------------------------------------------------------- */
     /*      Delete all regular files.                                       */
     /* -------------------------------------------------------------------- */
-    for (int i = 0; papszFileList[i] != nullptr; i++)
+    for (const char *pszFilename : cpl::Iterate(aosFileList))
     {
         VSIStatBufL sStatBuf;
-        if (VSIStatL(papszFileList[i], &sStatBuf) == 0 &&
+        if (VSIStatL(pszFilename, &sStatBuf) == 0 &&
             VSI_ISREG(sStatBuf.st_mode))
         {
-            if (VSIUnlink(papszFileList[i]) != 0)
+            if (VSIUnlink(pszFilename) != 0)
             {
                 CPLError(CE_Failure, CPLE_AppDefined,
-                         "Unable to delete '%s':\n%s", papszFileList[i],
+                         "Unable to delete '%s':\n%s", pszFilename,
                          VSIStrerror(errno));
                 return CE_Failure;
             }
@@ -1017,13 +1014,13 @@ static CPLErr AIGDelete(const char *pszDatasetname)
     /* -------------------------------------------------------------------- */
     /*      Delete directories.                                             */
     /* -------------------------------------------------------------------- */
-    for (int i = 0; papszFileList[i] != nullptr; i++)
+    for (const char *pszFilename : cpl::Iterate(aosFileList))
     {
         VSIStatBufL sStatBuf;
-        if (VSIStatL(papszFileList[i], &sStatBuf) == 0 &&
+        if (VSIStatL(pszFilename, &sStatBuf) == 0 &&
             VSI_ISDIR(sStatBuf.st_mode))
         {
-            if (CPLUnlinkTree(papszFileList[i]) != 0)
+            if (CPLUnlinkTree(pszFilename) != 0)
                 return CE_Failure;
         }
     }

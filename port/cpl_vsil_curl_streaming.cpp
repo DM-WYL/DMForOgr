@@ -571,8 +571,8 @@ vsi_l_offset VSICurlStreamingHandle::GetFileSize()
 
     CURL *hLocalHandle = curl_easy_init();
 
-    struct curl_slist *headers =
-        VSICurlSetOptions(hLocalHandle, m_pszURL, m_aosHTTPOptions.List());
+    struct curl_slist *headers = static_cast<struct curl_slist *>(
+        CPLHTTPSetOptions(hLocalHandle, m_pszURL, m_aosHTTPOptions.List()));
 
     VSICURLStreamingInitWriteFuncStructStreaming(&sWriteFuncHeaderData);
 
@@ -1009,8 +1009,8 @@ void VSICurlStreamingHandle::DownloadInThread()
 {
     CURL *hCurlHandle = curl_easy_init();
 
-    struct curl_slist *headers =
-        VSICurlSetOptions(hCurlHandle, m_pszURL, m_aosHTTPOptions.List());
+    struct curl_slist *headers = static_cast<struct curl_slist *>(
+        CPLHTTPSetOptions(hCurlHandle, m_pszURL, m_aosHTTPOptions.List()));
     headers = GetCurlHeaders("GET", headers);
     unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_HTTPHEADER, headers);
 
@@ -1061,7 +1061,7 @@ void VSICurlStreamingHandle::DownloadInThread()
     {
         // For autotest purposes only !
         const char *pszSimulatedCurlError = CPLGetConfigOption(
-            "CPL_VSIL_CURL_STREMAING_SIMULATED_CURL_ERROR", nullptr);
+            "CPL_VSIL_CURL_STREAMING_SIMULATED_CURL_ERROR", nullptr);
         if (pszSimulatedCurlError)
             snprintf(m_szCurlErrBuf, sizeof(m_szCurlErrBuf), "%s",
                      pszSimulatedCurlError);
@@ -1609,6 +1609,9 @@ VSICurlStreamingFSHandler::Open(const char *pszFilename, const char *pszAccess,
     if (!STARTS_WITH_CI(pszFilename, GetFSPrefix()))
         return nullptr;
 
+    if (!CPLHTTPEnabledEmitError())
+        return nullptr;
+
     if (strchr(pszAccess, 'w') != nullptr || strchr(pszAccess, '+') != nullptr)
     {
         CPLError(CE_Failure, CPLE_AppDefined,
@@ -1672,6 +1675,9 @@ int VSICurlStreamingFSHandler::Stat(const char *pszFilename,
                                     VSIStatBufL *pStatBuf, int nFlags)
 {
     if (!STARTS_WITH_CI(pszFilename, GetFSPrefix()))
+        return -1;
+
+    if (!CPLHTTPEnabledEmitError())
         return -1;
 
     if ((nFlags & VSI_STAT_CACHE_ONLY) != 0)

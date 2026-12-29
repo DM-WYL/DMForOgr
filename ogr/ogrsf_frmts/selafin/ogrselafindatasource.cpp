@@ -49,7 +49,7 @@ void Range::setRange(const char *pszStr)
     Range::List *poEnd = nullptr;
     if (pszStr == nullptr || pszStr[0] != '[')
     {
-        CPLError(CE_Warning, CPLE_IllegalArg, "Invalid range specified\n");
+        CPLError(CE_Warning, CPLE_IllegalArg, "Invalid range specified");
         return;
     }
     const char *pszc = pszStr;
@@ -78,7 +78,7 @@ void Range::setRange(const char *pszStr)
             if (*psze != ':' && *psze != ',' && *psze != ']')
             {
                 CPLError(CE_Warning, CPLE_IllegalArg,
-                         "Invalid range specified\n");
+                         "Invalid range specified");
                 deleteList(poVals);
                 poVals = nullptr;
                 return;
@@ -95,7 +95,7 @@ void Range::setRange(const char *pszStr)
                 if (*psze != ',' && *psze != ']')
                 {
                     CPLError(CE_Warning, CPLE_IllegalArg,
-                             "Invalid range specified\n");
+                             "Invalid range specified");
                     deleteList(poVals);
                     poVals = nullptr;
                     return;
@@ -127,7 +127,7 @@ void Range::setRange(const char *pszStr)
     }
     if (*pszc != ']')
     {
-        CPLError(CE_Warning, CPLE_IllegalArg, "Invalid range specified\n");
+        CPLError(CE_Warning, CPLE_IllegalArg, "Invalid range specified");
         deleteList(poVals);
         poVals = nullptr;
     }
@@ -301,7 +301,7 @@ OGRSelafinDataSource::~OGRSelafinDataSource()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRSelafinDataSource::TestCapability(const char *pszCap) const
+bool OGRSelafinDataSource::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, ODsCCreateLayer))
         return TRUE;
@@ -365,7 +365,7 @@ int OGRSelafinDataSource::Open(const char *pszFilename, int bUpdateIn,
         return OpenTable(pszName);
 
     // Is this a single a ZIP file with only a Selafin file inside ?
-    if (STARTS_WITH(osFilename, "/vsizip/") && VSI_ISREG(sStatBuf.st_mode))
+    if (cpl::starts_with(osFilename, "/vsizip/") && VSI_ISREG(sStatBuf.st_mode))
     {
         char **papszFiles = VSIReadDir(osFilename);
         if (CSLCount(papszFiles) != 1)

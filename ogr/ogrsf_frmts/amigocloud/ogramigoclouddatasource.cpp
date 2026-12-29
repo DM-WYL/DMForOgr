@@ -66,7 +66,7 @@ std::string OGRAmigoCloudDataSource::GetUserAgentOption()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRAmigoCloudDataSource::TestCapability(const char *pszCap) const
+bool OGRAmigoCloudDataSource::TestCapability(const char *pszCap) const
 
 {
     if (bReadWrite && EQUAL(pszCap, ODsCCreateLayer) && nLayers == 0)
@@ -118,7 +118,7 @@ CPLString OGRAMIGOCLOUDGetOptionValue(const char *pszFilename,
                                       const char *pszOptionName)
 {
     CPLString osOptionName(pszOptionName);
-    osOptionName += "=";
+    osOptionName += '=';
     const char *pszOptionValue = strstr(pszFilename, osOptionName);
     if (!pszOptionValue)
         return "";
@@ -223,7 +223,7 @@ int OGRAmigoCloudDataSource::Open(const char *pszFilename,
     if (osAPIKey.empty())
     {
         CPLError(CE_Failure, CPLE_AppDefined,
-                 "AMIGOCLOUD_API_KEY is not defined.\n");
+                 "AMIGOCLOUD_API_KEY is not defined.");
         return FALSE;
     }
 
@@ -308,7 +308,7 @@ int OGRAmigoCloudDataSource::FetchSRSId(OGRSpatialReference *poSRS)
     // cppcheck-suppress uselessAssignmentPtrArg
     poSRS = nullptr;
 
-    const char *pszAuthorityName = oSRS.GetAuthorityName(nullptr);
+    const char *pszAuthorityName = oSRS.GetAuthorityName();
 
     if (pszAuthorityName == nullptr || strlen(pszAuthorityName) == 0)
     {
@@ -319,16 +319,16 @@ int OGRAmigoCloudDataSource::FetchSRSId(OGRSpatialReference *poSRS)
          */
         oSRS.AutoIdentifyEPSG();
 
-        pszAuthorityName = oSRS.GetAuthorityName(nullptr);
+        pszAuthorityName = oSRS.GetAuthorityName();
         if (pszAuthorityName != nullptr && EQUAL(pszAuthorityName, "EPSG"))
         {
-            const char *pszAuthorityCode = oSRS.GetAuthorityCode(nullptr);
+            const char *pszAuthorityCode = oSRS.GetAuthorityCode();
             if (pszAuthorityCode != nullptr && strlen(pszAuthorityCode) > 0)
             {
                 /* Import 'clean' SRS */
                 oSRS.importFromEPSG(atoi(pszAuthorityCode));
 
-                pszAuthorityName = oSRS.GetAuthorityName(nullptr);
+                pszAuthorityName = oSRS.GetAuthorityName();
             }
         }
     }
@@ -341,7 +341,7 @@ int OGRAmigoCloudDataSource::FetchSRSId(OGRSpatialReference *poSRS)
         /* For the root authority name 'EPSG', the authority code
          * should always be integral
          */
-        const int nAuthorityCode = atoi(oSRS.GetAuthorityCode(nullptr));
+        const int nAuthorityCode = atoi(oSRS.GetAuthorityCode());
 
         return nAuthorityCode;
     }
@@ -470,7 +470,7 @@ json_object *OGRAmigoCloudDataSource::RunPOST(const char *pszURL,
     /* -------------------------------------------------------------------- */
     if (!osAPIKey.empty())
     {
-        if (osURL.find("?") == std::string::npos)
+        if (!cpl::contains(osURL, "?"))
             osURL += "?token=";
         else
             osURL += "&token=";
@@ -642,7 +642,7 @@ bool OGRAmigoCloudDataSource::RunDELETE(const char *pszURL)
     /* -------------------------------------------------------------------- */
     if (!osAPIKey.empty())
     {
-        if (osURL.find("?") == std::string::npos)
+        if (!cpl::contains(osURL, "?"))
             osURL += "?token=";
         else
             osURL += "&token=";
@@ -696,7 +696,7 @@ json_object *OGRAmigoCloudDataSource::RunGET(const char *pszURL)
     /* -------------------------------------------------------------------- */
     if (!osAPIKey.empty())
     {
-        if (osURL.find("?") == std::string::npos)
+        if (!cpl::contains(osURL, "?"))
             osURL += "?token=";
         else
             osURL += "&token=";
@@ -789,12 +789,9 @@ json_object *OGRAmigoCloudDataSource::RunSQL(const char *pszUnescapedSQL)
     std::string pszAPIURL = GetAPIURL();
     osSQL = pszAPIURL + "/users/0/projects/" + CPLString(pszProjectId) + "/sql";
     const std::string sql(pszUnescapedSQL);
-    if (sql.find("DELETE") != std::string::npos ||
-        sql.find("delete") != std::string::npos ||
-        sql.find("INSERT") != std::string::npos ||
-        sql.find("insert") != std::string::npos ||
-        sql.find("UPDATE") != std::string::npos ||
-        sql.find("update") != std::string::npos)
+    if (cpl::contains(sql, "DELETE") || cpl::contains(sql, "delete") ||
+        cpl::contains(sql, "INSERT") || cpl::contains(sql, "insert") ||
+        cpl::contains(sql, "UPDATE") || cpl::contains(sql, "update"))
     {
         std::stringstream query;
         query << "{\"query\": \"" << OGRAMIGOCLOUDJsonEncode(pszUnescapedSQL)

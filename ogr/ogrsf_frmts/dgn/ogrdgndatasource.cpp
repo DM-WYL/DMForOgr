@@ -85,7 +85,7 @@ bool OGRDGNDataSource::Open(GDALOpenInfo *poOpenInfo)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRDGNDataSource::TestCapability(const char *pszCap) const
+bool OGRDGNDataSource::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, ODsCCreateLayer))
@@ -299,7 +299,7 @@ OGRDGNDataSource::ICreateLayer(const char *pszLayerName,
                      "Separate tuple values with comma.");
 #ifdef EMBED_RESOURCE_FILES
             if (!osTmpSeedFilename.empty())
-                VSIUnlink(osTmpSeedFilename.c_str());
+                CPL_IGNORE_RET_VAL(VSIUnlink(osTmpSeedFilename.c_str()));
 #endif
             return nullptr;
         }
@@ -314,7 +314,7 @@ OGRDGNDataSource::ICreateLayer(const char *pszLayerName,
                      pszSubUnit);
 #ifdef EMBED_RESOURCE_FILES
     if (!osTmpSeedFilename.empty())
-        VSIUnlink(osTmpSeedFilename.c_str());
+        CPL_IGNORE_RET_VAL(VSIUnlink(osTmpSeedFilename.c_str()));
 #endif
 
     if (hDGN == nullptr)
@@ -323,7 +323,7 @@ OGRDGNDataSource::ICreateLayer(const char *pszLayerName,
     /* -------------------------------------------------------------------- */
     /*      Create the layer object.                                        */
     /* -------------------------------------------------------------------- */
-    OGRDGNLayer *poLayer = new OGRDGNLayer(this, pszLayerName, hDGN, TRUE);
+    OGRDGNLayer *poLayer = new OGRDGNLayer(this, pszLayerName, hDGN, true);
 
     /* -------------------------------------------------------------------- */
     /*      Add layer to data source layer list.                            */

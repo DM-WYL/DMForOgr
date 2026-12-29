@@ -90,7 +90,7 @@ struct BandMetadata
 }  // namespace
 
 /************************************************************************/
-/*                     GetThresholdMinTilesPerJob()                     */
+/*                   GetThresholdMinThreadsForSpawn()                   */
 /************************************************************************/
 
 static int GetThresholdMinThreadsForSpawn()
@@ -131,7 +131,8 @@ GDALRasterTileAlgorithm::GDALRasterTileAlgorithm(bool standaloneStep)
                                           .SetAddDefaultArguments(false)
                                           .SetInputDatasetAlias("dataset"))
 {
-    AddProgressArg();
+    if (standaloneStep)
+        AddProgressArg();
     AddArg("spawned", 0, _("Whether this is a spawned worker"),
            &m_spawned)
         .SetHidden();  // Used in spawn mode
@@ -180,7 +181,7 @@ GDALRasterTileAlgorithm::GDALRasterTileAlgorithm(bool standaloneStep)
         .AddMetadataItem(GAAMDI_VRT_COMPATIBLE, {"false"});
     AddCreationOptionsArg(&m_creationOptions);
 
-    AddArg(GDAL_ARG_NAME_OUTPUT, 'o', _("Output directory"), &m_output)
+    AddArg(GDAL_ARG_NAME_OUTPUT, 'o', _("Output directory"), &m_outputDir)
         .SetRequired()
         .SetIsInput()
         .SetMinCharCount(1)
@@ -188,7 +189,7 @@ GDALRasterTileAlgorithm::GDALRasterTileAlgorithm(bool standaloneStep)
 
     std::vector<std::string> tilingSchemes{"raster"};
     for (const std::string &scheme :
-         gdal::TileMatrixSet::listPredefinedTileMatrixSets())
+         gdal::TileMatrixSet::listPredefinedTileMatrixSets(/* hidden = */ true))
     {
         auto poTMS = gdal::TileMatrixSet::parse(scheme.c_str());
         OGRSpatialReference oSRS_TMS;
@@ -208,11 +209,18 @@ GDALRasterTileAlgorithm::GDALRasterTileAlgorithm(bool standaloneStep)
         .SetHiddenChoices(
             "GoogleMapsCompatible",  // equivalent of WebMercatorQuad
             "mercator",              // gdal2tiles equivalent of WebMercatorQuad
-            "geodetic"  // gdal2tiles (not totally) equivalent of WorldCRS84Quad
+            "GlobalGeodeticOriginLat270"  // gdal2tiles geodetic without --tmscompatible
         );
 
     AddArg("min-zoom", 0, _("Minimum zoom level"), &m_minZoomLevel)
         .SetMinValueIncluded(0);
+
+    // Only used by PMTiles driver for now
+    AddArg("min-zoom-single-tile", 0,
+           _("Determine minimum zoom level to produce a single tile"),
+           &m_minZoomLevelSingleTile)
+        .SetHidden();
+
     AddArg("max-zoom", 0, _("Maximum zoom level"), &m_maxZoomLevel)
         .SetMinValueIncluded(0);
 
@@ -258,7 +266,8 @@ GDALRasterTileAlgorithm::GDALRasterTileAlgorithm(bool standaloneStep)
            &m_noalpha)
         .SetMutualExclusionGroup("alpha");
     auto &dstNoDataArg =
-        AddArg("dst-nodata", 0, _("Destination nodata value"), &m_dstNoData);
+        AddArg("output-nodata", 0, _("Output nodata value"), &m_dstNoData)
+            .AddHiddenAlias("dst-nodata");
     AddArg("skip-blank", 0, _("Do not generate blank tiles"), &m_skipBlank);
 
     {
@@ -299,8 +308,8 @@ GDALRasterTileAlgorithm::GDALRasterTileAlgorithm(bool standaloneStep)
     auto &excludedValuesArg =
         AddArg("excluded-values", 0,
                _("Tuples of values (e.g. <R>,<G>,<B> or (<R1>,<G1>,<B1>),"
-                 "(<R2>,<G2>,<B2>)) that must beignored as contributing source "
-                 "pixels during (average) resampling"),
+                 "(<R2>,<G2>,<B2>)) that must be ignored as contributing "
+                 "source pixels during (average) resampling"),
                &m_excludedValues)
             .SetCategory(ADVANCED_RESAMPLING_CATEGORY);
     auto &excludedValuesPctThresholdArg =
@@ -376,7 +385,7 @@ GDALRasterTileAlgorithm::GDALRasterTileAlgorithm(bool standaloneStep)
             {
                 ReportError(
                     CE_Failure, CPLE_IllegalArg,
-                    "'add-alpha' and 'dst-nodata' are mutually exclusive");
+                    "'add-alpha' and 'output-nodata' are mutually exclusive");
                 return false;
             }
 
@@ -405,6 +414,18 @@ GDALRasterTileAlgorithm::GDALRasterTileAlgorithm(bool standaloneStep)
 
             return true;
         });
+}
+
+/************************************************************************/
+/*                      ~GDALRasterTileAlgorithm()                      */
+/************************************************************************/
+
+GDALRasterTileAlgorithm::~GDALRasterTileAlgorithm()
+{
+    if (m_poSrcOvrDS)
+    {
+        m_poSrcOvrDS->ReleaseRef();
+    }
 }
 
 /************************************************************************/
@@ -699,8 +720,8 @@ static bool GenerateTile(
         }
     }
 
-    VSIMkdir(osDirZ.c_str(), 0755);
-    VSIMkdir(osDirX.c_str(), 0755);
+    CPL_IGNORE_RET_VAL(VSIMkdir(osDirZ.c_str(), 0755));
+    CPL_IGNORE_RET_VAL(VSIMkdir(osDirX.c_str(), 0755));
 
     const bool bSupportsCreateOnlyVisibleAtCloseTime =
         m_poDstDriver->GetMetadataItem(
@@ -1364,7 +1385,7 @@ static bool GenerateTile(
         bRet = VSIFCloseL(fp) == 0 && bRet &&
                VSIRename(osTmpFilename.c_str(), osFilename.c_str()) == 0;
         if (!bRet)
-            VSIUnlink(osTmpFilename.c_str());
+            VSIUnlinkOrEmit(osTmpFilename.c_str(), CE_Failure);
 
         return bRet;
     }
@@ -1446,14 +1467,15 @@ static bool GenerateTile(
             bRet = VSIRename(osTmpFilename.c_str(), osFilename.c_str()) == 0;
             if (bAuxXML)
             {
-                VSIRename((osTmpFilename + ".aux.xml").c_str(),
-                          (osFilename + ".aux.xml").c_str());
+                CPL_IGNORE_RET_VAL(
+                    VSIRename((osTmpFilename + ".aux.xml").c_str(),
+                              (osFilename + ".aux.xml").c_str()));
             }
         }
     }
     else
     {
-        VSIUnlink(osTmpFilename.c_str());
+        CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
     }
     return bRet;
 }
@@ -1489,8 +1511,8 @@ GenerateOverviewTile(GDALDataset &oSrcDS, GDALDriver *m_poDstDriver,
             return true;
     }
 
-    VSIMkdir(osDirZ.c_str(), 0755);
-    VSIMkdir(osDirX.c_str(), 0755);
+    CPL_IGNORE_RET_VAL(VSIMkdir(osDirZ.c_str(), 0755));
+    CPL_IGNORE_RET_VAL(VSIMkdir(osDirX.c_str(), 0755));
 
     const bool bSupportsCreateOnlyVisibleAtCloseTime =
         m_poDstDriver->GetMetadataItem(
@@ -1678,10 +1700,10 @@ GenerateOverviewTile(GDALDataset &oSrcDS, GDALDriver *m_poDstDriver,
             aosOptions.AddString("-q");
 
             aosOptions.AddString("-projwin");
-            aosOptions.AddString(CPLSPrintf("%.17g", dfMinX));
-            aosOptions.AddString(CPLSPrintf("%.17g", dfMaxY));
-            aosOptions.AddString(CPLSPrintf("%.17g", dfMaxX));
-            aosOptions.AddString(CPLSPrintf("%.17g", dfMinY));
+            aosOptions.AddString(dfMinX);
+            aosOptions.AddString(dfMaxY);
+            aosOptions.AddString(dfMaxX);
+            aosOptions.AddString(dfMinY);
 
             aosOptions.AddString("-outsize");
             aosOptions.AddString(CPLSPrintf("%d", tileMatrix.mTileWidth));
@@ -1698,10 +1720,10 @@ GenerateOverviewTile(GDALDataset &oSrcDS, GDALDriver *m_poDstDriver,
     else
     {
         aosOptions.AddString("-te");
-        aosOptions.AddString(CPLSPrintf("%.17g", dfMinX));
-        aosOptions.AddString(CPLSPrintf("%.17g", dfMinY));
-        aosOptions.AddString(CPLSPrintf("%.17g", dfMaxX));
-        aosOptions.AddString(CPLSPrintf("%.17g", dfMaxY));
+        aosOptions.AddString(dfMinX);
+        aosOptions.AddString(dfMinY);
+        aosOptions.AddString(dfMaxX);
+        aosOptions.AddString(dfMaxY);
 
         aosOptions.AddString("-ts");
         aosOptions.AddString(CPLSPrintf("%d", tileMatrix.mTileWidth));
@@ -1743,9 +1765,10 @@ GenerateOverviewTile(GDALDataset &oSrcDS, GDALDriver *m_poDstDriver,
             if (bBlank)
             {
                 poOutDS.reset();
-                VSIUnlink(osTmpFilename.c_str());
+                VSIUnlinkOrEmit(osTmpFilename.c_str(), CE_Warning);
                 if (bAuxXML)
-                    VSIUnlink((osTmpFilename + ".aux.xml").c_str());
+                    CPL_IGNORE_RET_VAL(
+                        VSIUnlink((osTmpFilename + ".aux.xml").c_str()));
                 return true;
             }
         }
@@ -1759,14 +1782,15 @@ GenerateOverviewTile(GDALDataset &oSrcDS, GDALDriver *m_poDstDriver,
             bRet = VSIRename(osTmpFilename.c_str(), osFilename.c_str()) == 0;
             if (bAuxXML)
             {
-                VSIRename((osTmpFilename + ".aux.xml").c_str(),
-                          (osFilename + ".aux.xml").c_str());
+                CPL_IGNORE_RET_VAL(
+                    VSIRename((osTmpFilename + ".aux.xml").c_str(),
+                              (osFilename + ".aux.xml").c_str()));
             }
         }
     }
     else
     {
-        VSIUnlink(osTmpFilename.c_str());
+        CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
     }
     return bRet;
 }
@@ -1880,7 +1904,7 @@ class FakeMaxZoomDataset : public GDALDataset
         for (int i = 1; i <= nBandsIn; ++i)
         {
             SetBand(i,
-                    new FakeMaxZoomRasterBand(
+                    std::make_unique<FakeMaxZoomRasterBand>(
                         i, nWidth, nHeight, nBlockXSize, nBlockYSize, eDT,
                         dstBuffer.data() + static_cast<size_t>(i - 1) *
                                                nBlockXSize * nBlockYSize *
@@ -2038,13 +2062,13 @@ class MosaicDataset : public GDALDataset
                 (i <= static_cast<int>(m_aeColorInterp.size()))
                     ? m_aeColorInterp[i - 1]
                     : GCI_AlphaBand;
-            SetBand(i, new MosaicRasterBand(
+            SetBand(i, std::make_unique<MosaicRasterBand>(
                            this, i, nRasterXSize, nRasterYSize, oTM.mTileWidth,
                            oTM.mTileHeight, eDT, eColorInterp, nTileMinX,
                            nTileMinY, oTM, convention, directory, extension,
                            pdfDstNoData, poCT));
         }
-        SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL", GDAL_MDD_IMAGE_STRUCTURE);
         const CPLStringList aosMD(metadata);
         for (const auto [key, value] : cpl::IterateNameValue(aosMD))
         {
@@ -2098,8 +2122,8 @@ CPLErr MosaicRasterBand::IReadBlock(int nXBlock, int nYBlock, void *pData)
         // CPLDebugOnly("gdal_raster_tile", "Opening %s", filename.c_str());
         poTileDS.reset(GDALDataset::Open(
             filename.c_str(), GDAL_OF_RASTER | GDAL_OF_INTERNAL,
-            EQUAL(poThisDS->m_format.c_str(), "COG") ? apszAllowedDriversForCOG
-                                                     : apszAllowedDrivers));
+            cpl::equals_ci(poThisDS->m_format, "COG") ? apszAllowedDriversForCOG
+                                                      : apszAllowedDrivers));
         if (!poTileDS)
         {
             VSIStatBufL sStat;
@@ -2180,8 +2204,8 @@ static void GenerateLeaflet(const std::string &osDirectory,
         substs["west"] = CPLSPrintf(pszFmt, dfWestLon);
         substs["north"] = CPLSPrintf(pszFmt, dfNorthLat);
         substs["east"] = CPLSPrintf(pszFmt, dfEastLon);
-        substs["centerlon"] = CPLSPrintf(pszFmt, (dfNorthLat + dfSouthLat) / 2);
-        substs["centerlat"] = CPLSPrintf(pszFmt, (dfWestLon + dfEastLon) / 2);
+        substs["centerlon"] = CPLSPrintf(pszFmt, (dfWestLon + dfEastLon) / 2);
+        substs["centerlat"] = CPLSPrintf(pszFmt, (dfNorthLat + dfSouthLat) / 2);
         substs["minzoom"] = CPLSPrintf("%d", nMinZoom);
         substs["maxzoom"] = CPLSPrintf("%d", nMaxZoom);
         substs["beginzoom"] = CPLSPrintf("%d", nMaxZoom);
@@ -2239,7 +2263,7 @@ GenerateMapML(const std::string &osDirectory, const std::string &mapmlTemplate,
         else
             substs["TILING_SCHEME"] = tms.identifier();
 
-        substs["URL"] = osURL.empty() ? "./" : osURL;
+        substs["URL"] = osURL.empty() ? "./" : osURL + "/";
         substs["MINTILEX"] = CPLSPrintf("%d", nMinTileX);
         substs["MINTILEY"] = CPLSPrintf("%d", nMinTileY);
         substs["MAXTILEX"] = CPLSPrintf("%d", nMaxTileX);
@@ -2455,8 +2479,8 @@ GenerateSTAC(const std::string &osDirectory, const std::string &osTitle,
         std::move(oTilesTileMatrixLink);
     oProperties["tiles:tile_matrix_links"] = std::move(oTilesTileMatrixLinks);
 
-    const char *pszAuthName = oSRS.GetAuthorityName(nullptr);
-    const char *pszAuthCode = oSRS.GetAuthorityCode(nullptr);
+    const char *pszAuthName = oSRS.GetAuthorityName();
+    const char *pszAuthCode = oSRS.GetAuthorityCode();
     if (pszAuthName && pszAuthCode)
     {
         oProperties["proj:code"] =
@@ -2492,12 +2516,14 @@ GenerateSTAC(const std::string &osDirectory, const std::string &osTitle,
         oProperties["proj:transform"] = {
             ovrTileMatrix.mResX,
             0.0,
-            ovrTileMatrix.mTopLeftX +
-                nOvrMinTileX * ovrTileMatrix.mTileWidth * ovrTileMatrix.mResX,
+            ovrTileMatrix.mTopLeftX + static_cast<double>(nOvrMinTileX) *
+                                          ovrTileMatrix.mTileWidth *
+                                          ovrTileMatrix.mResX,
             0.0,
             -ovrTileMatrix.mResY,
-            ovrTileMatrix.mTopLeftY +
-                nOvrMinTileY * ovrTileMatrix.mTileHeight * ovrTileMatrix.mResY,
+            ovrTileMatrix.mTopLeftY - static_cast<double>(nOvrMinTileY) *
+                                          ovrTileMatrix.mTileHeight *
+                                          ovrTileMatrix.mResY,
             0.0,
             0.0,
             0.0};
@@ -2535,7 +2561,7 @@ GenerateSTAC(const std::string &osDirectory, const std::string &osTitle,
     }
     oAssetTemplate["href"] = osHref;
 
-    if (EQUAL(osFormat.c_str(), "COG"))
+    if (cpl::equals_ci(osFormat, "COG"))
         oAssetTemplate["type"] =
             "image/tiff; application=geotiff; profile=cloud-optimized";
     else if (osExtension == "tif")
@@ -2904,8 +2930,8 @@ static void GenerateOpenLayers(
     }
     else if (!oSRS_TMS.IsEmpty() && tms.identifier() != "GoogleMapsCompatible")
     {
-        const char *pszAuthName = oSRS_TMS.GetAuthorityName(nullptr);
-        const char *pszAuthCode = oSRS_TMS.GetAuthorityCode(nullptr);
+        const char *pszAuthName = oSRS_TMS.GetAuthorityName();
+        const char *pszAuthCode = oSRS_TMS.GetAuthorityCode();
         if (pszAuthName && pszAuthCode && EQUAL(pszAuthName, "EPSG"))
         {
             substs["epsg_code"] = pszAuthCode;
@@ -3440,7 +3466,7 @@ bool GDALRasterTileAlgorithm::ValidateOutputFormat(GDALDataType eSrcDT) const
         }
         const bool bUInt16Supported =
             strstr(m_poDstDriver->GetMetadataItem(GDAL_DMD_CREATIONDATATYPES),
-                   "UInt16");
+                   "UInt16") != nullptr;
         if (eSrcDT != GDT_UInt8 && !(eSrcDT == GDT_UInt16 && bUInt16Supported))
         {
             ReportError(
@@ -3454,7 +3480,7 @@ bool GDALRasterTileAlgorithm::ValidateOutputFormat(GDALDataType eSrcDT) const
         {
             if (const char *pszNBITS =
                     m_poSrcDS->GetRasterBand(1)->GetMetadataItem(
-                        "NBITS", "IMAGE_STRUCTURE"))
+                        GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE))
             {
                 if (atoi(pszNBITS) > 12)
                 {
@@ -3587,7 +3613,7 @@ bool GDALRasterTileAlgorithm::IsCompatibleOfSpawn(const char *&pszErrorMsg)
                       "with spawn parallelization method";
         return false;
     }
-    if (cpl::starts_with(m_output, "/vsimem/"))
+    if (cpl::starts_with(m_outputDir, "/vsimem/"))
     {
         pszErrorMsg = "/vsimem/ output directory not supported with spawn "
                       "parallelization method";
@@ -4465,7 +4491,7 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                         "with fork parallelization method");
             return false;
         }
-        if (cpl::starts_with(m_output, "/vsimem/"))
+        if (cpl::starts_with(m_outputDir, "/vsimem/"))
         {
             ReportError(CE_Failure, CPLE_AppDefined,
                         "/vsimem/ output directory not supported with fork "
@@ -4545,8 +4571,8 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     else
     {
         if (!bHasSrcGT && m_poSrcDS->GetGCPCount() == 0 &&
-            m_poSrcDS->GetMetadata("GEOLOCATION") == nullptr &&
-            m_poSrcDS->GetMetadata("RPC") == nullptr)
+            m_poSrcDS->GetMetadata(GDAL_MDD_GEOLOCATION) == nullptr &&
+            m_poSrcDS->GetMetadata(GDAL_MDD_RPC) == nullptr)
         {
             ReportError(CE_Failure, CPLE_NotSupported,
                         "Ungeoreferenced datasets are not supported, unless "
@@ -4554,8 +4580,8 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
             return false;
         }
 
-        if (m_poSrcDS->GetMetadata("GEOLOCATION") == nullptr &&
-            m_poSrcDS->GetMetadata("RPC") == nullptr &&
+        if (m_poSrcDS->GetMetadata(GDAL_MDD_GEOLOCATION) == nullptr &&
+            m_poSrcDS->GetMetadata(GDAL_MDD_RPC) == nullptr &&
             m_poSrcDS->GetSpatialRef() == nullptr &&
             m_poSrcDS->GetGCPSpatialRef() == nullptr)
         {
@@ -4585,10 +4611,11 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
         bm.osDescription = poBand->GetDescription();
         bm.eDT = poBand->GetRasterDataType();
         bm.eColorInterp = poBand->GetColorInterpretation();
-        if (const char *pszCenterWavelength =
-                poBand->GetMetadataItem("CENTRAL_WAVELENGTH_UM", "IMAGERY"))
+        if (const char *pszCenterWavelength = poBand->GetMetadataItem(
+                GDALMD_CENTRAL_WAVELENGTH_UM, GDAL_MDD_IMAGERY))
             bm.osCenterWaveLength = pszCenterWavelength;
-        if (const char *pszFWHM = poBand->GetMetadataItem("FWHM_UM", "IMAGERY"))
+        if (const char *pszFWHM =
+                poBand->GetMetadataItem(GDALMD_FWHM_UM, GDAL_MDD_IMAGERY))
             bm.osFWHM = pszFWHM;
         aoBandMetadata.emplace_back(std::move(bm));
     }
@@ -4597,16 +4624,15 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
 
     if (m_tilingScheme == "mercator")
         m_tilingScheme = "WebMercatorQuad";
-    else if (m_tilingScheme == "geodetic")
-        m_tilingScheme = "WorldCRS84Quad";
     else if (m_tilingScheme == "raster")
     {
         if (m_tileSize == 0)
             m_tileSize = 256;
         if (m_maxZoomLevel < 0)
         {
-            m_maxZoomLevel = static_cast<int>(std::ceil(std::log2(
-                std::max(1, std::max(nSrcWidth, nSrcHeight) / m_tileSize))));
+            m_maxZoomLevel = static_cast<int>(std::ceil(std::log2(std::max(
+                1.0, static_cast<double>(std::max(nSrcWidth, nSrcHeight)) /
+                         m_tileSize))));
         }
         if (bHasNorthUpSrcGT)
         {
@@ -4636,8 +4662,8 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
         aosTO.SetNameValue("DST_SRS", oSRS_TMS.exportToWkt().c_str());
     }
 
-    const char *pszAuthName = oSRS_TMS.GetAuthorityName(nullptr);
-    const char *pszAuthCode = oSRS_TMS.GetAuthorityCode(nullptr);
+    const char *pszAuthName = oSRS_TMS.GetAuthorityName();
+    const char *pszAuthCode = oSRS_TMS.GetAuthorityCode();
     const int nEPSGCode =
         (pszAuthName && pszAuthCode && EQUAL(pszAuthName, "EPSG"))
             ? atoi(pszAuthCode)
@@ -4684,11 +4710,10 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                 aosOptions.AddString("-of");
                 aosOptions.AddString("VRT");
                 aosOptions.AddString("-projwin");
-                aosOptions.AddString(CPLSPrintf("%.17g", srcGT[0]));
-                aosOptions.AddString(CPLSPrintf("%.17g", maxLat));
-                aosOptions.AddString(
-                    CPLSPrintf("%.17g", srcGT[0] + nSrcWidth * srcGT[1]));
-                aosOptions.AddString(CPLSPrintf("%.17g", minLat));
+                aosOptions.AddString(srcGT[0]);
+                aosOptions.AddString(maxLat);
+                aosOptions.AddString(srcGT[0] + nSrcWidth * srcGT[1]);
+                aosOptions.AddString(minLat);
                 auto psOptions =
                     GDALTranslateOptionsNew(aosOptions.List(), nullptr);
                 poTmpDS.reset(GDALDataset::FromHandle(GDALTranslate(
@@ -4825,8 +4850,6 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                 m_maxZoomLevel--;
         }
     }
-    if (m_minZoomLevel < 0)
-        m_minZoomLevel = m_maxZoomLevel;
 
     auto tileMatrix = tileMatrixList[m_maxZoomLevel];
     int nMinTileX = 0;
@@ -4928,6 +4951,17 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     dstGT[4] = 0;
     dstGT[5] = -tileMatrix.mResY;
 
+    if (m_minZoomLevelSingleTile)
+    {
+        const int nMaxDim = std::max(nXSize, nYSize);
+        const int nOvrCount = static_cast<int>(
+            std::ceil(std::max(0.0, std::log2(static_cast<double>(nMaxDim) /
+                                              tileMatrix.mTileWidth))));
+        m_minZoomLevel = std::max(0, m_maxZoomLevel - nOvrCount);
+    }
+    else if (m_minZoomLevel < 0)
+        m_minZoomLevel = m_maxZoomLevel;
+
     /* -------------------------------------------------------------------- */
     /*      Setup warp options.                                             */
     /* -------------------------------------------------------------------- */
@@ -4949,8 +4983,8 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
          m_poSrcDS->GetRasterBand(m_poSrcDS->GetRasterCount())
                  ->GetColorInterpretation() == GCI_AlphaBand);
 
-    const bool bOutputSupportsAlpha = !EQUAL(m_format.c_str(), "JPEG");
-    const bool bOutputSupportsNoData = EQUAL(m_format.c_str(), "GTiff");
+    const bool bOutputSupportsAlpha = !cpl::equals_ci(m_format, "JPEG");
+    const bool bOutputSupportsNoData = cpl::equals_ci(m_format, "GTiff");
     const bool bDstNoDataSpecified = GetArg("dst-nodata")->IsExplicitlySet();
     auto poColorTable = std::unique_ptr<GDALColorTable>(
         [this]()
@@ -5055,11 +5089,44 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
         return false;
     }
 
+    /* -------------------------------------------------------------------- */
+    /*      Select source overview                                          */
+    /* -------------------------------------------------------------------- */
+
+    const int nDstXSize = (nMaxTileX - nMinTileX + 1) * tileMatrix.mTileWidth;
+    const int nDstYSize = (nMaxTileY - nMinTileY + 1) * tileMatrix.mTileHeight;
+
+    const int nSrcOvrCount = m_poSrcDS->GetRasterBand(1)->GetOverviewCount();
+    if (nSrcOvrCount > 0 &&
+        m_poSrcDS->GetRasterXSize() > tileMatrix.mTileWidth &&
+        m_poSrcDS->GetRasterYSize() > tileMatrix.mTileHeight)
+    {
+        const double dfTargetRatioX =
+            static_cast<double>(m_poSrcDS->GetRasterXSize()) / nDstXSize;
+        const double dfTargetRatioY =
+            static_cast<double>(m_poSrcDS->GetRasterYSize()) / nDstYSize;
+        // take the minimum of these ratios #7019
+        const double dfTargetRatio = std::min(dfTargetRatioX, dfTargetRatioY);
+        if (dfTargetRatio > 1.0)
+        {
+            const int iBestOvr = GDALBandGetBestOverviewLevel(
+                m_poSrcDS->GetRasterBand(1), dfTargetRatio,
+                /* dfOversamplingThreshold = */ 1.0);
+            if (iBestOvr >= 0)
+            {
+                CPLDebug("WARP", "Selecting overview level %d", iBestOvr);
+                m_poSrcOvrDS =
+                    GDALCreateOverviewDataset(m_poSrcDS, iBestOvr,
+                                              /* bThisLevelOnly = */ false);
+                m_poSrcDS = m_poSrcOvrDS;
+            }
+        }
+    }
+
     FakeMaxZoomDataset oFakeMaxZoomDS(
-        (nMaxTileX - nMinTileX + 1) * tileMatrix.mTileWidth,
-        (nMaxTileY - nMinTileY + 1) * tileMatrix.mTileHeight, nDstBands,
-        tileMatrix.mTileWidth, tileMatrix.mTileHeight, psWO->eWorkingDataType,
-        dstGT, oSRS_TMS, dstBuffer);
+        nDstXSize, nDstYSize, nDstBands, tileMatrix.mTileWidth,
+        tileMatrix.mTileHeight, psWO->eWorkingDataType, dstGT, oSRS_TMS,
+        dstBuffer);
     CPL_IGNORE_RET_VAL(oFakeMaxZoomDS.GetSpatialRef());
 
     psWO->hSrcDS = GDALDataset::ToHandle(m_poSrcDS);
@@ -5072,12 +5139,10 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
         aosOptions.AddString("-of");
         aosOptions.AddString("VRT");
         aosOptions.AddString("-a_ullr");
-        aosOptions.AddString(CPLSPrintf("%.17g", srcGTModif[0]));
-        aosOptions.AddString(CPLSPrintf("%.17g", srcGTModif[3]));
-        aosOptions.AddString(
-            CPLSPrintf("%.17g", srcGTModif[0] + nSrcWidth * srcGTModif[1]));
-        aosOptions.AddString(
-            CPLSPrintf("%.17g", srcGTModif[3] + nSrcHeight * srcGTModif[5]));
+        aosOptions.AddString(srcGTModif[0]);
+        aosOptions.AddString(srcGTModif[3]);
+        aosOptions.AddString(srcGTModif[0] + nSrcWidth * srcGTModif[1]);
+        aosOptions.AddString(srcGTModif[3] + nSrcHeight * srcGTModif[5]);
         if (oSRS_TMS.IsEmpty())
         {
             aosOptions.AddString("-a_srs");
@@ -5185,12 +5250,12 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
         return aosCreationOptions;
     };
 
-    VSIMkdir(m_output.c_str(), 0755);
+    CPL_IGNORE_RET_VAL(VSIMkdir(m_outputDir.c_str(), 0755));
     VSIStatBufL sStat;
-    if (VSIStatL(m_output.c_str(), &sStat) != 0 || !VSI_ISDIR(sStat.st_mode))
+    if (VSIStatL(m_outputDir.c_str(), &sStat) != 0 || !VSI_ISDIR(sStat.st_mode))
     {
         ReportError(CE_Failure, CPLE_FileIO,
-                    "Cannot create output directory %s", m_output.c_str());
+                    "Cannot create output directory %s", m_outputDir.c_str());
         return false;
     }
 
@@ -5236,8 +5301,8 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     {
         if (m_url.back() != '/')
             m_url += '/';
-        std::string out_path = m_output;
-        if (m_output.back() == '/')
+        std::string out_path = m_outputDir;
+        if (m_outputDir.back() == '/')
             out_path.pop_back();
         m_url += CPLGetFilename(out_path.c_str());
     }
@@ -5279,7 +5344,7 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
         }
         (void)bSrcIsFineForFork;
 #ifdef FORK_ALLOWED
-        if (bSrcIsFineForFork && !cpl::starts_with(m_output, "/vsimem/"))
+        if (bSrcIsFineForFork && !cpl::starts_with(m_outputDir, "/vsimem/"))
         {
             if (CPLGetCurrentThreadCount() == 1)
             {
@@ -5482,7 +5547,7 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                                             *(resources->poFakeMaxZoomDS
                                                   ->GetSpatialRef()),
                                             psWO->eWorkingDataType, tileMatrix,
-                                            m_output, nDstBands,
+                                            m_outputDir, nDstBands,
                                             psWO->padfDstNoDataReal
                                                 ? &(psWO->padfDstNoDataReal[0])
                                                 : nullptr,
@@ -5562,7 +5627,8 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                     bRet = GenerateTile(
                         m_poSrcDS, m_poDstDriver, pszExtension,
                         aosCreationOptions.List(), oWO, oSRS_TMS,
-                        psWO->eWorkingDataType, tileMatrix, m_output, nDstBands,
+                        psWO->eWorkingDataType, tileMatrix, m_outputDir,
+                        nDstBands,
                         psWO->padfDstNoDataReal ? &(psWO->padfDstNoDataReal[0])
                                                 : nullptr,
                         m_maxZoomLevel, iX, iY, m_convention, nMinTileX,
@@ -5612,7 +5678,7 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                         GetFileY(iY, poTMS->tileMatrixList()[m_maxZoomLevel],
                                  m_convention);
                     std::string osFilename = CPLFormFilenameSafe(
-                        m_output.c_str(), CPLSPrintf("%d", m_maxZoomLevel),
+                        m_outputDir.c_str(), CPLSPrintf("%d", m_maxZoomLevel),
                         nullptr);
                     osFilename = CPLFormFilenameSafe(
                         osFilename.c_str(), CPLSPrintf("%d", iX), nullptr);
@@ -5621,10 +5687,10 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                         CPLSPrintf("%d.%s", nFileY, pszExtension), nullptr);
                     if (VSIStatL(osFilename.c_str(), &sStat) == 0)
                     {
-                        GenerateKML(m_output, m_title, iX, iY, m_maxZoomLevel,
-                                    kmlTileSize, pszExtension, m_url,
-                                    poTMS.get(), bInvertAxisTMS, m_convention,
-                                    poCTToWGS84.get(), {});
+                        GenerateKML(m_outputDir, m_title, iX, iY,
+                                    m_maxZoomLevel, kmlTileSize, pszExtension,
+                                    m_url, poTMS.get(), bInvertAxisTMS,
+                                    m_convention, poCTToWGS84.get(), {});
                     }
                 }
             }
@@ -5637,6 +5703,11 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     for (int i = 1; i <= m_poSrcDS->GetRasterCount(); ++i)
         aeColorInterp.push_back(
             m_poSrcDS->GetRasterBand(i)->GetColorInterpretation());
+    if (m_poSrcOvrDS)
+    {
+        m_poSrcOvrDS->ReleaseRef();
+        m_poSrcOvrDS = nullptr;
+    }
     if (m_inputDataset[0].HasDatasetBeenOpenedByAlgorithm())
     {
         m_inputDataset[0].Close();
@@ -5756,8 +5827,8 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
 #endif
 
             MosaicDataset oSrcDS(
-                CPLFormFilenameSafe(m_output.c_str(), CPLSPrintf("%d", iZ + 1),
-                                    nullptr),
+                CPLFormFilenameSafe(m_outputDir.c_str(),
+                                    CPLSPrintf("%d", iZ + 1), nullptr),
                 pszExtension, m_format, aeColorInterp, srcTileMatrix, oSRS_TMS,
                 nSrcMinTileX, nSrcMinTileY, nSrcMaxTileX, nSrcMaxTileY,
                 m_convention, nDstBands, psWO->eWorkingDataType,
@@ -5861,10 +5932,10 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                                                 aosCreationOptions.List(),
                                                 aosWarpOptions.List(),
                                                 m_overviewResampling,
-                                                ovrTileMatrix, m_output, iZ, iX,
-                                                iY, m_convention, m_skipBlank,
-                                                bUserAskedForAlpha, m_auxXML,
-                                                m_resume))
+                                                ovrTileMatrix, m_outputDir, iZ,
+                                                iX, iY, m_convention,
+                                                m_skipBlank, bUserAskedForAlpha,
+                                                m_auxXML, m_resume))
                                         {
                                             oResourceManager.SetError();
                                             bFailure = true;
@@ -5936,8 +6007,8 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                         bRet = GenerateOverviewTile(
                             oSrcDS, m_poDstDriver, m_format, pszExtension,
                             aosCreationOptions.List(), aosWarpOptions.List(),
-                            m_overviewResampling, ovrTileMatrix, m_output, iZ,
-                            iX, iY, m_convention, m_skipBlank,
+                            m_overviewResampling, ovrTileMatrix, m_outputDir,
+                            iZ, iX, iY, m_convention, m_skipBlank,
                             bUserAskedForAlpha, m_auxXML, m_resume);
 
                         if (m_spawned)
@@ -5983,7 +6054,7 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                     int nFileY =
                         GetFileY(iY, poTMS->tileMatrixList()[iZ], m_convention);
                     std::string osFilename = CPLFormFilenameSafe(
-                        m_output.c_str(), CPLSPrintf("%d", iZ), nullptr);
+                        m_outputDir.c_str(), CPLSPrintf("%d", iZ), nullptr);
                     osFilename = CPLFormFilenameSafe(
                         osFilename.c_str(), CPLSPrintf("%d", iX), nullptr);
                     osFilename = CPLFormFilenameSafe(
@@ -6002,8 +6073,8 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                                              poTMS->tileMatrixList()[iZ + 1],
                                              m_convention);
                                 osFilename = CPLFormFilenameSafe(
-                                    m_output.c_str(), CPLSPrintf("%d", iZ + 1),
-                                    nullptr);
+                                    m_outputDir.c_str(),
+                                    CPLSPrintf("%d", iZ + 1), nullptr);
                                 osFilename = CPLFormFilenameSafe(
                                     osFilename.c_str(),
                                     CPLSPrintf("%d", iX * 2 + iChildX),
@@ -6023,9 +6094,9 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                             }
                         }
 
-                        GenerateKML(m_output, m_title, iX, iY, iZ, kmlTileSize,
-                                    pszExtension, m_url, poTMS.get(),
-                                    bInvertAxisTMS, m_convention,
+                        GenerateKML(m_outputDir, m_title, iX, iY, iZ,
+                                    kmlTileSize, pszExtension, m_url,
+                                    poTMS.get(), bInvertAxisTMS, m_convention,
                                     poCTToWGS84.get(), children);
                     }
                 }
@@ -6057,7 +6128,7 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                 &dfWestLon, &dfSouthLat, &dfEastLon, &dfNorthLat, 21);
         }
 
-        GenerateLeaflet(m_output, m_title, dfSouthLat, dfWestLon, dfNorthLat,
+        GenerateLeaflet(m_outputDir, m_title, dfSouthLat, dfWestLon, dfNorthLat,
                         dfEastLon, m_minZoomLevel, m_maxZoomLevel,
                         tileMatrix.mTileWidth, pszExtension, m_url, m_copyright,
                         m_convention == "xyz");
@@ -6065,7 +6136,7 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
 
     if (m_ovrZoomLevel < 0 && bRet && IsWebViewerEnabled("openlayers"))
     {
-        GenerateOpenLayers(m_output, m_title, adfExtent[0], adfExtent[1],
+        GenerateOpenLayers(m_outputDir, m_title, adfExtent[0], adfExtent[1],
                            adfExtent[2], adfExtent[3], m_minZoomLevel,
                            m_maxZoomLevel, tileMatrix.mTileWidth, pszExtension,
                            m_url, m_copyright, *(poTMS.get()), bInvertAxisTMS,
@@ -6075,9 +6146,10 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
     if (m_ovrZoomLevel < 0 && bRet && IsWebViewerEnabled("mapml") &&
         poTMS->identifier() != "raster" && m_convention == "xyz")
     {
-        GenerateMapML(m_output, m_mapmlTemplate, m_title, nMinTileX, nMinTileY,
-                      nMaxTileX, nMaxTileY, m_minZoomLevel, m_maxZoomLevel,
-                      pszExtension, m_url, m_copyright, *(poTMS.get()));
+        GenerateMapML(m_outputDir, m_mapmlTemplate, m_title, nMinTileX,
+                      nMinTileY, nMaxTileX, nMaxTileY, m_minZoomLevel,
+                      m_maxZoomLevel, pszExtension, m_url, m_copyright,
+                      *(poTMS.get()));
     }
 
     if (m_ovrZoomLevel < 0 && bRet && IsWebViewerEnabled("stac") &&
@@ -6107,7 +6179,7 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                                   &dfEastLon, &dfNorthLat, 21);
         }
 
-        GenerateSTAC(m_output, m_title, dfWestLon, dfSouthLat, dfEastLon,
+        GenerateSTAC(m_outputDir, m_title, dfWestLon, dfSouthLat, dfEastLon,
                      dfNorthLat, m_metadata, aoBandMetadata, m_minZoomLevel,
                      m_maxZoomLevel, pszExtension, m_format, m_url, m_copyright,
                      oSRS_TMS, *(poTMS.get()), bInvertAxisTMS, m_tileSize,
@@ -6135,7 +6207,7 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                 int nFileY = GetFileY(
                     iY, poTMS->tileMatrixList()[m_minZoomLevel], m_convention);
                 std::string osFilename = CPLFormFilenameSafe(
-                    m_output.c_str(), CPLSPrintf("%d", m_minZoomLevel),
+                    m_outputDir.c_str(), CPLSPrintf("%d", m_minZoomLevel),
                     nullptr);
                 osFilename = CPLFormFilenameSafe(osFilename.c_str(),
                                                  CPLSPrintf("%d", iX), nullptr);
@@ -6152,7 +6224,7 @@ bool GDALRasterTileAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                 }
             }
         }
-        GenerateKML(m_output, m_title, -1, -1, -1, kmlTileSize, pszExtension,
+        GenerateKML(m_outputDir, m_title, -1, -1, -1, kmlTileSize, pszExtension,
                     m_url, poTMS.get(), bInvertAxisTMS, m_convention,
                     poCTToWGS84.get(), children);
     }

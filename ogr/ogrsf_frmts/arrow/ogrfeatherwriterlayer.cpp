@@ -78,8 +78,8 @@ bool OGRFeatherWriterLayer::SetOptions(const std::string &osFilename,
     m_aosCreationOptions = papszOptions;
 
     const char *pszDefaultFormat =
-        (EQUAL(CPLGetExtensionSafe(osFilename.c_str()).c_str(), "arrows") ||
-         STARTS_WITH_CI(osFilename.c_str(), "/vsistdout"))
+        (cpl::equals_ci(CPLGetExtensionSafe(osFilename.c_str()), "arrows") ||
+         cpl::starts_with_ci(osFilename, "/vsistdout"))
             ? "STREAM"
             : "FILE";
     m_bStreamFormat =
@@ -144,7 +144,8 @@ bool OGRFeatherWriterLayer::SetOptions(const std::string &osFilename,
 
     m_osFIDColumn = CSLFetchNameValueDef(papszOptions, "FID", "");
 
-    const char *pszCompression = CSLFetchNameValue(papszOptions, "COMPRESSION");
+    const char *pszCompression =
+        CSLFetchNameValue(papszOptions, GDALMD_COMPRESSION);
     if (pszCompression == nullptr)
     {
         auto oResult = arrow::util::Codec::GetCompressionType("lz4");

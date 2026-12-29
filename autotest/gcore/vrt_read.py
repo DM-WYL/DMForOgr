@@ -3,7 +3,7 @@
 ###############################################################################
 #
 # Project:  GDAL/OGR Test Suite
-# Purpose:  Test basic read support for a all datatypes from a VRT file.
+# Purpose:  Test basic read support for all datatypes from a VRT file.
 # Author:   Frank Warmerdam <warmerdam@pobox.com>
 #
 ###############################################################################
@@ -29,13 +29,6 @@ pytestmark = pytest.mark.skipif(
     not gdaltest.vrt_has_open_support(),
     reason="VRT driver open missing",
 )
-
-
-###############################################################################
-@pytest.fixture(autouse=True, scope="module")
-def module_disable_exceptions():
-    with gdaltest.disable_exceptions():
-        yield
 
 
 ###############################################################################
@@ -82,12 +75,8 @@ def test_vrt_open(filename, checksum):
 def test_vrt_read_non_existing_source(filename):
 
     ds = gdal.Open(filename)
-    with gdal.quiet_errors():
-        cs = ds.GetRasterBand(1).Checksum()
-    if ds is None:
-        return
-
-    assert cs == -1
+    with pytest.raises(Exception, match="I/O read error"):
+        ds.GetRasterBand(1).Checksum()
 
     ds.GetMetadata()
     ds.GetRasterBand(1).GetMetadata()
@@ -225,6 +214,35 @@ def test_vrt_read_5(tmp_vsimem):
     ds = None
 
 
+@gdaltest.enable_exceptions()
+@pytest.mark.parametrize("bad_value", ("6.4", "10000000000000", "32f"))
+def test_vrt_read_invalid_color_table(bad_value):
+
+    ct_xml = """<VRTDataset rasterXSize="50" rasterYSize="50">
+  <VRTRasterBand dataType="Byte" band="1">
+    <ColorTable>
+       <Entry c1="{bad_value}" c2="0" c3="0" c4="255"/>
+    </ColorTable>
+    <SimpleSource>
+      <SourceFilename relativeToVRT="0">data/rgbsmall.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+    </SimpleSource>
+    <SimpleSource>
+      <SourceFilename relativeToVRT="0">data/rgbsmall.tif</SourceFilename>
+      <SourceBand>2</SourceBand>
+    </SimpleSource>
+    <SimpleSource>
+      <SourceFilename relativeToVRT="0">data/rgbsmall.tif</SourceFilename>
+      <SourceBand>3</SourceBand>
+    </SimpleSource>
+  </VRTRasterBand>
+</VRTDataset>
+"""
+
+    with pytest.raises(Exception, match="Invalid VRT color table entry"):
+        gdal.Open(ct_xml)
+
+
 ###############################################################################
 # Test GetMinimum() and GetMaximum()
 
@@ -294,8 +312,8 @@ def test_vrt_read_7(tmp_vsimem):
 
     gdal.FileFromMemBuffer(filename, content)
     ds = gdal.Open(filename)
-    with gdaltest.error_raised(gdal.CE_Failure, "Recursion detected"):
-        assert ds.GetRasterBand(1).Checksum() == -1
+    with pytest.raises(Exception, match="Recursion detected"):
+        ds.GetRasterBand(1).Checksum()
 
 
 ###############################################################################
@@ -429,6 +447,46 @@ def test_vrt_read_10(tmp_vsimem):
 
 
 ###############################################################################
+# Test histogram of a single source VRT that changes the source pixels
+
+
+def test_vrt_read_histogram_single_source(tmp_vsimem):
+
+    # resized
+    ds = gdal.Translate("", "data/byte.tif", format="VRT", width=1, height=1)
+    assert sum(ds.GetRasterBand(1).GetHistogram()) == 1
+
+    # source not covering the whole VRT
+    ds = gdal.BuildVRT(
+        "", "data/byte.tif", outputBounds=[440660, 3750060, 441980, 3751380]
+    )
+    assert sum(ds.GetRasterBand(1).GetHistogram()) == 22 * 22
+
+    # type changed
+    src_ds = gdal.GetDriverByName("GTiff").Create(
+        tmp_vsimem / "int16.tif", 1, 1, 1, gdal.GDT_Int16
+    )
+    src_ds.GetRasterBand(1).Fill(1000)
+    src_ds = None
+    ds = gdal.Translate(
+        "", tmp_vsimem / "int16.tif", format="VRT", outputType=gdal.GDT_Byte
+    )
+    assert ds.GetRasterBand(1).GetHistogram()[255] == 1
+
+    # nodata on the VRT band
+    ds = gdal.Translate("", "data/byte.tif", format="VRT", noData=107)
+    assert ds.GetRasterBand(1).GetHistogram()[107] == 0
+
+    # nodata on the source
+    ds = gdal.BuildVRT("", "data/byte.tif", srcNodata=107, VRTNodata="None")
+    assert ds.GetRasterBand(1).GetHistogram()[107] == 0
+
+    # source alpha band not in the VRT
+    ds = gdal.Translate("", "data/rgba.tif", format="VRT", bandList=[1])
+    assert sum(ds.GetRasterBand(1).GetHistogram()) == 400
+
+
+###############################################################################
 # Test resolving files from a symlinked vrt using relativeToVRT with an absolute symlink
 
 
@@ -454,17 +512,13 @@ def test_vrt_read_12(tmp_path):
     if not gdaltest.support_symlink():
         pytest.skip()
 
-    try:
-        os.remove("tmp/byte.vrt")
-        print("Removed tmp/byte.vrt. Was not supposed to exist...")
-    except OSError:
-        pass
+    gdal.MkdirRecursive(tmp_path / "data", 0o755)
+    gdal.Mkdir(tmp_path / "test_vrt_read_12", 0o755)
+    gdal.CopyFile("data/byte.vrt", tmp_path / "data" / "byte.vrt")
 
-    os.symlink("../data/byte.vrt", "tmp/byte.vrt")
+    os.symlink("../data/byte.vrt", tmp_path / "test_vrt_read_12" / "byte.vrt")
 
-    ds = gdal.Open("tmp/byte.vrt")
-
-    os.remove("tmp/byte.vrt")
+    ds = gdal.Open(tmp_path / "test_vrt_read_12" / "byte.vrt")
 
     assert ds is not None
 
@@ -473,29 +527,21 @@ def test_vrt_read_12(tmp_path):
 # Test resolving files from a symlinked vrt using relativeToVRT with a relative symlink
 
 
-def test_vrt_read_13():
+def test_vrt_read_13(tmp_path):
 
     if not gdaltest.support_symlink():
         pytest.skip()
 
-    try:
-        os.remove("tmp/byte.vrt")
-        print("Removed tmp/byte.vrt. Was not supposed to exist...")
-    except OSError:
-        pass
-    try:
-        os.remove("tmp/other_byte.vrt")
-        print("Removed tmp/other_byte.vrt. Was not supposed to exist...")
-    except OSError:
-        pass
+    gdal.MkdirRecursive(tmp_path / "data", 0o755)
+    gdal.Mkdir(tmp_path / "test_vrt_read_13", 0o755)
+    gdal.CopyFile("data/byte.vrt", tmp_path / "data" / "byte.vrt")
 
-    os.symlink("../data/byte.vrt", "tmp/byte.vrt")
-    os.symlink("../tmp/byte.vrt", "tmp/other_byte.vrt")
+    os.symlink("../data/byte.vrt", tmp_path / "test_vrt_read_13" / "byte.vrt")
+    os.symlink(
+        "../test_vrt_read_13/byte.vrt", tmp_path / "test_vrt_read_13" / "other_byte.vrt"
+    )
 
-    ds = gdal.Open("tmp/other_byte.vrt")
-
-    os.remove("tmp/other_byte.vrt")
-    os.remove("tmp/byte.vrt")
+    ds = gdal.Open(tmp_path / "test_vrt_read_13" / "other_byte.vrt")
 
     assert ds is not None
 
@@ -1129,11 +1175,10 @@ def test_vrt_read_27():
 
 def test_vrt_read_28():
 
-    with gdal.quiet_errors():
-        ds = gdal.Open(
+    with pytest.raises(Exception, match="(No such file|does not exist)"):
+        gdal.Open(
             '<VRTDataset rasterXSize="1 "rasterYSize="1"><VRTRasterBand band="-2147483648"><SimpleSource></SimpleSource></VRTRasterBand></VRTDataset>'
         )
-    assert ds is None
 
 
 ###############################################################################
@@ -1229,32 +1274,40 @@ def test_vrt_read_30():
 # Check that we take into account intermediate data type demotion
 
 
-@pytest.mark.require_driver("AAIGRID")
 def test_vrt_read_31(tmp_vsimem):
 
-    gdal.FileFromMemBuffer(
-        tmp_vsimem / "in.asc",
-        """ncols        2
-nrows        2
-xllcorner    0
-yllcorner    0
-dx           1
-dy           1
--255         1
-254          256""",
+    src_ds = gdal.GetDriverByName("MEM").Create("", 2, 2, 2, gdal.GDT_Int16)
+    src_ds.GetRasterBand(1).WriteRaster(
+        0, 0, 2, 2, struct.pack("h" * 4, -255, 1, 254, 256)
     )
-
-    ds = gdal.Translate(
-        "", tmp_vsimem / "in.asc", outputType=gdal.GDT_UInt8, format="VRT"
+    src_ds.GetRasterBand(2).WriteRaster(
+        0, 0, 2, 2, struct.pack("h" * 4, -255, 1, 254, 256)
     )
+    ds = gdal.Translate("", src_ds, outputType=gdal.GDT_UInt8, format="VRT")
 
-    data = ds.GetRasterBand(1).ReadRaster(0, 0, 2, 2, buf_type=gdal.GDT_Float32)
+    data = ds.GetRasterBand(1).ReadRaster(
+        0, 0, 2, 2, buf_type=gdal.GDT_Float32, operate_in_buf_type=False
+    )
     got = struct.unpack("f" * 2 * 2, data)
     assert got == (0, 1, 254, 255)
 
-    data = ds.ReadRaster(0, 0, 2, 2, buf_type=gdal.GDT_Float32)
+    data = ds.GetRasterBand(1).ReadRaster(
+        0, 0, 2, 2, buf_type=gdal.GDT_Float32, operate_in_buf_type=True
+    )
     got = struct.unpack("f" * 2 * 2, data)
     assert got == (0, 1, 254, 255)
+
+    data = ds.ReadRaster(
+        0, 0, 2, 2, buf_type=gdal.GDT_Float32, operate_in_buf_type=False
+    )
+    got = struct.unpack("f" * 2 * 2 * 2, data)
+    assert got == (0, 1, 254, 255, 0, 1, 254, 255)
+
+    data = ds.ReadRaster(
+        0, 0, 2, 2, buf_type=gdal.GDT_Float32, operate_in_buf_type=True
+    )
+    got = struct.unpack("f" * 2 * 2 * 2, data)
+    assert got == (0, 1, 254, 255, 0, 1, 254, 255)
 
     ds = None
 
@@ -1329,7 +1382,9 @@ def test_vrt_invalid_srcrect():
         </SimpleSource>
     </VRTRasterBand>
     </VRTDataset>"""
-    assert gdal.Open(vrt_text) is None
+
+    with pytest.raises(Exception, match="Wrong values in SrcRect"):
+        gdal.Open(vrt_text)
 
 
 def test_vrt_invalid_dstrect():
@@ -1345,7 +1400,9 @@ def test_vrt_invalid_dstrect():
         </SimpleSource>
     </VRTRasterBand>
     </VRTDataset>"""
-    assert gdal.Open(vrt_text) is None
+
+    with pytest.raises(Exception, match="Wrong values in DstRect"):
+        gdal.Open(vrt_text)
 
 
 def test_vrt_no_explicit_dataAxisToSRSAxisMapping():
@@ -1442,8 +1499,8 @@ def test_vrt_invalid_source_band():
   </VRTRasterBand>
 </VRTDataset>"""
     ds = gdal.Open(vrt_text)
-    with gdal.quiet_errors():
-        assert ds.GetRasterBand(1).Checksum() == -1
+    with pytest.raises(Exception, match="Illegal band"):
+        ds.GetRasterBand(1).Checksum()
 
 
 @gdaltest.enable_exceptions()
@@ -1451,24 +1508,24 @@ def test_vrt_protocol():
 
     files_opened_start = gdaltest.get_opened_files()
 
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="No such file or directory"):
         gdal.Open("vrt://")
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="No such file or directory"):
         gdal.Open("vrt://i_do_not_exist")
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="No such file or directory"):
         gdal.Open("vrt://i_do_not_exist?")
 
     ds = gdal.Open("vrt://data/byte.tif")
     assert ds.RasterCount == 1
     assert ds.GetRasterBand(1).Checksum() == 4672
 
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Unknown option: foo"):
         gdal.Open("vrt://data/byte.tif?foo=bar")
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Invalid band number: foo"):
         gdal.Open("vrt://data/byte.tif?bands=foo")
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Invalid band number: 0"):
         gdal.Open("vrt://data/byte.tif?bands=0")
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Invalid band number: 2"):
         gdal.Open("vrt://data/byte.tif?bands=2")
 
     ds = gdal.Open("vrt://data/byte.tif?bands=1,mask,1")
@@ -1479,7 +1536,7 @@ def test_vrt_protocol():
 
     ds = gdal.Open("vrt://data/byte.tif?bands=1&a_srs=EPSG:3031")
     crs = ds.GetSpatialRef()
-    assert crs.GetAuthorityCode(None) == "3031"
+    assert crs.GetAuthorityCode() == "3031"
 
     ds = gdal.Open("vrt://data/byte.tif?a_ullr=0,10,20,0")
     geotransform = ds.GetGeoTransform()
@@ -1514,7 +1571,7 @@ def test_vrt_protocol():
         gdal.Open("vrt://data/float32.tif?gcp=invalid")
 
     ## not compatible, or no such driver
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="not recognized as being in a supported"):
         gdal.Open("vrt://data/float32.tif?if=AAIGrid,doesnotexist")
 
     ## compatible driver included
@@ -1522,7 +1579,7 @@ def test_vrt_protocol():
     assert ds is not None
 
     ## separated if not allowed
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="use commas to input multiple values"):
         gdal.Open("vrt://data/float32.tif?if=AAIGrid&if=GTiff")
 
     ## check exponent and scale
@@ -1535,7 +1592,9 @@ def test_vrt_protocol():
     ds = gdal.Open("vrt://data/float32.tif?scale_1=0,10")
     assert ds.GetRasterBand(1).Checksum() == 4151
 
-    with pytest.raises(Exception):
+    with pytest.raises(
+        Exception, match="scale should be specified when .exponent is specified"
+    ):
         gdal.Open("vrt://data/float32.tif?exponent=2.2")
 
     ds = gdal.Open("vrt://data/float32.tif?exponent=2.2&scale=0,100")
@@ -1544,7 +1603,7 @@ def test_vrt_protocol():
     ds = gdal.Open("vrt://data/uint16_3band.vrt?exponent_2=2.2&scale_2=0,10,0,100")
     assert ds.GetRasterBand(2).Checksum() == 4455
 
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Invalid outsize option"):
         gdal.Open("vrt://data/float32.tif?outsize=10")
 
     ds = gdal.Open("vrt://data/float32.tif?outsize=10,5")
@@ -1555,7 +1614,7 @@ def test_vrt_protocol():
     assert ds.GetRasterBand(1).XSize == 10
     assert ds.GetRasterBand(1).YSize == 5
 
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Invalid projwin option"):
         gdal.Open("vrt://data/float32.tif?projwin=440840,441920,3750120")
 
     ds = gdal.Open("vrt://data/float32.tif?projwin=440840,3751080,441920,3750120")
@@ -1577,7 +1636,7 @@ def test_vrt_protocol():
     assert ds.GetRasterBand(1).XSize == 19
     assert ds.GetRasterBand(1).YSize == 17
 
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Invalid tr option"):
         gdal.Open("vrt://data/float32.tif?tr=120")
 
     ds = gdal.Open("vrt://data/float32.tif?tr=120,240")
@@ -1593,7 +1652,7 @@ def test_vrt_protocol():
         128.95408630371094
     )  ## check values changed via bilinear
 
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Invalid srcwin option"):
         gdal.Open("vrt://data/float32.tif?srcwin=0,0,3")
 
     ds = gdal.Open("vrt://data/float32.tif?srcwin=2,3,8,5")
@@ -1603,7 +1662,7 @@ def test_vrt_protocol():
         123.0
     )  ## check value is correct
 
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Invalid a_gt option"):
         gdal.Open("vrt://data/float32.tif?a_gt=1,0,0,0,1")
 
     ds = gdal.Open("vrt://data/float32.tif?a_gt=0,1,0,0,0,1")
@@ -1644,6 +1703,9 @@ def test_vrt_protocol():
         0
     ] == pytest.approx(1.0)
 
+    with pytest.raises(Exception, match="Invalid value of scale"):
+        gdal.Open("vrt://data/minfloat.tif?scale=big")
+
     ds = gdal.Open("vrt://data/minfloat.tif?scale_2=true&bands=1,1")
     assert struct.unpack("f", ds.GetRasterBand(2).ReadRaster(2, 0, 1, 1))[
         0
@@ -1653,20 +1715,29 @@ def test_vrt_protocol():
     ] == pytest.approx(5.0)
 
     # test that 'key=value' form is used
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="scale must be in the form 'key=value"):
         gdal.Open("vrt://data/minfloat.tif?scale")
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="unscale must be in the form 'key=value"):
         gdal.Open("vrt://data/minfloat.tif?a_ullr=0,1,1,0&unscale&")
 
     ds = gdal.Open("vrt://data/gcps.vrt?nogcp=true")
     assert ds.GetGCPCount() == 0
 
+    with pytest.raises(Exception, match="Invalid value for nogcp"):
+        gdal.Open("vrt://data/gcps.vrt?nogcp=pasfaux")
+
     assert gdal.Open("vrt://data/byte.tif?srcwin=0,0,20,20&eco=true&epo=true")
     assert gdal.Open("vrt://data/byte.tif?srcwin=0,0,20,21&eco=true")
 
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Invalid value for epo"):
+        gdal.Open("vrt://data/byte.tif?srcwin=0,0,20,21&epo=pasfaux")
+
+    with pytest.raises(Exception, match="Invalid value for eco"):
+        assert gdal.Open("vrt://data/byte.tif?srcwin=0,0,20,21&eco=pasfaux")
+
+    with pytest.raises(Exception, match="source window .* falls partially outside"):
         gdal.Open("vrt://data/byte.tif?srcwin=0,0,20,21&epo=true")
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="source window .* falls completely outside"):
         gdal.Open("vrt://data/byte.tif?srcwin=20,20,1,1&epo=false&eco=true")
 
     ds = gdal.Open("vrt://data/tiff_with_subifds.tif?sd=2")
@@ -1675,11 +1746,15 @@ def test_vrt_protocol():
     ## the component name is "1"
     ds = gdal.Open("vrt://data/tiff_with_subifds.tif?sd_name=1")
     assert ds.GetRasterBand(1).Checksum() == 35731
-    with pytest.raises(Exception):
+    with pytest.raises(
+        Exception, match="sd_name' is mutually exclusive with option 'sd"
+    ):
         gdal.Open("vrt://data/tiff_with_subifds.tif?sd=2&sd_name=1")
-    with pytest.raises(Exception):
+    with pytest.raises(
+        Exception, match="should indicate a valid subdataset component number"
+    ):
         gdal.Open("vrt://data/tiff_with_subifds.tif?sd=3")
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="should be a valid subdataset component name"):
         gdal.Open("vrt://data/tiff_with_subifds.tif?sd_name=sds")
 
     del ds
@@ -1720,6 +1795,9 @@ def test_vrt_protocol_transpose_option():
 
     ds = gdal.Open("vrt://../gdrivers/data/hdf5/fwhm.h5?transpose=/MyDataField:2,1")
     assert ds.RasterXSize == 4
+
+    with pytest.raises(Exception, match="Invalid transpose index"):
+        gdal.Open("vrt://../gdrivers/data/hdf5/fwhm.h5?transpose=/MyDataField:.2,1")
 
     ## check exclusivity with sd_name/sd (transpose gets priority)
     with pytest.raises(
@@ -1904,33 +1982,6 @@ def test_vrt_source_no_dstrect():
     gdal.Unlink(filename)
 
 
-def test_vrt_dataset_rasterio_recursion_detection():
-
-    gdal.FileFromMemBuffer(
-        "/vsimem/test.vrt",
-        """<VRTDataset rasterXSize="20" rasterYSize="20">
-  <VRTRasterBand dataType="Byte" band="1">
-    <SimpleSource>
-      <SourceFilename relativeToVRT="0">data/byte.tif</SourceFilename>
-      <SourceBand>1</SourceBand>
-      <SourceProperties RasterXSize="20" RasterYSize="20" DataType="Byte" BlockXSize="20" BlockYSize="20" />
-      <SrcRect xOff="0" yOff="0" xSize="20" ySize="20" />
-      <DstRect xOff="0" yOff="0" xSize="20" ySize="20" />
-    </SimpleSource>
-    <Overview>
-        <SourceFilename relativeToVRT="0">/vsimem/test.vrt</SourceFilename>
-        <SourceBand>1</SourceBand>
-    </Overview>
-  </VRTRasterBand>
-</VRTDataset>""",
-    )
-
-    ds = gdal.Open("/vsimem/test.vrt")
-    with gdal.quiet_errors():
-        ds.ReadRaster(0, 0, 20, 20, 10, 10)
-    gdal.Unlink("/vsimem/test.vrt")
-
-
 def test_vrt_dataset_rasterio_recursion_detection_does_not_trigger():
 
     vrt_text = """<VRTDataset rasterXSize="50" rasterYSize="50">
@@ -1961,6 +2012,38 @@ def test_vrt_dataset_rasterio_recursion_detection_does_not_trigger():
     ds = gdal.Open("data/rgbsmall.tif")
     ref_data = ds.ReadRaster(0, 0, 50, 50, 25, 25, resample_alg=gdal.GRIORA_Cubic)
     assert got_data == ref_data
+
+
+def test_vrt_dataset_rasterio_recursion_detection_does_not_trigger_2(tmp_vsimem):
+
+    gdal.FileFromMemBuffer(
+        tmp_vsimem / "test.vrt",
+        """<VRTDataset rasterXSize="20" rasterYSize="20">
+  <VRTRasterBand dataType="Byte" band="1">
+    <SimpleSource>
+      <SourceFilename relativeToVRT="0">data/byte.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="20" RasterYSize="20" DataType="Byte" BlockXSize="20" BlockYSize="20" />
+      <SrcRect xOff="0" yOff="0" xSize="20" ySize="20" />
+      <DstRect xOff="0" yOff="0" xSize="20" ySize="20" />
+    </SimpleSource>
+    <Overview>
+        <SourceFilename relativeToVRT="0">{test.vrt}</SourceFilename>
+        <SourceBand>1</SourceBand>
+    </Overview>
+  </VRTRasterBand>
+</VRTDataset>""",
+    )
+
+    with gdal.Open(tmp_vsimem / "test.vrt") as ds:
+        vrt_values = ds.ReadRaster(0, 0, 20, 20, 10, 10)
+        assert vrt_values is not None
+
+    with gdal.Open("data/byte.tif") as ds:
+        tif_values = ds.ReadRaster(0, 0, 20, 20, 10, 10)
+        assert tif_values is not None
+
+    assert vrt_values == tif_values
 
 
 def test_vrt_dataset_rasterio_non_nearest_resampling_source_with_ovr(tmp_vsimem):
@@ -2134,17 +2217,21 @@ def test_vrt_usemaskband(tmp_vsimem):
 
 def test_vrt_usemaskband_alpha(tmp_vsimem):
 
-    ds = gdal.GetDriverByName("GTiff").Create(tmp_vsimem / "src1.tif", 3, 1, 2)
-    ds.GetRasterBand(1).Fill(255)
-    ds.GetRasterBand(1).GetMaskBand().WriteRaster(0, 0, 1, 1, b"\xff")
-    ds.GetRasterBand(2).SetColorInterpretation(gdal.GCI_AlphaBand)
-    ds.GetRasterBand(2).WriteRaster(0, 0, 1, 1, b"\xff")
+    with gdal.GetDriverByName("GTiff").Create(tmp_vsimem / "src1.tif", 3, 1, 2) as ds:
+        # band 1 : [ 255, - , - ]
+        # band 2 : [ 0,  255, 0 ]
+        ds.GetRasterBand(1).Fill(255)
+        ds.GetRasterBand(1).CreateMaskBand(0)
+        ds.GetRasterBand(1).GetMaskBand().WriteRaster(0, 0, 1, 1, b"\xff")
+        ds.GetRasterBand(2).SetColorInterpretation(gdal.GCI_AlphaBand)
+        ds.GetRasterBand(2).WriteRaster(1, 0, 1, 1, b"\xff")
 
-    ds = gdal.GetDriverByName("GTiff").Create(tmp_vsimem / "src2.tif", 3, 1, 2)
-    ds.GetRasterBand(1).Fill(127)
-    ds.GetRasterBand(2).SetColorInterpretation(gdal.GCI_AlphaBand)
-    ds.GetRasterBand(2).WriteRaster(1, 0, 1, 1, b"\xff")
-    ds = None
+    with gdal.GetDriverByName("GTiff").Create(tmp_vsimem / "src2.tif", 3, 1, 2) as ds:
+        # band 1 : [ 127, 127, 127 ]
+        # band 2 : [   0, 255,   0 ]
+        ds.GetRasterBand(1).Fill(127)
+        ds.GetRasterBand(2).SetColorInterpretation(gdal.GCI_AlphaBand)
+        ds.GetRasterBand(2).WriteRaster(1, 0, 1, 1, b"\xff")
 
     vrt_text = f"""<VRTDataset rasterXSize="3" rasterYSize="1">
   <VRTRasterBand dataType="Byte" band="1">
@@ -2183,7 +2270,7 @@ def test_vrt_usemaskband_alpha(tmp_vsimem):
 </VRTDataset>"""
     ds = gdal.Open(vrt_text)
     assert struct.unpack("B" * 3, ds.GetRasterBand(1).ReadRaster()) == (255, 127, 0)
-    assert struct.unpack("B" * 3, ds.GetRasterBand(2).ReadRaster()) == (255, 255, 0)
+    assert struct.unpack("B" * 3, ds.GetRasterBand(2).ReadRaster()) == (0, 255, 0)
 
 
 def test_vrt_check_dont_open_unneeded_source(tmp_vsimem):
@@ -2209,12 +2296,13 @@ def test_vrt_check_dont_open_unneeded_source(tmp_vsimem):
     tmpfilename = tmp_vsimem / "tmp.vrt"
     gdal.FileFromMemBuffer(tmpfilename, vrt)
 
+    # should succeed because srcwin does not touch non-existing file
     ds = gdal.Translate("", tmpfilename, options="-of MEM -srcwin 0 0 10 10")
     assert ds is not None
 
-    with gdal.quiet_errors():
-        ds = gdal.Translate("", tmpfilename, options="-of MEM -srcwin 0 0 10.1 10.1")
-    assert ds is None
+    # should fail because srcwin does touches non-existing file
+    with pytest.raises(Exception, match="No such file"):
+        gdal.Translate("", tmpfilename, options="-of MEM -srcwin 0 0 10.1 10.1")
 
 
 def test_vrt_check_dont_open_unneeded_source_with_complex_source_nodata(tmp_vsimem):
@@ -2242,12 +2330,13 @@ def test_vrt_check_dont_open_unneeded_source_with_complex_source_nodata(tmp_vsim
     tmpfilename = tmp_vsimem / "tmp.vrt"
     gdal.FileFromMemBuffer(tmpfilename, vrt)
 
+    # should succeed because srcwin does not touch non-existing file
     ds = gdal.Translate("", tmpfilename, options="-of MEM -srcwin 0 0 10 10")
     assert ds is not None
 
-    with gdal.quiet_errors():
-        ds = gdal.Translate("", tmpfilename, options="-of MEM -srcwin 0 0 10.1 10.1")
-    assert ds is None
+    # should fail because srcwin does touches non-existing file
+    with pytest.raises(Exception, match="No such file"):
+        gdal.Translate("", tmpfilename, options="-of MEM -srcwin 0 0 10.1 10.1")
 
 
 def test_vrt_nodata_and_implicit_ovr_recursion_issue(tmp_vsimem):
@@ -2443,6 +2532,42 @@ def test_vrt_read_compute_statistics_mosaic_optimization_nodata_hidden():
 
 
 ###############################################################################
+# Test ComputeStatistics() mosaic optimization with a hole between sources
+# and no nodata value: pixels not covered by any source read as 0
+
+
+def test_vrt_read_compute_statistics_mosaic_optimization_hole_no_nodata():
+
+    src_ds = gdal.Translate("", gdal.Open("data/byte.tif"), format="MEM")
+    src_ds1 = gdal.Translate("", src_ds, options="-of MEM -srcwin 0 0 8 20")
+    # hole of 2 pixels at columns 9 and 10
+    src_ds2 = gdal.Translate("", src_ds, options="-of MEM -srcwin 10 0 10 20")
+    vrt_ds = gdal.BuildVRT("", [src_ds1, src_ds2])
+    vrt_materialized = gdal.Translate("", vrt_ds, format="MEM")
+
+    vrt_stats = vrt_ds.GetRasterBand(1).ComputeStatistics(False)
+    assert vrt_stats == pytest.approx(
+        vrt_materialized.GetRasterBand(1).ComputeStatistics(False)
+    )
+    # The pixels with a value of 0 in the hole must be included
+    # (otherwise the minimum is 90)
+    assert vrt_stats[0] == 0
+
+
+###############################################################################
+# Test ComputeStatistics() mosaic optimization on a band without sources
+
+
+def test_vrt_read_compute_statistics_mosaic_optimization_no_source():
+
+    vrt_ds = gdal.Open("""<VRTDataset rasterXSize="10" rasterYSize="10">
+  <VRTRasterBand dataType="Byte" band="1"/>
+</VRTDataset>""")
+
+    assert vrt_ds.GetRasterBand(1).ComputeStatistics(False) == [0, 0, 0, 0]
+
+
+###############################################################################
 # Test ComputeStatistics() mosaic optimization with nodata on source bands
 
 
@@ -2454,15 +2579,18 @@ def test_vrt_read_compute_statistics_mosaic_optimization_src_with_nodata(
 ):
 
     src_ds = gdal.Translate("", gdal.Open("data/byte.tif"), format="MEM")
-    src_ds1 = gdal.Translate(
-        "", src_ds, options="-of MEM -srcwin 0 0 8 20 -scale 0 255 10 10"
-    )
+    src_ds1 = gdal.Translate("", src_ds, options="-of MEM -srcwin 0 0 8 20")
+    src_ds1.GetRasterBand(1).Fill(10)
+
     src_ds2 = gdal.Translate("", src_ds, options="-of MEM -srcwin 8 0 12 20")
     vrt_ds = gdal.BuildVRT("", [src_ds1, src_ds2])
     if band_ndv:
         src_ds1.GetRasterBand(1).SetNoDataValue(band_ndv)
     if global_ndv:
         vrt_ds.GetRasterBand(1).SetNoDataValue(global_ndv)
+
+    assert vrt_ds.RasterXSize == src_ds.RasterXSize
+    assert vrt_ds.RasterYSize == src_ds.RasterYSize
 
     vrt_materialized = gdal.Translate("", vrt_ds, format="MEM")
 
@@ -2493,14 +2621,17 @@ def test_vrt_read_compute_statistics_mosaic_optimization_src_with_nodata_all():
     src_ds1.GetRasterBand(1).SetNoDataValue(10)
     src_ds2.GetRasterBand(1).SetNoDataValue(10)
 
-    with gdal.quiet_errors():
-        minmax = vrt_ds.GetRasterBand(1).ComputeRasterMinMax(False)
-    assert math.isnan(minmax[0])
-    assert math.isnan(minmax[1])
+    with pytest.raises(Exception, match="no valid pixels found"):
+        vrt_ds.GetRasterBand(1).ComputeRasterMinMax(False)
 
-    with gdal.quiet_errors():
-        vrt_stats = vrt_ds.GetRasterBand(1).ComputeStatistics(False)
-        assert vrt_stats is None
+    with gdaltest.disable_exceptions():
+        minmax = vrt_ds.GetRasterBand(1).ComputeRasterMinMax(False)
+
+        assert math.isnan(minmax[0])
+        assert math.isnan(minmax[1])
+
+    with pytest.raises(Exception, match="no valid pixels found"):
+        vrt_ds.GetRasterBand(1).ComputeStatistics(False)
         assert vrt_ds.GetRasterBand(1).GetMetadataItem("STATISTICS_MINIMUM") is None
 
 
@@ -2567,8 +2698,9 @@ def test_vrt_read_compute_statistics_mosaic_optimization_single_source(tmp_vsime
 @pytest.mark.parametrize(
     "struct_type,gdal_type ", [("B", gdal.GDT_UInt8), ("i", gdal.GDT_Int32)]
 )
+@pytest.mark.parametrize("operate_in_buf_type", [True, False])
 def test_vrt_read_complex_source_use_band_data_type_constraint(
-    obj_type, struct_type, gdal_type
+    obj_type, struct_type, gdal_type, operate_in_buf_type
 ):
 
     complex_xml = """<VRTDataset rasterXSize="20" rasterYSize="20">
@@ -2586,7 +2718,8 @@ def test_vrt_read_complex_source_use_band_data_type_constraint(
     ds = gdal.Open(complex_xml)
     obj = ds if obj_type == "ds" else ds.GetRasterBand(1)
     scaleddata = struct.unpack(
-        struct_type * (20 * 20), obj.ReadRaster(buf_type=gdal_type)
+        struct_type * (20 * 20),
+        obj.ReadRaster(buf_type=gdal_type, operate_in_buf_type=operate_in_buf_type),
     )
     assert max(scaleddata) == 255
 
@@ -2620,8 +2753,12 @@ def test_vrt_read_top_and_bottom_strips_average():
         (gdal.GDT_UInt8, "Byte", 254, 127, gdal.GDT_Int8),
         (gdal.GDT_UInt8, "UInt16", 254, 255, gdal.GDT_UInt8),
         (gdal.GDT_UInt8, "Byte", 254, 255, gdal.GDT_UInt16),
+        (gdal.GDT_Int8, "Int8", -128, 127, gdal.GDT_Int8),
+        (gdal.GDT_Int8, "Int8", -1, 127, gdal.GDT_Int8),
         (gdal.GDT_Int8, "Int8", 0, 127, gdal.GDT_Int8),
         (gdal.GDT_Int8, "Int16", 0, 127, gdal.GDT_Int8),
+        (gdal.GDT_Int8, "Int16", -128, 127, gdal.GDT_Int16),
+        (gdal.GDT_Int8, "Int8", -1, 127, gdal.GDT_Float32),
         (gdal.GDT_UInt16, "UInt16", 0, 65535, gdal.GDT_UInt16),
         (gdal.GDT_Int16, "Int16", 0, 32767, gdal.GDT_Int16),
         (gdal.GDT_UInt32, "UInt32", 0, (1 << 31) - 1, gdal.GDT_UInt32),
@@ -2759,11 +2896,42 @@ def test_vrt_read_complex_source_nodata(
 ###############################################################################
 
 
-@pytest.mark.parametrize("data_type", [gdal.GDT_UInt8, gdal.GDT_UInt16, gdal.GDT_Int16])
+def test_vrt_read_complex_source_nodata_uint32(tmp_vsimem):
+    input_filename = tmp_vsimem / "source.tif"
+    with gdal.GetDriverByName("GTiff").Create(
+        input_filename, 2, 1, 1, gdal.GDT_UInt32
+    ) as ds:
+        ds.WriteRaster(0, 0, 2, 1, struct.pack("I" * 2, (1 << 32) - 1, (1 << 32) - 2))
+
+    complex_xml = f"""<VRTDataset rasterXSize="2" rasterYSize="1">
+  <VRTRasterBand dataType="UInt32" band="1">
+    <NoDataValue>0</NoDataValue>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="0">{input_filename}</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <NODATA>4294967295</NODATA>
+    </ComplexSource>
+  </VRTRasterBand>
+</VRTDataset>
+"""
+    vrt_ds = gdal.Open(complex_xml)
+    got_data = vrt_ds.ReadRaster()
+    got_data = struct.unpack("I" * 2, got_data)
+    assert got_data == (0, (1 << 32) - 2)
+
+
+###############################################################################
+
+
+@pytest.mark.parametrize(
+    "data_type", [gdal.GDT_Int8, gdal.GDT_UInt8, gdal.GDT_UInt16, gdal.GDT_Int16]
+)
 def test_vrt_read_complex_source_nodata_out_of_range(tmp_vsimem, data_type):
 
     if data_type == gdal.GDT_UInt8:
         array_type = "B"
+    elif data_type == gdal.GDT_Int8:
+        array_type = "b"
     elif data_type == gdal.GDT_UInt16:
         array_type = "H"
     elif data_type == gdal.GDT_Int16:
@@ -2783,6 +2951,47 @@ def test_vrt_read_complex_source_nodata_out_of_range(tmp_vsimem, data_type):
       <SourceFilename relativeToVRT="0">{input_filename}</SourceFilename>
       <SourceBand>1</SourceBand>
       <NODATA>-100000000</NODATA>
+    </ComplexSource>
+  </VRTRasterBand>
+</VRTDataset>
+"""
+    vrt_ds = gdal.Open(complex_xml)
+    got_data = vrt_ds.ReadRaster(buf_type=data_type)
+    got_data = struct.unpack(array_type, got_data)
+    assert got_data == (1,)
+
+
+###############################################################################
+
+
+@pytest.mark.parametrize(
+    "data_type", [gdal.GDT_Int8, gdal.GDT_UInt8, gdal.GDT_UInt16, gdal.GDT_Int16]
+)
+def test_vrt_read_complex_source_nodata_non_integer(tmp_vsimem, data_type):
+
+    if data_type == gdal.GDT_UInt8:
+        array_type = "B"
+    elif data_type == gdal.GDT_Int8:
+        array_type = "b"
+    elif data_type == gdal.GDT_UInt16:
+        array_type = "H"
+    elif data_type == gdal.GDT_Int16:
+        array_type = "h"
+    else:
+        assert False
+    input_data = array.array(array_type, [1])
+    input_filename = str(tmp_vsimem / "source.tif")
+    ds = gdal.GetDriverByName("GTiff").Create(input_filename, 1, 1, 1, data_type)
+    ds.WriteRaster(0, 0, 1, 1, input_data, buf_type=data_type)
+    ds.Close()
+    vrt_type = gdal.GetDataTypeName(data_type)
+    complex_xml = f"""<VRTDataset rasterXSize="1" rasterYSize="1">
+  <VRTRasterBand dataType="{vrt_type}" band="1">
+    <NoDataValue>127</NoDataValue>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="0">{input_filename}</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <NODATA>1.5</NODATA>
     </ComplexSource>
   </VRTRasterBand>
 </VRTDataset>

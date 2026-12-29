@@ -215,7 +215,8 @@ char **GeoRasterWrapper::ParseIdentificator(const char *pszStringID)
     if (CSLCount(papszParam) > 0)
     {
         char **papszFirst2 = CSLTokenizeString2(
-            papszParam[0], "/", CSLT_HONOURSTRINGS | CSLT_ALLOWEMPTYTOKENS);
+            papszParam[0], "/",
+            CSLT_HONOURSTRINGS | CSLT_ALLOWEMPTYTOKENS | CSLT_PRESERVEQUOTES);
         if (CSLCount(papszFirst2) == 2)
         {
             papszParam = CSLInsertStrings(papszParam, 0, papszFirst2);
@@ -329,7 +330,8 @@ GeoRasterWrapper *GeoRasterWrapper::Open(const char *pszStringId, bool bUpdate,
     else
     {
         char **papszSchema = CSLTokenizeString2(
-            papszParam[3], ".", CSLT_HONOURSTRINGS | CSLT_ALLOWEMPTYTOKENS);
+            papszParam[3], ".",
+            CSLT_HONOURSTRINGS | CSLT_ALLOWEMPTYTOKENS | CSLT_PRESERVEQUOTES);
 
         if (CSLCount(papszSchema) == 2)
         {
@@ -630,7 +632,7 @@ static bool ValidateDescriptionExpression(const CPLString &sInsertStatement)
 
     for (const char *pszInvalidChar : rgpszInvalidChars)
     {
-        if (sInsertStatement.find(pszInvalidChar) != std::string::npos)
+        if (cpl::contains(sInsertStatement, pszInvalidChar))
         {
             return false;
         }
@@ -728,8 +730,7 @@ bool GeoRasterWrapper::Create(char *pszDescription, char *pszInsert,
                 return false;
             }
 
-            if (pszInsert[0] == '(' &&
-                sValues.ifind("VALUES") == std::string::npos)
+            if (pszInsert[0] == '(' && !cpl::contains_ci(sValues, "VALUES"))
             {
                 sValues = CPLSPrintf("VALUES %s", pszInsert);
             }
@@ -834,7 +835,7 @@ bool GeoRasterWrapper::Create(char *pszDescription, char *pszInsert,
                                  nRasterRows, nRasterColumns, nRasterBands);
         }
 
-        if (STARTS_WITH_CI(sCompressionType.c_str(), "JPEG"))
+        if (cpl::starts_with_ci(sCompressionType, "JPEG"))
         {
             sFormat.append(CPLSPrintf(
                 "%s "
@@ -1392,13 +1393,13 @@ void GeoRasterWrapper::GetRasterInfo(void)
     sCompressionType =
         CPLGetXMLValue(phMetadata, "rasterInfo.compression.type", "NONE");
 
-    if (STARTS_WITH_CI(sCompressionType.c_str(), "JPEG"))
+    if (cpl::starts_with_ci(sCompressionType, "JPEG"))
     {
         nCompressQuality = atoi(
             CPLGetXMLValue(phMetadata, "rasterInfo.compression.quality", "75"));
     }
 
-    if (STARTS_WITH_CI(sCompressionType.c_str(), "JPEG"))
+    if (cpl::starts_with_ci(sCompressionType, "JPEG"))
     {
         sInterleaving = "BIP";
     }
@@ -1890,7 +1891,7 @@ bool GeoRasterWrapper::InitializeIO(void)
     // Allocate buffer for one compressed raster block
     // --------------------------------------------------------------------
 
-    if (bUpdate && !EQUAL(sCompressionType.c_str(), "NONE"))
+    if (bUpdate && !cpl::equals_ci(sCompressionType, "NONE"))
     {
         pabyCompressBuf = (GByte *)VSI_MALLOC_VERBOSE(nMaxBufferSize);
 
@@ -2008,7 +2009,8 @@ bool GeoRasterWrapper::GetDataBlock(int nBand, int nLevel, int nXOffset,
             return true;
         }
 
-        if (nBytesRead < nBlockBytes && EQUAL(sCompressionType.c_str(), "NONE"))
+        if (nBytesRead < nBlockBytes &&
+            cpl::equals_ci(sCompressionType, "NONE"))
         {
             CPLError(CE_Warning, CPLE_AppDefined,
                      "BLOB size (%ld) is smaller than expected (%ld) !",
@@ -2032,7 +2034,7 @@ bool GeoRasterWrapper::GetDataBlock(int nBand, int nLevel, int nXOffset,
 
 #ifndef CPL_MSB
         if (nCellSizeBits > 8 &&
-            EQUAL(sCompressionType.c_str(), "DEFLATE") == false)
+            cpl::equals_ci(sCompressionType, "DEFLATE") == false)
         {
             int nWordSize = nCellSizeBits / 8;
             int nWordCount = nColumnBlockSize * nRowBlockSize * nBandBlockSize;
@@ -2044,7 +2046,7 @@ bool GeoRasterWrapper::GetDataBlock(int nBand, int nLevel, int nXOffset,
         //  Uncompress
         //  ----------------------------------------------------------------
 
-        if (STARTS_WITH_CI(sCompressionType.c_str(), "JPEG"))
+        if (cpl::starts_with_ci(sCompressionType, "JPEG"))
         {
 #ifdef JPEG_SUPPORTED
             UncompressJpeg(nBytesRead);
@@ -2055,7 +2057,7 @@ bool GeoRasterWrapper::GetDataBlock(int nBand, int nLevel, int nXOffset,
             return false;
 #endif
         }
-        else if (EQUAL(sCompressionType.c_str(), "DEFLATE"))
+        else if (cpl::equals_ci(sCompressionType, "DEFLATE"))
         {
             UncompressDeflate(nBytesRead);
 #ifndef CPL_MSB
@@ -2085,7 +2087,7 @@ bool GeoRasterWrapper::GetDataBlock(int nBand, int nLevel, int nXOffset,
 
     int nStart = (nBand - 1) % nBandBlockSize;
 
-    if (EQUAL(sInterleaving.c_str(), "BSQ") || nBandBlockSize == 1)
+    if (cpl::equals_ci(sInterleaving, "BSQ") || nBandBlockSize == 1)
     {
         nStart *= nGDALBlockBytes;
 
@@ -2096,7 +2098,7 @@ bool GeoRasterWrapper::GetDataBlock(int nBand, int nLevel, int nXOffset,
         int nIncr = nBandBlockSize * nGDALCellBytes;
         int nSize = nGDALCellBytes;
 
-        if (EQUAL(sInterleaving.c_str(), "BIL"))
+        if (cpl::equals_ci(sInterleaving, "BIL"))
         {
             nStart *= nColumnBlockSize;
             nIncr *= nColumnBlockSize;
@@ -2190,7 +2192,7 @@ bool GeoRasterWrapper::SetDataBlock(int nBand, int nLevel, int nXOffset,
             //  Uncompress
             //  ------------------------------------------------------------
 
-            if (STARTS_WITH_CI(sCompressionType.c_str(), "JPEG"))
+            if (cpl::starts_with_ci(sCompressionType, "JPEG"))
             {
 #ifdef JPEG_SUPPORTED
                 UncompressJpeg(nBytesRead);
@@ -2201,7 +2203,7 @@ bool GeoRasterWrapper::SetDataBlock(int nBand, int nLevel, int nXOffset,
                 return false;
 #endif
             }
-            else if (EQUAL(sCompressionType.c_str(), "DEFLATE"))
+            else if (cpl::equals_ci(sCompressionType, "DEFLATE"))
             {
                 UncompressDeflate(nBytesRead);
             }
@@ -2225,7 +2227,7 @@ bool GeoRasterWrapper::SetDataBlock(int nBand, int nLevel, int nXOffset,
 
     int nStart = (nBand - 1) % nBandBlockSize;
 
-    if (EQUAL(sInterleaving.c_str(), "BSQ") || nBandBlockSize == 1)
+    if (cpl::equals_ci(sInterleaving, "BSQ") || nBandBlockSize == 1)
     {
         nStart *= nGDALBlockBytes;
 
@@ -2236,7 +2238,7 @@ bool GeoRasterWrapper::SetDataBlock(int nBand, int nLevel, int nXOffset,
         int nIncr = nBandBlockSize * nGDALCellBytes;
         int nSize = nGDALCellBytes;
 
-        if (EQUAL(sInterleaving.c_str(), "BIL"))
+        if (cpl::equals_ci(sInterleaving, "BIL"))
         {
             nStart *= nColumnBlockSize;
             nIncr *= nColumnBlockSize;
@@ -2284,9 +2286,9 @@ bool GeoRasterWrapper::FlushBlock(long nCacheBlock)
     //  Compress ( from pabyBlockBuf to pabyBlockBuf2 )
     //  --------------------------------------------------------------------
 
-    if (!EQUAL(sCompressionType.c_str(), "NONE"))
+    if (!cpl::equals_ci(sCompressionType, "NONE"))
     {
-        if (STARTS_WITH_CI(sCompressionType.c_str(), "JPEG"))
+        if (cpl::starts_with_ci(sCompressionType, "JPEG"))
         {
 #ifdef JPEG_SUPPORTED
             nFlushBlockSize = CompressJpeg();
@@ -2297,7 +2299,7 @@ bool GeoRasterWrapper::FlushBlock(long nCacheBlock)
             return false;
 #endif
         }
-        else if (EQUAL(sCompressionType.c_str(), "DEFLATE"))
+        else if (cpl::equals_ci(sCompressionType, "DEFLATE"))
         {
             nFlushBlockSize = CompressDeflate();
         }
@@ -3026,7 +3028,7 @@ void GeoRasterWrapper::SetRPC()
     {
         osField.Printf("%.15g", phRPC->adfLINE_NUM_COEFF[anOrder[i] - 1]);
         if (i > 0)
-            osMultiField += " ";
+            osMultiField += ' ';
         else
             osMultiField = "";
         osMultiField += osField;
@@ -3045,7 +3047,7 @@ void GeoRasterWrapper::SetRPC()
     {
         osField.Printf("%.15g", phRPC->adfLINE_DEN_COEFF[anOrder[i] - 1]);
         if (i > 0)
-            osMultiField += " ";
+            osMultiField += ' ';
         else
             osMultiField = "";
         osMultiField += osField;
@@ -3064,7 +3066,7 @@ void GeoRasterWrapper::SetRPC()
     {
         osField.Printf("%.15g", phRPC->adfSAMP_NUM_COEFF[anOrder[i] - 1]);
         if (i > 0)
-            osMultiField += " ";
+            osMultiField += ' ';
         else
             osMultiField = "";
         osMultiField += osField;
@@ -3083,7 +3085,7 @@ void GeoRasterWrapper::SetRPC()
     {
         osField.Printf("%.15g", phRPC->adfSAMP_DEN_COEFF[anOrder[i] - 1]);
         if (i > 0)
-            osMultiField += " ";
+            osMultiField += ' ';
         else
             osMultiField = "";
         osMultiField += osField;
@@ -3482,7 +3484,7 @@ bool GeoRasterWrapper::FlushMetadata()
     {
         CPLSetXMLValue(psNode, "type", sCompressionType.c_str());
 
-        if (STARTS_WITH_CI(sCompressionType.c_str(), "JPEG"))
+        if (cpl::starts_with_ci(sCompressionType, "JPEG"))
         {
             CPLSetXMLValue(psNode, "quality",
                            CPLSPrintf("%d", nCompressQuality));
@@ -4057,7 +4059,7 @@ void GeoRasterWrapper::UnpackNBits(GByte *pabyData)
 {
     int nPixCount = nColumnBlockSize * nRowBlockSize * nBandBlockSize;
 
-    if (EQUAL(sCellDepth.c_str(), "4BIT"))
+    if (cpl::equals_ci(sCellDepth, "4BIT"))
     {
         for (int ii = nPixCount - 2; ii >= 0; ii -= 2)
         {
@@ -4066,7 +4068,7 @@ void GeoRasterWrapper::UnpackNBits(GByte *pabyData)
             pabyData[ii] = (pabyData[k] >> 4) & 0xf;
         }
     }
-    else if (EQUAL(sCellDepth.c_str(), "2BIT"))
+    else if (cpl::equals_ci(sCellDepth, "2BIT"))
     {
         for (int ii = nPixCount - 4; ii >= 0; ii -= 4)
         {
@@ -4269,7 +4271,7 @@ void GeoRasterWrapper::UncompressJpeg(unsigned long nInSize)
 
         int nComponentsToLoad = -1; /* doesn't load any table */
 
-        if (EQUAL(sCompressionType.c_str(), "JPEG-B"))
+        if (cpl::equals_ci(sCompressionType, "JPEG-B"))
         {
             nComponentsToLoad = nBandBlockSize;
         }
@@ -4309,7 +4311,7 @@ void GeoRasterWrapper::UncompressJpeg(unsigned long nInSize)
 
     VSIFCloseL(fpImage);
 
-    VSIUnlink(osMemFile);
+    CPL_IGNORE_RET_VAL(VSIUnlink(osMemFile));
 }
 
 //  ---------------------------------------------------------------------------
@@ -4328,7 +4330,7 @@ unsigned long GeoRasterWrapper::CompressJpeg(void)
 
     bool write_all_tables = TRUE;
 
-    if (EQUAL(sCompressionType.c_str(), "JPEG-B"))
+    if (cpl::equals_ci(sCompressionType, "JPEG-B"))
     {
         write_all_tables = FALSE;
     }
@@ -4359,7 +4361,7 @@ unsigned long GeoRasterWrapper::CompressJpeg(void)
 
         int nComponentsToLoad = -1; /* doesn't load any table */
 
-        if (EQUAL(sCompressionType.c_str(), "JPEG-B"))
+        if (cpl::equals_ci(sCompressionType, "JPEG-B"))
         {
             nComponentsToLoad = nBandBlockSize;
         }
@@ -4403,7 +4405,7 @@ unsigned long GeoRasterWrapper::CompressJpeg(void)
     size_t nSize = VSIFReadL(pabyCompressBuf, 1, nBlockBytes, fpImage);
     VSIFCloseL(fpImage);
 
-    VSIUnlink(osMemFile);
+    CPL_IGNORE_RET_VAL(VSIUnlink(osMemFile));
 
     return (unsigned long)nSize;
 }

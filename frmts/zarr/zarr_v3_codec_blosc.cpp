@@ -48,7 +48,7 @@ ZarrV3CodecBlosc::GetConfiguration(const char *cname, int clevel,
 /************************************************************************/
 
 bool ZarrV3CodecBlosc::InitFromConfiguration(
-    const CPLJSONObject &configuration,
+    const std::string & /* osArrayName */, const CPLJSONObject &configuration,
     const ZarrArrayMetadata &oInputArrayMetadata,
     ZarrArrayMetadata &oOutputArrayMetadata, bool /* bEmitWarnings */)
 {
@@ -65,27 +65,9 @@ bool ZarrV3CodecBlosc::InitFromConfiguration(
     // byte->byte codec
     oOutputArrayMetadata = oInputArrayMetadata;
 
-    if (!configuration.IsValid() ||
-        configuration.GetType() != CPLJSONObject::Type::Object)
-    {
-        CPLError(CE_Failure, CPLE_AppDefined,
-                 "Codec blosc: configuration missing or not an object");
+    if (!CheckConfigurationIsValid(configuration, {"cname", "clevel", "shuffle",
+                                                   "typesize", "blocksize"}))
         return false;
-    }
-
-    for (const auto &oChild : configuration.GetChildren())
-    {
-        const auto osName = oChild.GetName();
-        if (osName != "cname" && osName != "clevel" && osName != "shuffle" &&
-            osName != "typesize" && osName != "blocksize")
-        {
-            CPLError(
-                CE_Failure, CPLE_AppDefined,
-                "Codec blosc: configuration contains a unhandled member: %s",
-                osName.c_str());
-            return false;
-        }
-    }
 
     const auto oCname = configuration.GetObj("cname");
     if (oCname.GetType() != CPLJSONObject::Type::String)
@@ -174,8 +156,8 @@ std::unique_ptr<ZarrV3Codec> ZarrV3CodecBlosc::Clone() const
 {
     auto psClone = std::make_unique<ZarrV3CodecBlosc>();
     ZarrArrayMetadata oOutputArrayMetadata;
-    psClone->InitFromConfiguration(m_oConfiguration, m_oInputArrayMetadata,
-                                   oOutputArrayMetadata,
+    psClone->InitFromConfiguration(std::string(), m_oConfiguration,
+                                   m_oInputArrayMetadata, oOutputArrayMetadata,
                                    /* bEmitWarnings = */ false);
     return psClone;
 }

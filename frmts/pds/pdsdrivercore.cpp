@@ -45,7 +45,7 @@ vsi_l_offset GetVICARLabelOffsetFromPDS3(const char *pszHdr, VSILFILE *fp,
             if (VSIFSeekL(fp, nImgHeaderOffset, SEEK_SET) == 0 &&
                 (nMemb = VSIFReadL(&osVICARHeader[0], 1, osVICARHeader.size(),
                                    fp)) != 0 &&
-                osVICARHeader.find("LBLSIZE") != std::string::npos)
+                cpl::contains(osVICARHeader, "LBLSIZE"))
             {
                 osVICARHeader.resize(nMemb);
                 return nImgHeaderOffset;
@@ -119,6 +119,7 @@ int PDS4DriverIdentify(GDALOpenInfo *poOpenInfo)
     {
         return strstr(pszStr, "Product_Observational") != nullptr ||
                strstr(pszStr, "Product_Ancillary") != nullptr ||
+               strstr(pszStr, "Product_Browse") != nullptr ||
                strstr(pszStr, "Product_Collection") != nullptr;
     };
     const auto HasPDS4Schema = [](const char *pszStr)

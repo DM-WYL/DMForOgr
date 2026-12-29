@@ -71,6 +71,12 @@ struct GDALVectorInfoOptions
 
     // Set by gdal vector info
     bool bIsCli = false;
+
+    // Select the OGR_SCHEMA export
+    bool bExportOgrSchema = false;
+
+    /*! Only used whenbIsCli is true */
+    std::string osCRSFormat{"AUTO"};
 };
 
 /************************************************************************/
@@ -768,7 +774,8 @@ static void GDALVectorInfoReportMetadata(CPLString &osRet, CPLJSONObject &oRoot,
             const CPLStringList aosMDDList(GDALGetMetadataDomainList(hObject));
             for (const char *pszDomain : aosMDDList)
             {
-                if (!EQUAL(pszDomain, "") && !EQUAL(pszDomain, "SUBDATASETS"))
+                if (!EQUAL(pszDomain, "") &&
+                    !EQUAL(pszDomain, GDAL_MDD_SUBDATASETS))
                 {
                     aosExtraMDDomainsExpanded.AddString(pszDomain);
                 }
@@ -789,7 +796,7 @@ static void GDALVectorInfoReportMetadata(CPLString &osRet, CPLJSONObject &oRoot,
         }
     }
     GDALVectorInfoPrintMetadata(osRet, oMetadata, psOptions, hObject,
-                                "SUBDATASETS", "Subdatasets", pszIndent);
+                                GDAL_MDD_SUBDATASETS, "Subdatasets", pszIndent);
 }
 
 /************************************************************************/
@@ -806,9 +813,14 @@ static void ReportOnLayer(CPLString &osRet, CPLJSONObject &oLayer,
     const bool bJson = psOptions->eFormat == FORMAT_JSON;
     const bool bIsSummaryCli =
         psOptions->bIsCli && psOptions->bSummaryUserRequested;
+    const bool bExportOgrSchema = psOptions->bExportOgrSchema;
     OGRFeatureDefn *poDefn = poLayer->GetLayerDefn();
 
     oLayer.Set("name", poLayer->GetName());
+    if (bExportOgrSchema)
+    {
+        oLayer.Set("schemaType", "Full");
+    }
     const int nGeomFieldCount =
         psOptions->bGeomType ? poLayer->GetLayerDefn()->GetGeomFieldCount() : 0;
 
@@ -943,45 +955,66 @@ static void ReportOnLayer(CPLString &osRet, CPLJSONObject &oLayer,
                     {
                         CPLJSONObject oCRS;
                         oGeometryField.Add("coordinateSystem", oCRS);
-                        char *pszWKT = nullptr;
-                        poSRS->exportToWkt(&pszWKT, apszWKTOptions);
-                        if (pszWKT)
-                        {
-                            oCRS.Set("wkt", pszWKT);
-                            CPLFree(pszWKT);
-                        }
 
+                        // When exporting the schema give priority
+                        // to the compact <authority:code> form
+                        bool authIdSet{false};
+                        if (psOptions->bExportOgrSchema)
                         {
-                            char *pszProjJson = nullptr;
-                            // PROJJSON requires PROJ >= 6.2
-                            CPLErrorStateBackuper oCPLErrorHandlerPusher(
-                                CPLQuietErrorHandler);
-                            CPL_IGNORE_RET_VAL(
-                                poSRS->exportToPROJJSON(&pszProjJson, nullptr));
-                            if (pszProjJson)
+                            const char *pszAuthCode = poSRS->GetAuthorityCode();
+                            const char *pszAuthName = poSRS->GetAuthorityName();
+                            if (pszAuthName && pszAuthCode)
                             {
-                                CPLJSONDocument oDoc;
-                                if (oDoc.LoadMemory(pszProjJson))
-                                {
-                                    oCRS.Add("projjson", oDoc.GetRoot());
-                                }
-                                CPLFree(pszProjJson);
+                                std::string oSRS{pszAuthName};
+                                oSRS += ':';
+                                oSRS += pszAuthCode;
+                                oCRS.Set("authid", oSRS);
+                                authIdSet = true;
                             }
                         }
 
-                        const auto &anAxes =
-                            poSRS->GetDataAxisToSRSAxisMapping();
-                        CPLJSONArray oAxisMapping;
-                        for (const auto nAxis : anAxes)
+                        if (!authIdSet)
                         {
-                            oAxisMapping.Add(nAxis);
-                        }
-                        oCRS.Add("dataAxisToSRSAxisMapping", oAxisMapping);
+                            char *pszWKT = nullptr;
+                            poSRS->exportToWkt(&pszWKT, apszWKTOptions);
+                            if (pszWKT)
+                            {
+                                oCRS.Set("wkt", pszWKT);
+                                CPLFree(pszWKT);
+                            }
 
-                        const double dfCoordinateEpoch =
-                            poSRS->GetCoordinateEpoch();
-                        if (dfCoordinateEpoch > 0)
-                            oCRS.Set("coordinateEpoch", dfCoordinateEpoch);
+                            {
+                                char *pszProjJson = nullptr;
+                                // PROJJSON requires PROJ >= 6.2
+                                CPLErrorStateBackuper oCPLErrorHandlerPusher(
+                                    CPLQuietErrorHandler);
+                                CPL_IGNORE_RET_VAL(poSRS->exportToPROJJSON(
+                                    &pszProjJson, nullptr));
+                                if (pszProjJson)
+                                {
+                                    CPLJSONDocument oDoc;
+                                    if (oDoc.LoadMemory(pszProjJson))
+                                    {
+                                        oCRS.Add("projjson", oDoc.GetRoot());
+                                    }
+                                    CPLFree(pszProjJson);
+                                }
+                            }
+
+                            const auto &anAxes =
+                                poSRS->GetDataAxisToSRSAxisMapping();
+                            CPLJSONArray oAxisMapping;
+                            for (const auto nAxis : anAxes)
+                            {
+                                oAxisMapping.Add(nAxis);
+                            }
+                            oCRS.Add("dataAxisToSRSAxisMapping", oAxisMapping);
+
+                            const double dfCoordinateEpoch =
+                                poSRS->GetCoordinateEpoch();
+                            if (dfCoordinateEpoch > 0)
+                                oCRS.Set("coordinateEpoch", dfCoordinateEpoch);
+                        }
                     }
                     else
                     {
@@ -995,9 +1028,9 @@ static void ReportOnLayer(CPLString &osRet, CPLJSONObject &oLayer,
                         for (const auto &poSupportedSRS : srsList)
                         {
                             const char *pszAuthName =
-                                poSupportedSRS->GetAuthorityName(nullptr);
+                                poSupportedSRS->GetAuthorityName();
                             const char *pszAuthCode =
-                                poSupportedSRS->GetAuthorityCode(nullptr);
+                                poSupportedSRS->GetAuthorityCode();
                             CPLJSONObject oSupportedSRS;
                             if (pszAuthName && pszAuthCode)
                             {
@@ -1094,8 +1127,17 @@ static void ReportOnLayer(CPLString &osRet, CPLJSONObject &oLayer,
         }
         else if (psOptions->bGeomType)
         {
-            Concat(osRet, psOptions->bStdoutOutput, "Geometry: %s\n",
-                   OGRGeometryTypeToName(poLayer->GetGeomType()));
+            const auto eGeomType = poLayer->GetGeomType();
+            Concat(osRet, psOptions->bStdoutOutput, "Geometry: %s",
+                   OGRGeometryTypeToName(eGeomType));
+            if (eGeomType != wkbNone)
+            {
+                Concat(osRet, psOptions->bStdoutOutput, " (%s)",
+                       OGRToOGCGeomType(eGeomType,
+                                        /* camelCase = */ false,
+                                        /* includeZM = */ true));
+            }
+            Concat(osRet, psOptions->bStdoutOutput, "\n");
         }
 
         if (psOptions->bFeatureCount)
@@ -1178,7 +1220,7 @@ static void ReportOnLayer(CPLString &osRet, CPLJSONObject &oLayer,
             }
         }
 
-        const auto displayExtraInfoSRS =
+        const auto DisplayExtraInfoSRS =
             [&osRet, &psOptions](const OGRSpatialReference *poSRS)
         {
             const double dfCoordinateEpoch = poSRS->GetCoordinateEpoch();
@@ -1211,6 +1253,68 @@ static void ReportOnLayer(CPLString &osRet, CPLJSONObject &oLayer,
             Concat(osRet, psOptions->bStdoutOutput, "\n");
         };
 
+        const auto DisplaySRS =
+            [&osRet, &psOptions, &apszWKTOptions,
+             DisplayExtraInfoSRS](const OGRSpatialReference *poSRS,
+                                  const OGRGeomFieldDefn *poGFldDefn)
+        {
+            std::string osWkt;
+            if (poSRS)
+                osWkt = poSRS->exportToWkt(apszWKTOptions);
+
+            if (psOptions->bIsCli && !poSRS)
+            {
+                if (poGFldDefn)
+                    Concat(osRet, psOptions->bStdoutOutput,
+                           "Coordinate Reference System of field %s: none\n",
+                           poGFldDefn->GetNameRef());
+                else
+                    Concat(osRet, psOptions->bStdoutOutput,
+                           "Layer Coordinate Reference System: none\n");
+            }
+            else if (psOptions->bIsCli)
+            {
+                std::string osIntroText;
+                if (poGFldDefn)
+                {
+                    osIntroText =
+                        std::string("Coordinate Reference System of field ")
+                            .append(poGFldDefn->GetNameRef());
+                }
+                else
+                {
+                    osIntroText = "Layer Coordinate Reference System";
+                }
+
+                EmitTextDisplayOfCRS(poSRS, psOptions->osCRSFormat, osIntroText,
+                                     [&osRet, psOptions](const std::string &s)
+                                     {
+                                         Concat(osRet, psOptions->bStdoutOutput,
+                                                "%s", s.c_str());
+                                     });
+            }
+            else
+            {
+                if (osWkt.empty())
+                    osWkt = "(unknown)";
+
+                if (poGFldDefn)
+                {
+                    Concat(osRet, psOptions->bStdoutOutput,
+                           "SRS WKT (%s):\n%s\n", poGFldDefn->GetNameRef(),
+                           osWkt.c_str());
+                }
+                else
+                {
+                    Concat(osRet, psOptions->bStdoutOutput,
+                           "Layer SRS WKT:\n%s\n", osWkt.c_str());
+                }
+            }
+
+            if (poSRS)
+                DisplayExtraInfoSRS(poSRS);
+        };
+
         const auto DisplaySupportedCRSList = [&](int iGeomField)
         {
             const auto &srsList = poLayer->GetSupportedSRSList(iGeomField);
@@ -1221,9 +1325,9 @@ static void ReportOnLayer(CPLString &osRet, CPLJSONObject &oLayer,
                 for (const auto &poSupportedSRS : srsList)
                 {
                     const char *pszAuthName =
-                        poSupportedSRS->GetAuthorityName(nullptr);
+                        poSupportedSRS->GetAuthorityName();
                     const char *pszAuthCode =
-                        poSupportedSRS->GetAuthorityCode(nullptr);
+                        poSupportedSRS->GetAuthorityCode();
                     if (!bFirst)
                         Concat(osRet, psOptions->bStdoutOutput, ", ");
                     bFirst = false;
@@ -1247,49 +1351,17 @@ static void ReportOnLayer(CPLString &osRet, CPLJSONObject &oLayer,
 
             for (int iGeom = 0; iGeom < nGeomFieldCount; iGeom++)
             {
-                OGRGeomFieldDefn *poGFldDefn =
+                const OGRGeomFieldDefn *poGFldDefn =
                     poLayer->GetLayerDefn()->GetGeomFieldDefn(iGeom);
                 const OGRSpatialReference *poSRS = poGFldDefn->GetSpatialRef();
-                char *pszWKT = nullptr;
-                if (poSRS == nullptr)
-                {
-                    pszWKT = CPLStrdup("(unknown)");
-                }
-                else
-                {
-                    poSRS->exportToWkt(&pszWKT, apszWKTOptions);
-                }
-
-                Concat(osRet, psOptions->bStdoutOutput, "SRS WKT (%s):\n%s\n",
-                       poGFldDefn->GetNameRef(), pszWKT);
-                CPLFree(pszWKT);
-                if (poSRS)
-                {
-                    displayExtraInfoSRS(poSRS);
-                }
+                DisplaySRS(poSRS, poGFldDefn);
                 DisplaySupportedCRSList(iGeom);
             }
         }
         else if (!bJson)
         {
-            char *pszWKT = nullptr;
-            auto poSRS = poLayer->GetSpatialRef();
-            if (poSRS == nullptr)
-            {
-                pszWKT = CPLStrdup("(unknown)");
-            }
-            else
-            {
-                poSRS->exportToWkt(&pszWKT, apszWKTOptions);
-            }
-
-            Concat(osRet, psOptions->bStdoutOutput, "Layer SRS WKT:\n%s\n",
-                   pszWKT);
-            CPLFree(pszWKT);
-            if (poSRS)
-            {
-                displayExtraInfoSRS(poSRS);
-            }
+            const auto poSRS = poLayer->GetSpatialRef();
+            DisplaySRS(poSRS, nullptr);
             DisplaySupportedCRSList(0);
         }
 
@@ -1646,18 +1718,11 @@ static void ReportOnLayer(CPLString &osRet, CPLJSONObject &oLayer,
                     EmitFeatureJSON(poFeature.get());
                 }
             }
-            else
+            else if (psOptions->nLimit < 0 || psOptions->nLimit > 0)
             {
                 GIntBig nFeatureCount = 0;
                 for (auto &poFeature : poLayer)
                 {
-                    if (psOptions->nLimit >= 0 &&
-                        nFeatureCount >= psOptions->nLimit)
-                    {
-                        break;
-                    }
-                    ++nFeatureCount;
-
                     if (bJson)
                     {
                         EmitFeatureJSON(poFeature.get());
@@ -1669,6 +1734,13 @@ static void ReportOnLayer(CPLString &osRet, CPLJSONObject &oLayer,
                                       ->DumpReadableAsString(
                                           psOptions->aosOptions.List())
                                       .c_str());
+                    }
+
+                    ++nFeatureCount;
+                    if (psOptions->nLimit >= 0 &&
+                        nFeatureCount >= psOptions->nLimit)
+                    {
+                        break;
                     }
                 }
             }
@@ -1706,7 +1778,9 @@ static void PrintLayerSummary(CPLString &osRet, CPLJSONObject &oLayer,
     const bool bJson = psOptions->eFormat == FORMAT_JSON;
     const bool bIsSummaryCli = psOptions->bIsCli && psOptions->bSummaryOnly;
     if (bJson)
+    {
         oLayer.Set("name", poLayer->GetName());
+    }
     else
         ConcatStr(osRet, psOptions->bStdoutOutput, poLayer->GetName());
 
@@ -1876,19 +1950,23 @@ char *GDALVectorInfo(GDALDatasetH hDataset,
     CPLJSONObject oRoot;
     const std::string osFilename(poDS->GetDescription());
 
+    const bool bExportOgrSchema = psOptions->bExportOgrSchema;
     const bool bJson = psOptions->eFormat == FORMAT_JSON;
     const bool bIsSummaryCli =
-        psOptions->bIsCli && psOptions->bSummaryUserRequested;
+        (psOptions->bIsCli && psOptions->bSummaryUserRequested);
 
     CPLJSONArray oLayerArray;
     if (bJson)
     {
-        oRoot.Set("description", poDS->GetDescription());
-        if (poDriver)
+        if (!bExportOgrSchema)
         {
-            oRoot.Set("driverShortName", poDriver->GetDescription());
-            oRoot.Set("driverLongName",
-                      poDriver->GetMetadataItem(GDAL_DMD_LONGNAME));
+            oRoot.Set("description", poDS->GetDescription());
+            if (poDriver)
+            {
+                oRoot.Set("driverShortName", poDriver->GetDescription());
+                oRoot.Set("driverLongName",
+                          poDriver->GetMetadataItem(GDAL_DMD_LONGNAME));
+            }
         }
         oRoot.Add("layers", oLayerArray);
     }
@@ -1906,7 +1984,7 @@ char *GDALVectorInfo(GDALDatasetH hDataset,
     }
 
     if (!bJson && psOptions->bVerbose &&
-        !EQUAL(osFilename.c_str(), poDS->GetDescription()))
+        !cpl::equals_ci(osFilename, poDS->GetDescription()))
     {
         Concat(osRet, psOptions->bStdoutOutput,
                "INFO: Internal data source name `%s'\n"
@@ -1916,7 +1994,7 @@ char *GDALVectorInfo(GDALDatasetH hDataset,
 
     int nRepeatCount = psOptions->nRepeatCount;
 
-    if (!bIsSummaryCli)
+    if (!bIsSummaryCli && !bExportOgrSchema)
     {
         GDALVectorInfoReportMetadata(
             osRet, oRoot, psOptions, poDS, psOptions->bListMDD,
@@ -2099,6 +2177,15 @@ char *GDALVectorInfo(GDALDatasetH hDataset,
             }
             else if (CPLGetLastErrorType() != CE_None)
             {
+                // sqlite3 emits messages with "readonly" and GDAL with "read-only"
+                if (psOptions->bIsCli &&
+                    (strstr(CPLGetLastErrorMsg(), "readonly") ||
+                     strstr(CPLGetLastErrorMsg(), "read-only")))
+                {
+                    CPLError(CE_Warning, CPLE_AppDefined,
+                             "Perhaps you want to run \"gdal vector sql "
+                             "--update\" instead?");
+                }
                 return nullptr;
             }
         }
@@ -2201,7 +2288,7 @@ char *GDALVectorInfo(GDALDatasetH hDataset,
         }
     }
 
-    if (!papszLayers && !bIsSummaryCli)
+    if (!papszLayers && !bIsSummaryCli && !bExportOgrSchema)
     {
         ReportRelationships(osRet, oRoot, psOptions, poDS);
     }
@@ -2246,6 +2333,14 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorInfoOptionsGetParser(
         .action([psOptions](const std::string &)
                 { psOptions->eFormat = FORMAT_JSON; })
         .help(_("Display the output in json format."));
+
+    // Hidden argument to select OGR_SCHEMA output
+    argParser->add_argument("-schema")
+        .flag()
+        .hidden()
+        .action([psOptions](const std::string &)
+                { psOptions->bExportOgrSchema = true; })
+        .help(_("Export the OGR_SCHEMA in json format."));
 
     argParser->add_argument("-ro")
         .flag()
@@ -2479,6 +2574,12 @@ static std::unique_ptr<GDALArgumentParser> GDALVectorInfoOptionsGetParser(
         .help(_("Indicates that this is called from the gdal vector info CLI "
                 "utility."));
 
+    // Hidden: only for gdal vector info
+    argParser->add_argument("--crs-format")
+        .choices("AUTO", "WKT2", "PROJJSON")
+        .store_into(psOptions->osCRSFormat)
+        .hidden();
+
     auto &argFilename = argParser->add_argument("filename")
                             .action(
                                 [psOptionsForBinary](const std::string &s)
@@ -2674,6 +2775,22 @@ GDALVectorInfoOptionsNew(char **papszArgv,
         {
             CPLError(CE_Warning, CPLE_AppDefined,
                      "-dialect is ignored with -where. Use -sql instead");
+        }
+
+        // Patch options when -schema is set
+        if (psOptions->bExportOgrSchema)
+        {
+            // TODO: validate and raise an error if incompatible options are set?
+            //       not strictly necessary given that -schema is an hidden option
+            psOptions->eFormat = FORMAT_JSON;
+            psOptions->bAllLayers = true;
+            psOptions->bShowMetadata = false;
+            psOptions->bListMDD = false;
+            psOptions->bFeatureCount = false;
+            psOptions->bIsCli = true;
+            psOptions->bSummaryOnly = false;
+            psOptions->bExtent = false;
+            psOptions->bExtent3D = false;
         }
 
         return psOptions.release();

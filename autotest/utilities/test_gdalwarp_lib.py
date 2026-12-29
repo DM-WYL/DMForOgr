@@ -25,6 +25,13 @@ import pytest
 
 from osgeo import gdal, ogr, osr
 
+
+@pytest.fixture(scope="module", autouse=True)
+def set_cpl_tmpdir(tmp_path_factory):
+    with gdaltest.set_cpl_tmpdir(tmp_path_factory, "test_gdalwarp_lib"):
+        yield
+
+
 ###############################################################################
 # Simple test
 
@@ -2943,7 +2950,7 @@ def test_gdalwarp_lib_to_cog_reprojection_options_te_and_conflicting_t_srs(tmp_v
 
 
 ###############################################################################
-# Test warping of multiple source, compatible of BuildVRT mosaicing, to COG
+# Test warping of multiple source, compatible with BuildVRT mosaicing, to COG
 
 
 def test_gdalwarp_lib_multiple_source_compatible_buildvrt_to_cog(tmp_vsimem):
@@ -2962,7 +2969,7 @@ def test_gdalwarp_lib_multiple_source_compatible_buildvrt_to_cog(tmp_vsimem):
 
 
 ###############################################################################
-# Test warping of multiple source, compatible of BuildVRT mosaicing, to COG,
+# Test warping of multiple sources, compatible with BuildVRT mosaicing, to COG,
 # with reprojection options
 
 
@@ -2993,7 +3000,7 @@ def test_gdalwarp_lib_multiple_source_compatible_buildvrt_to_cog_reprojection_op
 
 
 ###############################################################################
-# Test warping of multiple source, incompatible of BuildVRT mosaicing, to COG
+# Test warping of multiple sources, incompatible with BuildVRT mosaicing, to COG
 
 
 def test_gdalwarp_lib_multiple_source_incompatible_buildvrt_to_cog(tmp_vsimem):
@@ -3017,7 +3024,7 @@ def test_gdalwarp_lib_multiple_source_incompatible_buildvrt_to_cog(tmp_vsimem):
 
 
 ###############################################################################
-# Test warping of multiple source, incompatible of BuildVRT mosaicing, to COG,
+# Test warping of multiple sources, incompatible with BuildVRT mosaicing, to COG,
 # with reprojection options
 
 
@@ -3540,7 +3547,7 @@ def test_gdalwarp_lib_epsg_4326_to_esri_53037():
     srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     src_ds.SetSpatialRef(srs)
     src_ds.SetGeoTransform([-180, 0.033333333333330, 0, 90, 0, -0.033333333333330])
-    # Expension of ESRI:53037 (proj.db of old PROJ releases don't know it)
+    # Expansion of ESRI:53037 (proj.db of old PROJ releases don't know it)
     out_ds = gdal.Warp(
         "",
         src_ds,
@@ -4553,9 +4560,7 @@ def test_gdalwarp_lib_init_dest_invalid(tmp_vsimem, init_dest):
 
 def test_gdalwarp_lib_init_dest_nodata_invalid(tmp_vsimem):
 
-    # TODO: switch from warning to failure in GDAL 3.12
-    # with pytest.raises(Exception, match="NoData value was not defined"):
-    with gdaltest.error_raised(gdal.CE_Warning, "NoData value was not defined"):
+    with gdaltest.error_raised(gdal.CE_Failure, "NoData value was not defined"):
         gdal.Warp(
             tmp_vsimem / "out.tif",
             "../gcore/data/byte.tif",
@@ -4862,3 +4867,210 @@ def test_gdalwarp_lib_RESET_DEST_PIXELS(dstNodata):
         assert out_ds.ReadRaster() == b"\x00\x00\x00\x00\x02\x03\x00\x00\x00"
     else:
         assert out_ds.ReadRaster() == b"\xff\xff\xff\xff\x02\x03\xff\xff\xff"
+
+
+###############################################################################
+# Test bugfix for https://github.com/OSGeo/gdal/issues/14503
+
+
+def test_gdalwarp_vshift_us_survey_foot_to_metre():
+
+    ds = gdal.Warp(
+        "",
+        "data/input_epsg_6259_plus_6360_us_survey_foot.tif",
+        options="-f MEM -s_srs EPSG:6529+6360 -t_srs EPSG:6319",
+    )
+    assert ds.GetRasterBand(1).GetUnitType() == ""
+
+
+###############################################################################
+# Test bugfix for https://github.com/OSGeo/gdal/issues/14570
+
+
+def test_gdalwarp_lib_detect_border_geoloc_array(tmp_vsimem):
+
+    gdaltest.importorskip_gdal_array()
+    np = pytest.importorskip("numpy")
+
+    # 45 degree rotation
+    cos_alpha = 0.5 * (2**0.5)
+    sin_alpha = 0.5 * (2**0.5)
+    width = 100
+    height = 100
+    X = np.arange(width, dtype=np.float32).reshape((1, width))
+    Y = np.arange(100, dtype=np.float32).reshape((height, 1))
+
+    with gdal.GetDriverByName("GTIFF").Create(
+        tmp_vsimem / "longitude.tif", width, height, 1, gdal.GDT_Float32
+    ) as ds:
+        ds.WriteArray(0.1 * X * cos_alpha - 0.1 * Y * sin_alpha)
+
+    with gdal.GetDriverByName("GTIFF").Create(
+        tmp_vsimem / "latitude.tif", width, height, 1, gdal.GDT_Float32
+    ) as ds:
+        ds.WriteArray(0.1 * X * sin_alpha + 0.1 * Y * sin_alpha)
+
+    ds = gdal.GetDriverByName("MEM").Create("", width, height)
+    ds.GetRasterBand(1).Fill(255)
+    ds.SetMetadata(
+        {
+            "LINE_OFFSET": "0",
+            "LINE_STEP": "1",
+            "PIXEL_OFFSET": "0",
+            "PIXEL_STEP": "1",
+            "X_BAND": "1",
+            "X_DATASET": str(tmp_vsimem / "longitude.tif"),
+            "Y_BAND": "1",
+            "Y_DATASET": str(tmp_vsimem / "latitude.tif"),
+        },
+        "GEOLOCATION",
+    )
+
+    out_ds = gdal.Warp(
+        "", ds, format="MEM", dstSRS="EPSG:4326", xRes=0.1414, yRes=0.1414
+    )
+    assert out_ds.RasterXSize == 100
+    assert out_ds.RasterYSize == 100
+    assert out_ds.GetGeoTransform() == pytest.approx(
+        (-7.071067810058594, 0.1414, 0.0, 14.14213752746582, 0.0, -0.1414)
+    )
+
+
+###############################################################################
+# Test parameter parsing error cases
+
+
+@gdaltest.enable_exceptions()
+def test_gdalwarp_lib_invalid_source_extra(tmp_vsimem):
+
+    with gdaltest.error_raised(
+        gdal.CE_Warning, "SOURCE_EXTRA must be a positive integer"
+    ):
+        # code path does not allow raising an exception
+        gdal.Warp(
+            tmp_vsimem / "out.tif",
+            "../gcore/data/byte.tif",
+            warpOptions={"SOURCE_EXTRA": "5.1"},
+        )
+
+
+@gdaltest.enable_exceptions()
+def test_gdalwarp_lib_invalid_reset_dest_pixels(tmp_vsimem):
+
+    with pytest.raises(Exception, match="Invalid value of RESET_DEST_PIXELS"):
+        # code path does not allow raising an exception
+        gdal.Warp(
+            tmp_vsimem / "out.tif",
+            "../gcore/data/byte.tif",
+            warpOptions={"RESET_DEST_PIXELS": "POSSIBLY"},
+        )
+
+
+###############################################################################
+
+
+@gdaltest.enable_exceptions()
+@pytest.mark.parametrize("val", [-1, 1, -(1 << 63), (1 << 63) - 2048])
+def test_gdalwarp_lib_int64_nodata_exact_as_double(tmp_vsimem, val):
+
+    src_ds = gdal.GetDriverByName("MEM").Create("", 1, 1, 1, gdal.GDT_Int64)
+    src_ds.SetGeoTransform([0, 1, 0, 0, 0, -1])
+
+    with gdaltest.error_raised(gdal.CE_None):
+        gdal.Warp(tmp_vsimem / "out.tif", src_ds, dstNodata=val)
+
+    with gdal.Open(tmp_vsimem / "out.tif") as ds:
+        assert ds.GetRasterBand(1).GetNoDataValue() == val
+
+    gdal.Unlink(tmp_vsimem / "out.tif")
+
+    src_ds.GetRasterBand(1).SetNoDataValue(val)
+    with gdaltest.error_raised(gdal.CE_None):
+        gdal.Warp(tmp_vsimem / "out.tif", src_ds)
+
+    with gdal.Open(tmp_vsimem / "out.tif") as ds:
+        assert ds.GetRasterBand(1).GetNoDataValue() == val
+
+
+###############################################################################
+
+
+@gdaltest.enable_exceptions()
+@pytest.mark.parametrize("val", [-(1 << 63) + 1])
+def test_gdalwarp_lib_int64_nodata_inexact_as_double(tmp_vsimem, val):
+
+    src_ds = gdal.GetDriverByName("MEM").Create("", 1, 1, 1, gdal.GDT_Int64)
+    src_ds.SetGeoTransform([0, 1, 0, 0, 0, -1])
+
+    with pytest.raises(
+        Exception,
+        match=f"dstnodata={val} for band 1 is a valid Int64 value but cannot be exactly represented as a double",
+    ):
+        gdal.Warp(tmp_vsimem / "out.tif", src_ds, dstNodata=val)
+
+    gdal.Unlink(tmp_vsimem / "out.tif")
+
+    src_ds.GetRasterBand(1).SetNoDataValue(val)
+    with gdaltest.error_raised(
+        gdal.CE_Warning,
+        match=f"Nodata value {val} cannot be exactly represented as double. Inaccurate results for pixels close to that value might happen",
+    ):
+        gdal.Warp(tmp_vsimem / "out.tif", src_ds)
+
+    with gdal.Open(tmp_vsimem / "out.tif") as ds:
+        assert ds.GetRasterBand(1).GetNoDataValue() == val
+
+
+###############################################################################
+
+
+@gdaltest.enable_exceptions()
+@pytest.mark.parametrize("val", [1, (1 << 64) - 2048])
+def test_gdalwarp_lib_uint64_nodata_exact_as_double(tmp_vsimem, val):
+
+    src_ds = gdal.GetDriverByName("MEM").Create("", 1, 1, 1, gdal.GDT_UInt64)
+    src_ds.SetGeoTransform([0, 1, 0, 0, 0, -1])
+
+    with gdaltest.error_raised(gdal.CE_None):
+        gdal.Warp(tmp_vsimem / "out.tif", src_ds, dstNodata=val)
+
+    with gdal.Open(tmp_vsimem / "out.tif") as ds:
+        assert ds.GetRasterBand(1).GetNoDataValue() == val
+
+    gdal.Unlink(tmp_vsimem / "out.tif")
+
+    src_ds.GetRasterBand(1).SetNoDataValue(val)
+    with gdaltest.error_raised(gdal.CE_None):
+        gdal.Warp(tmp_vsimem / "out.tif", src_ds)
+
+    with gdal.Open(tmp_vsimem / "out.tif") as ds:
+        assert ds.GetRasterBand(1).GetNoDataValue() == val
+
+
+###############################################################################
+
+
+@gdaltest.enable_exceptions()
+@pytest.mark.parametrize("val", [(1 << 64) - 2049])
+def test_gdalwarp_lib_uint64_nodata_inexact_as_double(tmp_vsimem, val):
+
+    src_ds = gdal.GetDriverByName("MEM").Create("", 1, 1, 1, gdal.GDT_UInt64)
+    src_ds.SetGeoTransform([0, 1, 0, 0, 0, -1])
+
+    with pytest.raises(
+        Exception,
+        match=f"dstnodata={val} for band 1 is a valid UInt64 value but cannot be exactly represented as a double",
+    ):
+        gdal.Warp(tmp_vsimem / "out.tif", src_ds, dstNodata=val)
+
+    gdal.Unlink(tmp_vsimem / "out.tif")
+
+    src_ds.GetRasterBand(1).SetNoDataValue(val)
+    with gdaltest.error_raised(
+        gdal.CE_Warning,
+        match=f"Nodata value {val} cannot be exactly represented as double. Inaccurate results for pixels close to that value might happen",
+    ):
+        gdal.Warp(tmp_vsimem / "out.tif", src_ds)
+
+    with gdal.Open(tmp_vsimem / "out.tif") as ds:
+        assert ds.GetRasterBand(1).GetNoDataValue() == val

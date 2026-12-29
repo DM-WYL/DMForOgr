@@ -81,7 +81,8 @@ PCIDSK2Band::PCIDSK2Band(PCIDSKChannel *poChannelIn)
 
     if (poChannel->GetType() == CHN_BIT)
     {
-        PCIDSK2Band::SetMetadataItem("NBITS", "1", "IMAGE_STRUCTURE");
+        PCIDSK2Band::SetMetadataItem(GDALMD_NBITS, "1",
+                                     GDAL_MDD_IMAGE_STRUCTURE);
 
         if (!STARTS_WITH_CI(poChannel->GetDescription().c_str(),
                             "Contents Not Specified"))
@@ -175,18 +176,18 @@ char **PCIDSK2Band::GetCategoryNames()
         std::vector<std::string> aosMDKeys = poChannel->GetMetadataKeys();
         int nClassCount = 0;
         constexpr int nMaxClasses = 10000;
-        papszCategoryNames = reinterpret_cast<char **>(
-            CPLCalloc(nMaxClasses + 1, sizeof(char *)));
+        papszCategoryNames =
+            static_cast<char **>(CPLCalloc(nMaxClasses + 1, sizeof(char *)));
 
         for (size_t i = 0; i < aosMDKeys.size(); i++)
         {
             CPLString osKey = aosMDKeys[i];
 
             // is this a "Class_n_name" keyword?
-            if (!STARTS_WITH_CI(osKey, "Class_"))
+            if (!cpl::starts_with_ci(osKey, "Class_"))
                 continue;
 
-            if (!EQUAL(osKey.c_str() + osKey.size() - 5, "_name"))
+            if (!cpl::equals_ci(osKey.c_str() + osKey.size() - 5, "_name"))
                 continue;
 
             // Ignore unreasonable class values.
@@ -308,10 +309,10 @@ bool PCIDSK2Band::CheckForColorTable()
 
             // is this a "Class_n_name" keyword?
 
-            if (!STARTS_WITH_CI(osKey, "Class_"))
+            if (!cpl::starts_with_ci(osKey, "Class_"))
                 continue;
 
-            if (!EQUAL(osKey.c_str() + osKey.size() - 6, "_Color"))
+            if (!cpl::equals_ci(osKey.c_str() + osKey.size() - 6, "_Color"))
                 continue;
 
             // Ignore unreasonable class values.
@@ -323,7 +324,7 @@ bool PCIDSK2Band::CheckForColorTable()
             // Fetch and parse the RGB value "(RGB:red green blue)"
             CPLString osRGB = poChannel->GetMetadataValue(osKey);
 
-            if (!STARTS_WITH_CI(osRGB, "(RGB:"))
+            if (!cpl::starts_with_ci(osRGB, "(RGB:"))
                 continue;
 
             int nRed, nGreen, nBlue;
@@ -527,7 +528,7 @@ CPLErr PCIDSK2Band::IReadBlock(int iBlockX, int iBlockY, void *pData)
         // Do we need to upsample 1bit to 8bit?
         if (poChannel->GetType() == CHN_BIT)
         {
-            GByte *pabyData = reinterpret_cast<GByte *>(pData);
+            GByte *pabyData = static_cast<GByte *>(pData);
 
             for (int ii = nBlockXSize * nBlockYSize - 1; ii >= 0; ii--)
             {
@@ -695,6 +696,43 @@ char **PCIDSK2Band::GetMetadataDomainList()
 {
     return BuildMetadataDomainList(GDALPamRasterBand::GetMetadataDomainList(),
                                    TRUE, "", nullptr);
+}
+
+/************************************************************************/
+/*                           GetNoDataValue()                           */
+/************************************************************************/
+
+double PCIDSK2Band::GetNoDataValue(int *pbSuccess)
+{
+    const char *pszNoData = GetMetadataItem("NO_DATA_VALUE", "");
+    if (pszNoData != nullptr)
+    {
+        if (pbSuccess)
+            *pbSuccess = TRUE;
+        return CPLAtof(pszNoData);
+    }
+
+    PCIDSK2Dataset *poGDS = cpl::down_cast<PCIDSK2Dataset *>(poDS);
+    pszNoData = poGDS ? poGDS->GetMetadataItem("NO_DATA_VALUE", "") : nullptr;
+    if (pszNoData != nullptr)
+    {
+        if (pbSuccess)
+            *pbSuccess = TRUE;
+        return CPLAtof(pszNoData);
+    }
+
+    if (pbSuccess)
+        *pbSuccess = FALSE;
+    return 0.0;
+}
+
+/************************************************************************/
+/*                           SetNoDataValue()                           */
+/************************************************************************/
+
+CPLErr PCIDSK2Band::SetNoDataValue(double dfNoData)
+{
+    return SetMetadataItem("NO_DATA_VALUE", CPLSPrintf("%.17g", dfNoData), "");
 }
 
 /************************************************************************/
@@ -924,41 +962,41 @@ void PCIDSK2Dataset::ProcessRPC()
             dfLineScale);
 
         osValue.Printf("%.16g", dfLineOffset);
-        GDALPamDataset::SetMetadataItem("LINE_OFF", osValue, "RPC");
+        GDALPamDataset::SetMetadataItem("LINE_OFF", osValue, GDAL_MDD_RPC);
 
         osValue.Printf("%.16g", dfLineScale);
-        GDALPamDataset::SetMetadataItem("LINE_SCALE", osValue, "RPC");
+        GDALPamDataset::SetMetadataItem("LINE_SCALE", osValue, GDAL_MDD_RPC);
 
         osValue.Printf("%.16g", dfSampOffset);
-        GDALPamDataset::SetMetadataItem("SAMP_OFF", osValue, "RPC");
+        GDALPamDataset::SetMetadataItem("SAMP_OFF", osValue, GDAL_MDD_RPC);
 
         osValue.Printf("%.16g", dfSampScale);
-        GDALPamDataset::SetMetadataItem("SAMP_SCALE", osValue, "RPC");
+        GDALPamDataset::SetMetadataItem("SAMP_SCALE", osValue, GDAL_MDD_RPC);
 
         osValue.Printf("%.16g", dfLongOffset);
-        GDALPamDataset::SetMetadataItem("LONG_OFF", osValue, "RPC");
+        GDALPamDataset::SetMetadataItem("LONG_OFF", osValue, GDAL_MDD_RPC);
 
         osValue.Printf("%.16g", dfLongScale);
-        GDALPamDataset::SetMetadataItem("LONG_SCALE", osValue, "RPC");
+        GDALPamDataset::SetMetadataItem("LONG_SCALE", osValue, GDAL_MDD_RPC);
 
         osValue.Printf("%.16g", dfLatOffset);
-        GDALPamDataset::SetMetadataItem("LAT_OFF", osValue, "RPC");
+        GDALPamDataset::SetMetadataItem("LAT_OFF", osValue, GDAL_MDD_RPC);
 
         osValue.Printf("%.16g", dfLatScale);
-        GDALPamDataset::SetMetadataItem("LAT_SCALE", osValue, "RPC");
+        GDALPamDataset::SetMetadataItem("LAT_SCALE", osValue, GDAL_MDD_RPC);
 
         osValue.Printf("%.16g", dfHeightOffset);
-        GDALPamDataset::SetMetadataItem("HEIGHT_OFF", osValue, "RPC");
+        GDALPamDataset::SetMetadataItem("HEIGHT_OFF", osValue, GDAL_MDD_RPC);
 
         osValue.Printf("%.16g", dfHeightScale);
-        GDALPamDataset::SetMetadataItem("HEIGHT_SCALE", osValue, "RPC");
+        GDALPamDataset::SetMetadataItem("HEIGHT_SCALE", osValue, GDAL_MDD_RPC);
 
         if (poRPCSeg->GetXNumerator().size() != 20 ||
             poRPCSeg->GetXDenominator().size() != 20 ||
             poRPCSeg->GetYNumerator().size() != 20 ||
             poRPCSeg->GetYDenominator().size() != 20)
         {
-            GDALPamDataset::SetMetadata(nullptr, "RPC");
+            GDALPamDataset::SetMetadata(nullptr, GDAL_MDD_RPC);
             CPLError(CE_Failure, CPLE_AppDefined,
                      "Did not get 20 values in the RPC coefficients lists.");
             return;
@@ -971,7 +1009,8 @@ void PCIDSK2Dataset::ProcessRPC()
             osValue.Printf("%.16g ", adfCoef[i]);
             osCoefList += osValue;
         }
-        GDALPamDataset::SetMetadataItem("LINE_NUM_COEFF", osCoefList, "RPC");
+        GDALPamDataset::SetMetadataItem("LINE_NUM_COEFF", osCoefList,
+                                        GDAL_MDD_RPC);
 
         adfCoef = poRPCSeg->GetYDenominator();
         osCoefList = "";
@@ -980,7 +1019,8 @@ void PCIDSK2Dataset::ProcessRPC()
             osValue.Printf("%.16g ", adfCoef[i]);
             osCoefList += osValue;
         }
-        GDALPamDataset::SetMetadataItem("LINE_DEN_COEFF", osCoefList, "RPC");
+        GDALPamDataset::SetMetadataItem("LINE_DEN_COEFF", osCoefList,
+                                        GDAL_MDD_RPC);
 
         adfCoef = poRPCSeg->GetXNumerator();
         osCoefList = "";
@@ -989,7 +1029,8 @@ void PCIDSK2Dataset::ProcessRPC()
             osValue.Printf("%.16g ", adfCoef[i]);
             osCoefList += osValue;
         }
-        GDALPamDataset::SetMetadataItem("SAMP_NUM_COEFF", osCoefList, "RPC");
+        GDALPamDataset::SetMetadataItem("SAMP_NUM_COEFF", osCoefList,
+                                        GDAL_MDD_RPC);
 
         adfCoef = poRPCSeg->GetXDenominator();
         osCoefList = "";
@@ -998,11 +1039,12 @@ void PCIDSK2Dataset::ProcessRPC()
             osValue.Printf("%.16g ", adfCoef[i]);
             osCoefList += osValue;
         }
-        GDALPamDataset::SetMetadataItem("SAMP_DEN_COEFF", osCoefList, "RPC");
+        GDALPamDataset::SetMetadataItem("SAMP_DEN_COEFF", osCoefList,
+                                        GDAL_MDD_RPC);
     }
     catch (const PCIDSKException &ex)
     {
-        GDALPamDataset::SetMetadata(nullptr, "RPC");
+        GDALPamDataset::SetMetadata(nullptr, GDAL_MDD_RPC);
         CPLError(CE_Failure, CPLE_AppDefined, "%s", ex.what());
     }
 }
@@ -1394,7 +1436,7 @@ CPLErr PCIDSK2Dataset::SetSpatialRef(const OGRSpatialReference *poSRS)
 
 const OGRSpatialReference *PCIDSK2Dataset::GetSpatialRef() const
 {
-    return GetSpatialRef(false);
+    return GetSpatialRef(nBands != 0);
 }
 
 const OGRSpatialReference *PCIDSK2Dataset::GetSpatialRefRasterOnly() const
@@ -1491,7 +1533,7 @@ CPLErr PCIDSK2Dataset::IBuildOverviews(
 
 {
     PCIDSK2Band *poBand =
-        reinterpret_cast<PCIDSK2Band *>(GetRasterBand(panBandList[0]));
+        cpl::down_cast<PCIDSK2Band *>(GetRasterBand(panBandList[0]));
 
     /* -------------------------------------------------------------------- */
     /*      If RRD overviews requested, then invoke generic handling.       */
@@ -1600,8 +1642,8 @@ CPLErr PCIDSK2Dataset::IBuildOverviews(
     for (int iBand = 0; iBand < nListBands; iBand++)
     {
         poBand =
-            reinterpret_cast<PCIDSK2Band *>(GetRasterBand(panBandList[iBand]));
-        reinterpret_cast<PCIDSK2Band *>(poBand)->RefreshOverviewList();
+            cpl::down_cast<PCIDSK2Band *>(GetRasterBand(panBandList[iBand]));
+        cpl::down_cast<PCIDSK2Band *>(poBand)->RefreshOverviewList();
     }
 
     /* -------------------------------------------------------------------- */
@@ -1610,15 +1652,15 @@ CPLErr PCIDSK2Dataset::IBuildOverviews(
     CPLErr eErr = CE_None;
     std::vector<int> anRegenLevels;
 
-    GDALRasterBand **papoOverviewBands = reinterpret_cast<GDALRasterBand **>(
-        CPLCalloc(sizeof(void *), nOverviews));
+    GDALRasterBand **papoOverviewBands =
+        static_cast<GDALRasterBand **>(CPLCalloc(sizeof(void *), nOverviews));
 
     for (int iBand = 0; iBand < nListBands && eErr == CE_None; iBand++)
     {
         nNewOverviews = 0;
 
         poBand =
-            reinterpret_cast<PCIDSK2Band *>(GetRasterBand(panBandList[iBand]));
+            cpl::down_cast<PCIDSK2Band *>(GetRasterBand(panBandList[iBand]));
 
         for (int i = 0; i < nOverviews && poBand != nullptr; i++)
         {
@@ -1825,11 +1867,12 @@ GDALDataset *PCIDSK2Dataset::LLOpen(const char *pszFilename,
         /*      this is tiled or what the on disk interleaving is. */
         /* --------------------------------------------------------------------
          */
-        if (EQUAL(poFile->GetInterleaving().c_str(), "PIXEL"))
-            poDS->SetMetadataItem("IMAGE_STRUCTURE", "PIXEL",
-                                  "IMAGE_STRUCTURE");
-        else if (EQUAL(poFile->GetInterleaving().c_str(), "BAND"))
-            poDS->SetMetadataItem("IMAGE_STRUCTURE", "BAND", "IMAGE_STRUCTURE");
+        if (cpl::equals_ci(poFile->GetInterleaving(), "PIXEL"))
+            poDS->SetMetadataItem(GDAL_MDD_IMAGE_STRUCTURE, "PIXEL",
+                                  GDAL_MDD_IMAGE_STRUCTURE);
+        else if (cpl::equals_ci(poFile->GetInterleaving(), "BAND"))
+            poDS->SetMetadataItem(GDAL_MDD_IMAGE_STRUCTURE, "BAND",
+                                  GDAL_MDD_IMAGE_STRUCTURE);
 
         /* --------------------------------------------------------------------
          */
@@ -1997,10 +2040,10 @@ GDALDataset *PCIDSK2Dataset::Create(const char *pszFilename, int nXSize,
         if (pszValue != nullptr)
             osOptions += pszValue;
 
-        pszValue = CSLFetchNameValue(papszParamList, "COMPRESSION");
+        pszValue = CSLFetchNameValue(papszParamList, GDALMD_COMPRESSION);
         if (pszValue != nullptr)
         {
-            osOptions += " ";
+            osOptions += ' ';
             osOptions += pszValue;
         }
 
@@ -2069,7 +2112,7 @@ GDALDataset *PCIDSK2Dataset::Create(const char *pszFilename, int nXSize,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int PCIDSK2Dataset::TestCapability(const char *pszCap) const
+bool PCIDSK2Dataset::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, ODsCCreateLayer))

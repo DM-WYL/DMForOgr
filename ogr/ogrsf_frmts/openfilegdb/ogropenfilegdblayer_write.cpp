@@ -432,7 +432,7 @@ bool OGROpenFileGDBLayer::Create(const OGRGeomFieldDefn *poSrcGeomFieldDefn)
     const char *pszFeatureDataset =
         m_aosCreationOptions.FetchNameValue("FEATURE_DATASET");
     std::string osFeatureDatasetDef;
-    std::unique_ptr<OGRSpatialReference> poFeatureDatasetSRS;
+    OGRSpatialReferenceRefCountedPtr poFeatureDatasetSRS;
     if (pszFeatureDataset)
     {
         {
@@ -487,7 +487,7 @@ bool OGROpenFileGDBLayer::Create(const OGRGeomFieldDefn *poSrcGeomFieldDefn)
                 CPLSearchXMLNode(psParentTree, "=DEFeatureDataset");
             if (psParentInfo != nullptr)
             {
-                poFeatureDatasetSRS.reset(m_poDS->BuildSRS(psParentInfo));
+                poFeatureDatasetSRS = m_poDS->BuildSRS(psParentInfo);
             }
             CPLDestroyXMLNode(psParentTree);
         }
@@ -601,15 +601,13 @@ bool OGROpenFileGDBLayer::Create(const OGRGeomFieldDefn *poSrcGeomFieldDefn)
                 return false;
             }
 
-            auto poSRSClone = poSRS->Clone();
-            poGeomFieldDefn->SetSpatialRef(poSRSClone);
-            poSRSClone->Release();
+            auto poSRSClone =
+                OGRSpatialReferenceRefCountedPtr::makeClone(poSRS);
+            poGeomFieldDefn->SetSpatialRef(poSRSClone.get());
         }
         else if (poFeatureDatasetSRS)
         {
-            auto poSRSClone = poFeatureDatasetSRS->Clone();
-            poGeomFieldDefn->SetSpatialRef(poSRSClone);
-            poSRSClone->Release();
+            poGeomFieldDefn->SetSpatialRef(poFeatureDatasetSRS.get());
         }
 
         std::string osWKT;
@@ -1184,7 +1182,7 @@ OGRErr OGROpenFileGDBLayer::CreateField(const OGRFieldDefn *poFieldIn,
     {
         CPLError(CE_Warning, CPLE_AppDefined,
                  "Field %s of type Date will be written as a DateTime. "
-                 "To get DateTime, use layer creation option "
+                 "To get Date, use layer creation option "
                  "TARGET_ARCGIS_VERSION=ARCGIS_PRO_3_2_OR_LATER",
                  poField->GetNameRef());
     }
@@ -1784,16 +1782,9 @@ OGRErr OGROpenFileGDBLayer::AlterGeomFieldDefn(
                 return OGRERR_FAILURE;
             }
 
-            if (poNewSRS)
-            {
-                auto poNewSRSClone = poNewSRS->Clone();
-                oField.SetSpatialRef(poNewSRSClone);
-                poNewSRSClone->Release();
-            }
-            else
-            {
-                oField.SetSpatialRef(nullptr);
-            }
+            auto poNewSRSClone =
+                OGRSpatialReferenceRefCountedPtr::makeClone(poNewSRS);
+            oField.SetSpatialRef(poNewSRSClone.get());
         }
     }
 
@@ -2327,8 +2318,8 @@ bool OGROpenFileGDBLayer::PrepareFileGDBFeature(OGRFeature *poFeature,
                         m_bWarnedDateNotConvertibleUTC = true;
                         CPLError(
                             CE_Warning, CPLE_AppDefined,
-                            "Attempt at writing a datetime with a unknown time "
-                            "zone "
+                            "Attempt at writing a datetime with an unknown "
+                            "time zone "
                             "or local time in a layer that expects dates "
                             "to be convertible to UTC. It will be written as "
                             "if it was expressed in UTC.");
@@ -2965,17 +2956,19 @@ bool OGROpenFileGDBLayer::BeginEmulatedTransaction()
     const std::string osThisDirname = CPLGetPathSafe(m_osGDBFilename.c_str());
     const std::string osThisBasename =
         CPLGetBasenameSafe(m_osGDBFilename.c_str());
-    char **papszFiles = VSIReadDir(osThisDirname.c_str());
-    for (char **papszIter = papszFiles;
-         papszIter != nullptr && *papszIter != nullptr; ++papszIter)
+    const CPLStringList aosFiles(VSIReadDir(osThisDirname.c_str()));
+    for (const char *pszFilename : aosFiles)
     {
-        const std::string osBasename = CPLGetBasenameSafe(*papszIter);
-        if (osBasename == osThisBasename)
+        const std::string osBasename = CPLGetBasenameSafe(pszFilename);
+        if (osBasename == osThisBasename ||
+            (osBasename.size() > osThisBasename.size() &&
+             cpl::starts_with(osBasename, osThisBasename) &&
+             osBasename[osThisBasename.size()] == '.'))
         {
             const std::string osDestFilename = CPLFormFilenameSafe(
-                m_poDS->GetBackupDirName().c_str(), *papszIter, nullptr);
-            const std::string osSourceFilename =
-                CPLFormFilenameSafe(osThisDirname.c_str(), *papszIter, nullptr);
+                m_poDS->GetBackupDirName().c_str(), pszFilename, nullptr);
+            const std::string osSourceFilename = CPLFormFilenameSafe(
+                osThisDirname.c_str(), pszFilename, nullptr);
             if (CPLCopyFile(osDestFilename.c_str(), osSourceFilename.c_str()) !=
                 0)
             {
@@ -2983,7 +2976,6 @@ bool OGROpenFileGDBLayer::BeginEmulatedTransaction()
             }
         }
     }
-    CSLDestroy(papszFiles);
 
     m_bHasCreatedBackupForTransaction = true;
 
@@ -3013,7 +3005,10 @@ bool OGROpenFileGDBLayer::RollbackEmulatedTransaction()
     if (!m_bHasCreatedBackupForTransaction)
         return true;
 
-    SyncToDisk();
+    bool bRet = true;
+
+    if (SyncToDisk() != OGRERR_NONE)
+        bRet = false;
 
     // Restore feature definition
     if (m_poFeatureDefnBackup != nullptr &&
@@ -3036,44 +3031,49 @@ bool OGROpenFileGDBLayer::RollbackEmulatedTransaction()
 
     Close();
 
-    bool bRet = true;
-
     const std::string osThisDirname = CPLGetPathSafe(m_osGDBFilename.c_str());
     const std::string osThisBasename =
         CPLGetBasenameSafe(m_osGDBFilename.c_str());
 
     // Delete files in working directory that match our basename
     {
-        char **papszFiles = VSIReadDir(osThisDirname.c_str());
-        for (char **papszIter = papszFiles;
-             papszIter != nullptr && *papszIter != nullptr; ++papszIter)
+        const CPLStringList aosFiles(VSIReadDir(osThisDirname.c_str()));
+        for (const char *pszFilename : aosFiles)
         {
-            const std::string osBasename = CPLGetBasenameSafe(*papszIter);
-            if (osBasename == osThisBasename)
+            const std::string osBasename = CPLGetBasenameSafe(pszFilename);
+            if (osBasename == osThisBasename ||
+                (osBasename.size() > osThisBasename.size() &&
+                 cpl::starts_with(osBasename, osThisBasename) &&
+                 osBasename[osThisBasename.size()] == '.'))
             {
                 const std::string osDestFilename = CPLFormFilenameSafe(
-                    osThisDirname.c_str(), *papszIter, nullptr);
-                VSIUnlink(osDestFilename.c_str());
+                    osThisDirname.c_str(), pszFilename, nullptr);
+                if (VSIUnlinkOrEmit(osDestFilename.c_str(), CE_Failure) != 0)
+                {
+                    bRet = false;
+                }
             }
         }
-        CSLDestroy(papszFiles);
     }
 
     // Restore backup files
     bool bBackupFound = false;
     {
-        char **papszFiles = VSIReadDir(m_poDS->GetBackupDirName().c_str());
-        for (char **papszIter = papszFiles;
-             papszIter != nullptr && *papszIter != nullptr; ++papszIter)
+        const CPLStringList aosFiles(
+            VSIReadDir(m_poDS->GetBackupDirName().c_str()));
+        for (const char *pszFilename : aosFiles)
         {
-            const std::string osBasename = CPLGetBasenameSafe(*papszIter);
-            if (osBasename == osThisBasename)
+            const std::string osBasename = CPLGetBasenameSafe(pszFilename);
+            if (osBasename == osThisBasename ||
+                (osBasename.size() > osThisBasename.size() &&
+                 cpl::starts_with(osBasename, osThisBasename) &&
+                 osBasename[osThisBasename.size()] == '.'))
             {
                 bBackupFound = true;
                 const std::string osDestFilename = CPLFormFilenameSafe(
-                    osThisDirname.c_str(), *papszIter, nullptr);
+                    osThisDirname.c_str(), pszFilename, nullptr);
                 const std::string osSourceFilename = CPLFormFilenameSafe(
-                    m_poDS->GetBackupDirName().c_str(), *papszIter, nullptr);
+                    m_poDS->GetBackupDirName().c_str(), pszFilename, nullptr);
                 if (CPLCopyFile(osDestFilename.c_str(),
                                 osSourceFilename.c_str()) != 0)
                 {
@@ -3081,7 +3081,6 @@ bool OGROpenFileGDBLayer::RollbackEmulatedTransaction()
                 }
             }
         }
-        CSLDestroy(papszFiles);
     }
 
     if (bBackupFound)

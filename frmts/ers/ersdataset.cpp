@@ -230,7 +230,7 @@ char **ERSDataset::GetMetadataDomainList()
 const char *ERSDataset::GetMetadataItem(const char *pszName,
                                         const char *pszDomain)
 {
-    if (pszDomain != nullptr && EQUAL(pszDomain, "ERS") && pszName != nullptr)
+    if (pszDomain != nullptr && EQUAL(pszDomain, "ERS"))
     {
         if (EQUAL(pszName, "PROJ"))
             return osProj.size() ? osProj.c_str() : nullptr;
@@ -791,7 +791,7 @@ int ERSDataset::Identify(GDALOpenInfo *poOpenInfo)
     CPLString osHeader(reinterpret_cast<const char *>(poOpenInfo->pabyHeader),
                        poOpenInfo->nHeaderBytes);
 
-    if (osHeader.ifind("Algorithm Begin") != std::string::npos)
+    if (cpl::contains_ci(osHeader, "Algorithm Begin"))
     {
         CPLError(CE_Failure, CPLE_OpenFailed,
                  "%s appears to be an algorithm ERS file, which is not "
@@ -800,7 +800,7 @@ int ERSDataset::Identify(GDALOpenInfo *poOpenInfo)
         return FALSE;
     }
 
-    if (osHeader.ifind("DatasetHeader ") != std::string::npos)
+    if (cpl::contains_ci(osHeader, "DatasetHeader "))
         return TRUE;
 
     return FALSE;
@@ -949,21 +949,21 @@ GDALDataset *ERSDataset::Open(GDALOpenInfo *poOpenInfo)
     CPLString osCellType =
         poHeader->Find("RasterInfo.CellType", "Unsigned8BitInteger");
     GDALDataType eType;
-    if (EQUAL(osCellType, "Unsigned8BitInteger"))
+    if (cpl::equals_ci(osCellType, "Unsigned8BitInteger"))
         eType = GDT_UInt8;
-    else if (EQUAL(osCellType, "Signed8BitInteger"))
+    else if (cpl::equals_ci(osCellType, "Signed8BitInteger"))
         eType = GDT_Int8;
-    else if (EQUAL(osCellType, "Unsigned16BitInteger"))
+    else if (cpl::equals_ci(osCellType, "Unsigned16BitInteger"))
         eType = GDT_UInt16;
-    else if (EQUAL(osCellType, "Signed16BitInteger"))
+    else if (cpl::equals_ci(osCellType, "Signed16BitInteger"))
         eType = GDT_Int16;
-    else if (EQUAL(osCellType, "Unsigned32BitInteger"))
+    else if (cpl::equals_ci(osCellType, "Unsigned32BitInteger"))
         eType = GDT_UInt32;
-    else if (EQUAL(osCellType, "Signed32BitInteger"))
+    else if (cpl::equals_ci(osCellType, "Signed32BitInteger"))
         eType = GDT_Int32;
-    else if (EQUAL(osCellType, "IEEE4ByteReal"))
+    else if (cpl::equals_ci(osCellType, "IEEE4ByteReal"))
         eType = GDT_Float32;
-    else if (EQUAL(osCellType, "IEEE8ByteReal"))
+    else if (cpl::equals_ci(osCellType, "IEEE8ByteReal"))
         eType = GDT_Float64;
     else
     {
@@ -1007,8 +1007,9 @@ GDALDataset *ERSDataset::Open(GDALOpenInfo *poOpenInfo)
     if (EQUAL(poHeader->Find("DataSetType", ""), "Translated"))
     {
         nRecLevel++;
-        poDS->poDepFile = GDALDataset::FromHandle(
-            GDALOpen(osDataFilePath, poOpenInfo->eAccess));
+        poDS->poDepFile = GDALDataset::FromHandle(GDALDataset::Open(
+            osDataFilePath,
+            poOpenInfo->eAccess | GDAL_OF_RASTER | GDAL_OF_VERBOSE_ERROR));
         nRecLevel--;
 
         if (poDS->poDepFile != nullptr &&
@@ -1147,24 +1148,38 @@ GDALDataset *ERSDataset::Open(GDALOpenInfo *poOpenInfo)
     /* -------------------------------------------------------------------- */
     /*      Look for the geotransform.                                      */
     /* -------------------------------------------------------------------- */
-    if (poHeader->Find("RasterInfo.RegistrationCoord.Eastings", nullptr))
+    if (const char *pszEastings =
+            poHeader->Find("RasterInfo.RegistrationCoord.Eastings", nullptr))
     {
-        poDS->bGotTransform = TRUE;
-        poDS->m_gt.xorig = CPLAtof(
-            poHeader->Find("RasterInfo.RegistrationCoord.Eastings", ""));
+        poDS->bGotTransform = true;
+        poDS->m_gt.xorig = CPLAtof(pszEastings);
         poDS->m_gt.xscale =
             CPLAtof(poHeader->Find("RasterInfo.CellInfo.Xdimension", "1.0"));
         poDS->m_gt.xrot = 0.0;
         poDS->m_gt.yorig = CPLAtof(
             poHeader->Find("RasterInfo.RegistrationCoord.Northings", ""));
-        poDS->m_gt.yrot = 0.0;
         poDS->m_gt.yscale =
             -CPLAtof(poHeader->Find("RasterInfo.CellInfo.Ydimension", "1.0"));
+        poDS->m_gt.yrot = 0.0;
+    }
+    else if (const char *pszMetersX = poHeader->Find(
+                 "RasterInfo.RegistrationCoord.MetersX", nullptr))
+    {
+        poDS->bGotTransform = true;
+        poDS->m_gt.xorig = CPLAtof(pszMetersX);
+        poDS->m_gt.xscale =
+            CPLAtof(poHeader->Find("RasterInfo.CellInfo.Xdimension", "1.0"));
+        poDS->m_gt.xrot = 0.0;
+        poDS->m_gt.yorig =
+            CPLAtof(poHeader->Find("RasterInfo.RegistrationCoord.MetersY", ""));
+        poDS->m_gt.yscale =
+            -CPLAtof(poHeader->Find("RasterInfo.CellInfo.Ydimension", "1.0"));
+        poDS->m_gt.yrot = 0.0;
     }
     else if (poHeader->Find("RasterInfo.RegistrationCoord.Latitude", nullptr) &&
              poHeader->Find("RasterInfo.CellInfo.Xdimension", nullptr))
     {
-        poDS->bGotTransform = TRUE;
+        poDS->bGotTransform = true;
         poDS->m_gt.xorig = ERSDMS2Dec(
             poHeader->Find("RasterInfo.RegistrationCoord.Longitude", ""));
         poDS->m_gt.xscale =
@@ -1334,15 +1349,47 @@ GDALDataset *ERSDataset::Create(const char *pszFilename, int nXSize, int nYSize,
         return nullptr;
     }
 
-    if (eType != GDT_UInt8 && eType != GDT_Int8 && eType != GDT_Int16 &&
-        eType != GDT_UInt16 && eType != GDT_Int32 && eType != GDT_UInt32 &&
-        eType != GDT_Float32 && eType != GDT_Float64)
+    const char *pszCellType = "Unsigned8BitInteger";
+    switch (eType)
     {
-        CPLError(
-            CE_Failure, CPLE_AppDefined,
-            "The ERS driver does not supporting creating files of types %s.",
-            GDALGetDataTypeName(eType));
-        return nullptr;
+        case GDT_UInt8:
+            break;
+        case GDT_Int8:
+            pszCellType = "Signed8BitInteger";
+            break;
+        case GDT_Int16:
+            pszCellType = "Signed16BitInteger";
+            break;
+        case GDT_UInt16:
+            pszCellType = "Unsigned16BitInteger";
+            break;
+        case GDT_Int32:
+            pszCellType = "Signed32BitInteger";
+            break;
+        case GDT_UInt32:
+            pszCellType = "Unsigned32BitInteger";
+            break;
+        case GDT_Float32:
+            pszCellType = "IEEE4ByteReal";
+            break;
+        case GDT_Float64:
+            pszCellType = "IEEE8ByteReal";
+            break;
+        case GDT_UInt64:
+        case GDT_Int64:
+        case GDT_Float16:
+        case GDT_CInt16:
+        case GDT_CInt32:
+        case GDT_CFloat16:
+        case GDT_CFloat32:
+        case GDT_CFloat64:
+        case GDT_Unknown:
+        case GDT_TypeCount:
+            CPLError(CE_Failure, CPLE_AppDefined,
+                     "The ERS driver does not supporting creating files of "
+                     "types %s.",
+                     GDALGetDataTypeName(eType));
+            return nullptr;
     }
 
     /* -------------------------------------------------------------------- */
@@ -1351,7 +1398,7 @@ GDALDataset *ERSDataset::Create(const char *pszFilename, int nXSize, int nYSize,
     /* -------------------------------------------------------------------- */
     CPLString osBinFile, osErsFile;
 
-    if (EQUAL(CPLGetExtensionSafe(pszFilename).c_str(), "ers"))
+    if (cpl::equals_ci(CPLGetExtensionSafe(pszFilename), "ers"))
     {
         osErsFile = pszFilename;
         osBinFile = osErsFile.substr(0, osErsFile.length() - 4);
@@ -1360,33 +1407,6 @@ GDALDataset *ERSDataset::Create(const char *pszFilename, int nXSize, int nYSize,
     {
         osBinFile = pszFilename;
         osErsFile = osBinFile + ".ers";
-    }
-
-    /* -------------------------------------------------------------------- */
-    /*      Work out some values we will write.                             */
-    /* -------------------------------------------------------------------- */
-    const char *pszCellType = "Unsigned8BitInteger";
-    CPL_IGNORE_RET_VAL(pszCellType);  // Make CSA happy
-
-    if (eType == GDT_UInt8)
-        pszCellType = "Unsigned8BitInteger";
-    else if (eType == GDT_Int8)
-        pszCellType = "Signed8BitInteger";
-    else if (eType == GDT_Int16)
-        pszCellType = "Signed16BitInteger";
-    else if (eType == GDT_UInt16)
-        pszCellType = "Unsigned16BitInteger";
-    else if (eType == GDT_Int32)
-        pszCellType = "Signed32BitInteger";
-    else if (eType == GDT_UInt32)
-        pszCellType = "Unsigned32BitInteger";
-    else if (eType == GDT_Float32)
-        pszCellType = "IEEE4ByteReal";
-    else if (eType == GDT_Float64)
-        pszCellType = "IEEE8ByteReal";
-    else
-    {
-        CPLAssert(false);
     }
 
     /* -------------------------------------------------------------------- */

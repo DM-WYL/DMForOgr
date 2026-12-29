@@ -34,10 +34,6 @@ pytestmark = pytest.mark.require_driver("HTTP")
 
 
 ###############################################################################
-@pytest.fixture(autouse=True, scope="module")
-def module_disable_exceptions():
-    with gdaltest.disable_exceptions():
-        yield
 
 
 @pytest.fixture(autouse=True)
@@ -67,17 +63,10 @@ def test_http_1():
     # Regularly fails on Travis graviton2 configuration
     gdaltest.skip_on_travis()
 
-    url = "http://gdal.org/gdalicon.png"
+    url = "https://gdal.org/en/stable/gdalicon.png"
     tst = gdaltest.GDALTest("PNG", url, 1, 7617, filename_absolute=1)
-    try:
-        tst.testOpen()
-    except Exception:
-        skip_if_unreachable(url)
-        if gdaltest.is_travis_branch(
-            "build-windows-conda"
-        ) or gdaltest.is_travis_branch("build-windows-minimum"):
-            pytest.xfail("randomly fail on that configuration for unknown reason")
-        pytest.fail()
+
+    tst.testOpen()
 
 
 ###############################################################################
@@ -89,11 +78,7 @@ def test_http_2():
     url = "https://raw.githubusercontent.com/OSGeo/gdal/release/3.1/autotest/gcore/data/byte.tif"
     tst = gdaltest.GDALTest("GTiff", "/vsicurl/" + url, 1, 4672, filename_absolute=1)
 
-    try:
-        tst.testOpen()
-    except Exception:
-        skip_if_unreachable(url)
-        pytest.fail()
+    tst.testOpen()
 
 
 ###############################################################################
@@ -103,10 +88,7 @@ def test_http_2():
 @pytest.mark.network
 def test_http_3():
     url = "http://download.osgeo.org/gdal/data/ehdr/elggll.bil"
-    ds = gdal.Open("/vsicurl/" + url)
-    if ds is None:
-        skip_if_unreachable(url)
-        pytest.fail()
+    assert gdal.Open("/vsicurl/" + url)
 
 
 ###############################################################################
@@ -141,22 +123,19 @@ def test_http_4():
 @pytest.mark.network
 def test_http_6():
     url = "https://raw.githubusercontent.com/OSGeo/gdal/release/3.1/autotest/ogr/data/poly.dbf"
-    ds = ogr.Open(url)
-    if ds is None:
-        skip_if_unreachable(url, try_read=True)
-        pytest.fail()
-    ds = None
+    assert ogr.Open(url)
 
 
 ###############################################################################
 
 
 @pytest.mark.network
+@gdaltest.disable_exceptions()
 def test_http_ssl_verifystatus():
     with gdaltest.config_option("GDAL_HTTP_SSL_VERIFYSTATUS", "YES"):
         with gdal.quiet_errors():
             # For now this URL doesn't support OCSP stapling...
-            gdal.OpenEx("https://google.com", allowed_drivers=["HTTP"])
+            gdal.Open("https://google.com", allowed_drivers=["HTTP"])
     last_err = gdal.GetLastErrorMsg()
     if "timed out" in last_err:
         pytest.skip(last_err)
@@ -200,19 +179,20 @@ def test_http_use_capi_store_sub():
     with gdaltest.disable_exceptions(), gdaltest.config_option(
         "GDAL_HTTP_USE_CAPI_STORE", "YES"
     ):
-        gdal.OpenEx("https://google.com", allowed_drivers=["HTTP"])
+        gdal.Open("https://google.com", allowed_drivers=["HTTP"])
 
 
 ###############################################################################
 
 
 @pytest.mark.network
+@gdaltest.disable_exceptions()
 def test_http_keep_alive():
 
     # Rather dummy test. Just trigger the code path
 
     with gdaltest.config_option("GDAL_HTTP_TCP_KEEPALIVE", "YES"):
-        gdal.OpenEx("https://google.com", allowed_drivers=["HTTP"])
+        gdal.Open("https://google.com", allowed_drivers=["HTTP"])
 
     with gdaltest.config_options(
         {
@@ -221,7 +201,7 @@ def test_http_keep_alive():
             "GDAL_HTTP_TCP_KEEPIDLE": "1",
         }
     ):
-        gdal.OpenEx("https://google.com", allowed_drivers=["HTTP"])
+        gdal.Open("https://google.com", allowed_drivers=["HTTP"])
 
 
 ###############################################################################

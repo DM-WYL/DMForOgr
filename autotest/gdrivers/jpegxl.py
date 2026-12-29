@@ -720,7 +720,7 @@ def test_jpegxl_apply_orientation(orientation):
     if open_options is None or "APPLY_ORIENTATION" not in open_options:
         pytest.skip()
 
-    ds = gdal.OpenEx(
+    ds = gdal.Open(
         "data/jpegxl/exif_orientation/F%d.jxl" % orientation,
         open_options=["APPLY_ORIENTATION=YES"],
     )
@@ -754,6 +754,30 @@ def test_jpegxl_alpha_distance_zero(tmp_vsimem):
     ds = gdal.Open(filename)
     assert ds.GetRasterBand(1).Checksum() != src_ds.GetRasterBand(1).Checksum()
     assert ds.GetRasterBand(4).Checksum() == src_ds.GetRasterBand(4).Checksum()
+
+
+###############################################################################
+# Test that a fully opaque alpha band is not stripped out by libjxl >= 0.13
+# encoder
+
+
+def test_jpegxl_does_not_strip_opaque_alpha(tmp_vsimem):
+    drv = gdal.GetDriverByName("JPEGXL")
+
+    xsize, ysize = 32, 32
+    white = b"\xff" * (xsize * ysize)
+    src_ds = gdal.GetDriverByName("MEM").Create("", xsize, ysize, 4)
+    for i, ci in enumerate(
+        [gdal.GCI_RedBand, gdal.GCI_GreenBand, gdal.GCI_BlueBand, gdal.GCI_AlphaBand]
+    ):
+        src_ds.GetRasterBand(i + 1).SetColorInterpretation(ci)
+        src_ds.GetRasterBand(i + 1).WriteRaster(0, 0, xsize, ysize, white)
+
+    filename = tmp_vsimem / "test_jpegxl_lossy_opaque_alpha.jxl"
+    drv.CreateCopy(filename, src_ds, options=["LOSSLESS=NO"])
+
+    ds = gdal.Open(filename)
+    assert ds.RasterCount == 4
 
 
 ###############################################################################

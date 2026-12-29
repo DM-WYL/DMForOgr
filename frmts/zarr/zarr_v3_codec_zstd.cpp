@@ -20,7 +20,8 @@
 /*                          ZarrV3CodecZstd()                           */
 /************************************************************************/
 
-ZarrV3CodecZstd::ZarrV3CodecZstd() : ZarrV3CodecAbstractCompressor(NAME)
+ZarrV3CodecZstd::ZarrV3CodecZstd(const char *name)
+    : ZarrV3CodecAbstractCompressor(name)
 {
 }
 
@@ -42,7 +43,7 @@ ZarrV3CodecZstd::ZarrV3CodecZstd() : ZarrV3CodecAbstractCompressor(NAME)
 /************************************************************************/
 
 bool ZarrV3CodecZstd::InitFromConfiguration(
-    const CPLJSONObject &configuration,
+    const std::string & /* osArrayName */, const CPLJSONObject &configuration,
     const ZarrArrayMetadata &oInputArrayMetadata,
     ZarrArrayMetadata &oOutputArrayMetadata, bool /* bEmitWarnings */)
 {
@@ -64,24 +65,8 @@ bool ZarrV3CodecZstd::InitFromConfiguration(
 
     if (configuration.IsValid())
     {
-        if (configuration.GetType() != CPLJSONObject::Type::Object)
-        {
-            CPLError(CE_Failure, CPLE_AppDefined,
-                     "Codec zstd: configuration is not an object");
+        if (!CheckConfigurationIsValid(configuration, {"level", "checksum"}))
             return false;
-        }
-
-        for (const auto &oChild : configuration.GetChildren())
-        {
-            if (oChild.GetName() != "level" && oChild.GetName() != "checksum")
-            {
-                CPLError(
-                    CE_Failure, CPLE_AppDefined,
-                    "Codec zstd: configuration contains a unhandled member: %s",
-                    oChild.GetName().c_str());
-                return false;
-            }
-        }
 
         const auto oLevel = configuration.GetObj("level");
         if (oLevel.IsValid())
@@ -129,8 +114,8 @@ std::unique_ptr<ZarrV3Codec> ZarrV3CodecZstd::Clone() const
 {
     auto psClone = std::make_unique<ZarrV3CodecZstd>();
     ZarrArrayMetadata oOutputArrayMetadata;
-    psClone->InitFromConfiguration(m_oConfiguration, m_oInputArrayMetadata,
-                                   oOutputArrayMetadata,
+    psClone->InitFromConfiguration(std::string(), m_oConfiguration,
+                                   m_oInputArrayMetadata, oOutputArrayMetadata,
                                    /* bEmitWarnings = */ false);
     return psClone;
 }

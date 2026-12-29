@@ -409,6 +409,29 @@ static int TestDataset(GDALDriver **ppoDriver)
                "not advertise ODsCCreateLayer!\n");
         bRet = false;
     }
+    else if (!bReadOnly &&
+             poDriver->GetMetadataItem(
+                 GDAL_DCAP_MULTIPLE_VECTOR_LAYERS_IN_DIRECTORY) &&
+             poDriver->GetMetadataItem(GDAL_DCAP_CREATE_LAYER) &&
+             !poDS->TestCapability(ODsCCreateLayer))
+    {
+        printf("FAILURE: Driver advertises GDAL_DCAP_CREATE_LAYER and "
+               "GDAL_DCAP_MULTIPLE_VECTOR_LAYERS_IN_DIRECTORY capability but "
+               "dataset does "
+               "not advertise ODsCCreateLayer!\n");
+        bRet = false;
+    }
+
+    if (poDriver->GetMetadataItem(GDAL_DCAP_MULTIPLE_VECTOR_LAYERS) &&
+        poDriver->GetMetadataItem(
+            GDAL_DCAP_MULTIPLE_VECTOR_LAYERS_IN_DIRECTORY))
+    {
+        printf("FAILURE: Driver advertises both and "
+               "GDAL_DCAP_MULTIPLE_VECTOR_LAYERS"
+               "GDAL_DCAP_MULTIPLE_VECTOR_LAYERS_IN_DIRECTORY capabilities. "
+               "Only one of them can be set\n");
+        bRet = false;
+    }
 
     if (poDS->TestCapability(ODsCDeleteLayer) &&
         !poDriver->GetMetadataItem(GDAL_DCAP_DELETE_LAYER))
@@ -1011,7 +1034,7 @@ static int TestCreateLayer(GDALDriver *poDriver, OGRwkbGeometryType eGeomType)
     CPLPushErrorHandler(CPLQuietErrorHandler);
     LOG_ACTION(poDriver->Delete(osFilename));
     CPLPopErrorHandler();
-    VSIUnlink(osFilename);
+    CPL_IGNORE_RET_VAL(VSIUnlink(osFilename));
 
     if (poLayer != nullptr)
     {
@@ -1031,7 +1054,7 @@ static int TestCreateLayer(GDALDriver *poDriver, OGRwkbGeometryType eGeomType)
             CPLPushErrorHandler(CPLQuietErrorHandler);
             LOG_ACTION(poDriver->Delete(osFilename));
             CPLPopErrorHandler();
-            VSIUnlink(osFilename);
+            CPL_IGNORE_RET_VAL(VSIUnlink(osFilename));
         }
     }
 
@@ -3828,13 +3851,14 @@ static int TestLayerSQL(GDALDataset *poDS, OGRLayer *poLayer)
                     {
                         OGRGeomFieldDefn *poGFldDefn =
                             poLayer->GetLayerDefn()->GetGeomFieldDefn(i);
+                        const char *pszSrcName = poGFldDefn->GetNameRef();
                         iOtherI = poSQLLyr->GetLayerDefn()->GetGeomFieldIndex(
-                            poGFldDefn->GetNameRef());
+                            pszSrcName[0] ? pszSrcName : "_ogr_geometry_");
                         if (iOtherI == -1)
                         {
                             printf("ERROR: Cannot find geom field in SQL "
                                    "matching %s.\n",
-                                   poGFldDefn->GetNameRef());
+                                   pszSrcName);
                             break;
                         }
                     }
@@ -4799,7 +4823,7 @@ static int TestVirtualIO(GDALDataset *poDS)
     {
         osVirtPath =
             CPLFormFilenameSafe("/vsimem", CPLGetFilename(osPath), nullptr);
-        VSIMkdir(osVirtPath, 0666);
+        CPL_IGNORE_RET_VAL(VSIMkdir(osVirtPath, 0666));
     }
     else
         osVirtPath = "/vsimem";
@@ -4856,9 +4880,10 @@ static int TestVirtualIO(GDALDataset *poDS)
 
     for (const char *pszFilename : aosFileList)
     {
-        VSIUnlink(CPLFormFilenameSafe(osVirtPath, CPLGetFilename(pszFilename),
-                                      nullptr)
-                      .c_str());
+        VSIUnlinkOrEmit(CPLFormFilenameSafe(
+                            osVirtPath, CPLGetFilename(pszFilename), nullptr)
+                            .c_str(),
+                        CE_Failure);
     }
 
     return bRet;

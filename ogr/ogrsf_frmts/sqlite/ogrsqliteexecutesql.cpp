@@ -184,9 +184,9 @@ static void OGR2SQLITEAddLayer(const char *&pszStart, int &nNum,
         {
             oLayerDesc.osSubstitutedName =
                 CPLString().Printf("_OGR_%d", nNum++);
-            osModifiedSQL += "'";
+            osModifiedSQL += '\'';
             osModifiedSQL += oLayerDesc.osSubstitutedName;
-            osModifiedSQL += "'";
+            osModifiedSQL += '\'';
         }
         else
         {
@@ -488,7 +488,7 @@ class OGRSQLiteExecuteSQLLayer final : public OGRSQLiteSelectLayer
                              bool bStringsAsUTF8);
     ~OGRSQLiteExecuteSQLLayer() override;
 
-    int TestCapability(const char *pszCap) const override;
+    bool TestCapability(const char *pszCap) const override;
 };
 
 /************************************************************************/
@@ -519,7 +519,7 @@ OGRSQLiteExecuteSQLLayer::~OGRSQLiteExecuteSQLLayer()
     Finalize();
 
     delete m_poDS;
-    VSIUnlink(m_pszTmpDBName);
+    CPL_IGNORE_RET_VAL(VSIUnlink(m_pszTmpDBName));  // in-mem
     CPLFree(m_pszTmpDBName);
 }
 
@@ -527,7 +527,7 @@ OGRSQLiteExecuteSQLLayer::~OGRSQLiteExecuteSQLLayer()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRSQLiteExecuteSQLLayer::TestCapability(const char *pszCap) const
+bool OGRSQLiteExecuteSQLLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCStringsAsUTF8))
         return m_bStringsAsUTF8;
@@ -625,7 +625,7 @@ static int OGR2SQLITEDealWithSpatialColumn(
         for (; oIter2 != oSetLayers.end(); ++oIter2)
         {
             const LayerDesc &oLayerDescIter = *oIter2;
-            if (EQUAL(oLayerDescIter.osLayerName, osIdxNameRaw))
+            if (cpl::equals_ci(oLayerDescIter.osLayerName, osIdxNameRaw))
             {
                 bCreateSpatialIndex = true;
                 break;
@@ -641,7 +641,7 @@ static int OGR2SQLITEDealWithSpatialColumn(
             for (; oIter3 != oSetSpatialIndex.end(); ++oIter3)
             {
                 const CPLString &osNameIter = *oIter3;
-                if (EQUAL(osNameIter, oLayerDesc.osLayerName))
+                if (cpl::equals_ci(osNameIter, oLayerDesc.osLayerName))
                 {
                     bCreateSpatialIndex = true;
                     break;
@@ -912,7 +912,7 @@ OGRLayer *OGRSQLiteExecuteSQL(GDALDataset *poDS, const char *pszStatement,
         {
             /* should not happen really ! */
             delete poSQLiteDS;
-            VSIUnlink(pszTmpDBName);
+            CPL_IGNORE_RET_VAL(VSIUnlink(pszTmpDBName));  // in-mem
             CPLFree(pszTmpDBName);
             return nullptr;
         }
@@ -952,7 +952,7 @@ OGRLayer *OGRSQLiteExecuteSQL(GDALDataset *poDS, const char *pszStatement,
         if (!nRet)
         {
             delete poSQLiteDS;
-            VSIUnlink(pszTmpDBName);
+            CPL_IGNORE_RET_VAL(VSIUnlink(pszTmpDBName));  // in-mem
             CPLFree(pszTmpDBName);
             return nullptr;
         }
@@ -965,14 +965,14 @@ OGRLayer *OGRSQLiteExecuteSQL(GDALDataset *poDS, const char *pszStatement,
     if (!poModule)
     {
         delete poSQLiteDS;
-        VSIUnlink(pszTmpDBName);
+        CPL_IGNORE_RET_VAL(VSIUnlink(pszTmpDBName));  // in-mem
         CPLFree(pszTmpDBName);
         return nullptr;
     }
     sqlite3 *hDB = poSQLiteDS->GetDB();
 
     /* -------------------------------------------------------------------- */
-    /*      Analysze the statement to determine which tables will be used.  */
+    /*      Analyze the statement to determine which tables will be used.   */
     /* -------------------------------------------------------------------- */
     std::set<LayerDesc> oSetLayers;
     std::set<CPLString> oSetSpatialIndex;
@@ -985,8 +985,7 @@ OGRLayer *OGRSQLiteExecuteSQL(GDALDataset *poDS, const char *pszStatement,
         CPLDebug("OGR", "Modified SQL: %s", osModifiedSQL.c_str());
     pszStatement = osModifiedSQL.c_str(); /* do not use it anymore */
 
-    const bool bFoundOGRStyle =
-        (osModifiedSQL.ifind("OGR_STYLE") != std::string::npos);
+    const bool bFoundOGRStyle = (cpl::contains_ci(osModifiedSQL, "OGR_STYLE"));
 
     /* -------------------------------------------------------------------- */
     /*      For each of those tables, create a Virtual Table.               */
@@ -1026,7 +1025,7 @@ OGRLayer *OGRSQLiteExecuteSQL(GDALDataset *poDS, const char *pszStatement,
                          "Cannot open datasource '%s'",
                          oLayerDesc.osDSName.c_str());
                 delete poSQLiteDS;
-                VSIUnlink(pszTmpDBName);
+                CPL_IGNORE_RET_VAL(VSIUnlink(pszTmpDBName));  // in-mem
                 CPLFree(pszTmpDBName);
                 return nullptr;
             }
@@ -1039,7 +1038,7 @@ OGRLayer *OGRSQLiteExecuteSQL(GDALDataset *poDS, const char *pszStatement,
                          oLayerDesc.osLayerName.c_str(),
                          oLayerDesc.osDSName.c_str());
                 delete poSQLiteDS;
-                VSIUnlink(pszTmpDBName);
+                CPL_IGNORE_RET_VAL(VSIUnlink(pszTmpDBName));  // in-mem
                 CPLFree(pszTmpDBName);
                 return nullptr;
             }
@@ -1095,21 +1094,32 @@ OGRLayer *OGRSQLiteExecuteSQL(GDALDataset *poDS, const char *pszStatement,
     bool bEmptyLayer = false;
 
     sqlite3_stmt *hSQLStmt = nullptr;
-    int rc = sqlite3_prepare_v2(hDB, pszStatement, -1, &hSQLStmt, nullptr);
+    const char *pszTail = nullptr;
+    int rc = sqlite3_prepare_v2(hDB, pszStatement, -1, &hSQLStmt, &pszTail);
 
     if (rc != SQLITE_OK)
     {
-        CPLError(CE_Failure, CPLE_AppDefined,
-                 "In ExecuteSQL(): sqlite3_prepare_v2(%s):\n  %s", pszStatement,
-                 sqlite3_errmsg(hDB));
-
+        CPLError(
+            CE_Failure, CPLE_AppDefined, "%s",
+            SQLFormatErrorMsgFailedPrepare(
+                hDB, "In ExecuteSQL(): sqlite3_prepare_v2(): ", pszStatement)
+                .c_str());
         if (hSQLStmt != nullptr)
         {
             sqlite3_finalize(hSQLStmt);
+            hSQLStmt = nullptr;
         }
-
+    }
+    else if (strchr(pszStatement, ';') && pszTail &&
+             SQLHasRemainingContent(pszTail))
+    {
+        sqlite3_finalize(hSQLStmt);
+        hSQLStmt = nullptr;
+    }
+    if (!hSQLStmt)
+    {
         delete poSQLiteDS;
-        VSIUnlink(pszTmpDBName);
+        CPL_IGNORE_RET_VAL(VSIUnlink(pszTmpDBName));  // in-mem
         CPLFree(pszTmpDBName);
 
         return nullptr;
@@ -1130,7 +1140,7 @@ OGRLayer *OGRSQLiteExecuteSQL(GDALDataset *poDS, const char *pszStatement,
             sqlite3_finalize(hSQLStmt);
 
             delete poSQLiteDS;
-            VSIUnlink(pszTmpDBName);
+            CPL_IGNORE_RET_VAL(VSIUnlink(pszTmpDBName));  // in-mem
             CPLFree(pszTmpDBName);
 
             return nullptr;
@@ -1142,7 +1152,7 @@ OGRLayer *OGRSQLiteExecuteSQL(GDALDataset *poDS, const char *pszStatement,
             sqlite3_finalize(hSQLStmt);
 
             delete poSQLiteDS;
-            VSIUnlink(pszTmpDBName);
+            CPL_IGNORE_RET_VAL(VSIUnlink(pszTmpDBName));  // in-mem
             CPLFree(pszTmpDBName);
 
             return nullptr;

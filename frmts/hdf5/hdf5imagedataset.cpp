@@ -11,6 +11,10 @@
  * SPDX-License-Identifier: MIT
  ****************************************************************************/
 
+#ifdef _POSIX_C_SOURCE
+#undef _POSIX_C_SOURCE
+#endif
+
 #include "hdf5_api.h"
 
 #include "cpl_float.h"
@@ -996,7 +1000,7 @@ GDALDataset *HDF5ImageDataset::Open(GDALOpenInfo *poOpenInfo)
         (STARTS_WITH(aosFilenameTokens[1], "/vsicurl/http") &&
          aosFilenameTokens[3] != nullptr))
     {
-        osFilename += ":";
+        osFilename += ':';
         osFilename += aosFilenameTokens[2];
         osSubdatasetName = aosFilenameTokens[3];
     }
@@ -1180,7 +1184,8 @@ GDALDataset *HDF5ImageDataset::Open(GDALOpenInfo *poOpenInfo)
                     // Not totally sure about that
                     aosGeolocation.AddNameValue("GEOREFERENCING_CONVENTION",
                                                 "PIXEL_CENTER");
-                    poDS->SetMetadata(aosGeolocation.List(), "GEOLOCATION");
+                    poDS->SetMetadata(aosGeolocation.List(),
+                                      GDAL_MDD_GEOLOCATION);
                 }
             }
         }
@@ -1280,12 +1285,12 @@ GDALDataset *HDF5ImageDataset::Open(GDALOpenInfo *poOpenInfo)
                     static_cast<int>(panChunkDims[poDS->m_nOtherDimIndex]);
 
                 if (poDS->m_nBandChunkSize > 1)
-                    poDS->SetMetadataItem("INTERLEAVE", "PIXEL",
-                                          "IMAGE_STRUCTURE");
+                    poDS->SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                          GDAL_MDD_IMAGE_STRUCTURE);
 
                 poDS->SetMetadataItem("BAND_CHUNK_SIZE",
                                       CPLSPrintf("%d", poDS->m_nBandChunkSize),
-                                      "IMAGE_STRUCTURE");
+                                      GDAL_MDD_IMAGE_STRUCTURE);
             }
         }
 
@@ -1299,12 +1304,13 @@ GDALDataset *HDF5ImageDataset::Open(GDALOpenInfo *poOpenInfo)
                                                nullptr, 64, szName);
             if (eFilter == H5Z_FILTER_DEFLATE)
             {
-                poDS->SetMetadataItem("COMPRESSION", "DEFLATE",
-                                      "IMAGE_STRUCTURE");
+                poDS->SetMetadataItem(GDALMD_COMPRESSION, "DEFLATE",
+                                      GDAL_MDD_IMAGE_STRUCTURE);
             }
             else if (eFilter == H5Z_FILTER_SZIP)
             {
-                poDS->SetMetadataItem("COMPRESSION", "SZIP", "IMAGE_STRUCTURE");
+                poDS->SetMetadataItem(GDALMD_COMPRESSION, "SZIP",
+                                      GDAL_MDD_IMAGE_STRUCTURE);
             }
         }
 
@@ -1328,7 +1334,7 @@ GDALDataset *HDF5ImageDataset::Open(GDALOpenInfo *poOpenInfo)
         poDS->SetBand(i + 1, std::move(poBand));
     }
 
-    if (!poDS->GetMetadata("GEOLOCATION"))
+    if (!poDS->GetMetadata(GDAL_MDD_GEOLOCATION))
         poDS->CreateProjections();
 
     // Setup/check for pam .aux.xml.
@@ -1342,7 +1348,7 @@ GDALDataset *HDF5ImageDataset::Open(GDALOpenInfo *poOpenInfo)
     // Or scenarios like https://github.com/OSGeo/gdal/issues/12824 mixing
     // native Windows and WSL use.
     CSLConstList papszGeoLocationAfterLoadXML =
-        poDS->GetMetadata("GEOLOCATION");
+        poDS->GetMetadata(GDAL_MDD_GEOLOCATION);
     if (papszGeoLocationAfterLoadXML)
     {
         for (const char *pszItem : {"X_DATASET", "Y_DATASET"})
@@ -1363,7 +1369,7 @@ GDALDataset *HDF5ImageDataset::Open(GDALOpenInfo *poOpenInfo)
                         char *pszNewVal = GDALSubdatasetInfoModifyPathComponent(
                             hSubDSInfo, osFilename.c_str());
                         poDS->SetMetadataItem(pszItem, pszNewVal,
-                                              "GEOLOCATION");
+                                              GDAL_MDD_GEOLOCATION);
                         CPLFree(pszNewVal);
                     }
                     CPLFree(pszOriPath);
@@ -1494,19 +1500,19 @@ CPLErr HDF5ImageDataset::CreateProjections()
                 const char *osMissionLevel =
                     HDF5Dataset::GetMetadataItem("Product_Type");
 
-                if (STARTS_WITH_CI(osMissionLevel, "RAW"))
+                if (cpl::starts_with_ci(osMissionLevel, "RAW"))
                     productType = PROD_CSK_L0;
 
-                if (STARTS_WITH_CI(osMissionLevel, "SSC"))
+                if (cpl::starts_with_ci(osMissionLevel, "SSC"))
                     productType = PROD_CSK_L1A;
 
-                if (STARTS_WITH_CI(osMissionLevel, "DGM"))
+                if (cpl::starts_with_ci(osMissionLevel, "DGM"))
                     productType = PROD_CSK_L1B;
 
-                if (STARTS_WITH_CI(osMissionLevel, "GEC"))
+                if (cpl::starts_with_ci(osMissionLevel, "GEC"))
                     productType = PROD_CSK_L1C;
 
-                if (STARTS_WITH_CI(osMissionLevel, "GTC"))
+                if (cpl::starts_with_ci(osMissionLevel, "GTC"))
                     productType = PROD_CSK_L1D;
             }
 
@@ -1954,19 +1960,19 @@ void HDF5ImageDataset::IdentifyProductType()
                 const char *osMissionLevel =
                     HDF5Dataset::GetMetadataItem("Product_Type");
 
-                if (STARTS_WITH_CI(osMissionLevel, "RAW"))
+                if (cpl::starts_with_ci(osMissionLevel, "RAW"))
                     iCSKProductType = PROD_CSK_L0;
 
-                if (STARTS_WITH_CI(osMissionLevel, "SCS"))
+                if (cpl::starts_with_ci(osMissionLevel, "SCS"))
                     iCSKProductType = PROD_CSK_L1A;
 
-                if (STARTS_WITH_CI(osMissionLevel, "DGM"))
+                if (cpl::starts_with_ci(osMissionLevel, "DGM"))
                     iCSKProductType = PROD_CSK_L1B;
 
-                if (STARTS_WITH_CI(osMissionLevel, "GEC"))
+                if (cpl::starts_with_ci(osMissionLevel, "GEC"))
                     iCSKProductType = PROD_CSK_L1C;
 
-                if (STARTS_WITH_CI(osMissionLevel, "GTC"))
+                if (cpl::starts_with_ci(osMissionLevel, "GTC"))
                     iCSKProductType = PROD_CSK_L1D;
             }
         }
@@ -2017,7 +2023,7 @@ void HDF5ImageDataset::CaptureCSKGeolocation(int iProductType)
             CPLString osProjectionID = GetMetadataItem("Projection_ID");
 
             // If the projection is UTM.
-            if (EQUAL(osProjectionID, "UTM"))
+            if (cpl::equals_ci(osProjectionID, "UTM"))
             {
                 // @TODO: use SetUTM
                 m_oSRS.SetProjCS(SRS_PT_TRANSVERSE_MERCATOR);
@@ -2029,7 +2035,7 @@ void HDF5ImageDataset::CaptureCSKGeolocation(int iProductType)
             {
                 // TODO: No UPS projected files to test!
                 // If the projection is UPS.
-                if (EQUAL(osProjectionID, "UPS"))
+                if (cpl::equals_ci(osProjectionID, "UPS"))
                 {
                     m_oSRS.SetProjCS(SRS_PT_POLAR_STEREOGRAPHIC);
                     m_oSRS.SetPS(dfCenterCoord[0], dfCenterCoord[1],

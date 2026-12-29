@@ -53,6 +53,28 @@ static GDALDataset *OGRESRIJSONDriverOpen(GDALOpenInfo *poOpenInfo)
     GeoJSONSourceType nSrcType = ESRIJSONDriverGetSourceType(poOpenInfo);
     if (nSrcType == eGeoJSONSourceUnknown)
         return nullptr;
+
+    if (nSrcType == eGeoJSONSourceService)
+    {
+        const std::string osQueryURL =
+            ESRIFeatureServerLayerToQueryURL(poOpenInfo->pszFilename);
+        if (!osQueryURL.empty())
+        {
+            // Substitute the whole GDALOpenInfo, and not just the URL of the
+            // first request, as the URLs of the following pages are derived
+            // from pszFilename.
+            GDALOpenInfo oOpenInfo(osQueryURL.c_str(), poOpenInfo->nOpenFlags);
+            oOpenInfo.papszOpenOptions = poOpenInfo->papszOpenOptions;
+            oOpenInfo.papszAllowedDrivers = poOpenInfo->papszAllowedDrivers;
+            auto poDS =
+                OGRGeoJSONDriverOpenInternal(&oOpenInfo, nSrcType, "ESRIJSON");
+            // Report the URL provided by the user, and not the query URL
+            if (poDS)
+                poDS->SetDescription(poOpenInfo->pszFilename);
+            return poDS;
+        }
+    }
+
     return OGRGeoJSONDriverOpenInternal(poOpenInfo, nSrcType, "ESRIJSON");
 }
 
@@ -85,6 +107,13 @@ void RegisterOGRESRIJSON()
         "  <Option name='FEATURE_SERVER_PAGING' type='boolean' "
         "description='Whether to automatically scroll through results with a "
         "ArcGIS Feature Service endpoint'/>"
+        "  <Option name='HTTP_METHOD' type='string-select' default='AUTO' "
+        "description='Which HTTP request method to use to send requests to "
+        "the server'>"
+        "    <Value>AUTO</Value>"
+        "    <Value>GET</Value>"
+        "    <Value>POST</Value>"
+        "  </Option>"
         "</OpenOptionList>");
 
     poDriver->SetMetadataItem(GDAL_DMD_CREATIONOPTIONLIST,

@@ -146,11 +146,11 @@ bool NASAKeywordHandler::ReadGroup(const std::string &osPathPrefix,
         if (!ReadPair(osName, osValue, oCur))
             return false;
 
-        if (EQUAL(osName, "OBJECT") || EQUAL(osName, "GROUP"))
+        if (cpl::equals_ci(osName, "OBJECT") || cpl::equals_ci(osName, "GROUP"))
         {
             CPLJSONObject oNewGroup;
-            oNewGroup.Add("_type",
-                          EQUAL(osName, "OBJECT") ? "object" : "group");
+            oNewGroup.Add("_type", cpl::equals_ci(osName, "OBJECT") ? "object"
+                                                                    : "group");
             if (!ReadGroup((osPathPrefix + osValue + ".").c_str(), oNewGroup,
                            nRecLevel + 1))
             {
@@ -159,7 +159,8 @@ bool NASAKeywordHandler::ReadGroup(const std::string &osPathPrefix,
             CPLJSONObject oName = oNewGroup["Name"];
             if (oName.GetType() == CPLJSONObject::Type::String)
             {
-                oCur.Add(osValue + "_" + oName.ToString(), oNewGroup);
+                oCur.AddNoSplitName(osValue + "_" + oName.ToString(),
+                                    oNewGroup);
                 oNewGroup.Add("_container_name", osValue);
             }
             else if (oCur[osValue].IsValid())
@@ -169,16 +170,18 @@ bool NASAKeywordHandler::ReadGroup(const std::string &osPathPrefix,
                 {
                     nIter++;
                 }
-                oCur.Add(osValue + CPLSPrintf("_%d", nIter), oNewGroup);
+                oCur.AddNoSplitName(osValue + CPLSPrintf("_%d", nIter),
+                                    oNewGroup);
                 oNewGroup.Add("_container_name", osValue);
             }
             else
             {
-                oCur.Add(osValue, oNewGroup);
+                oCur.AddNoSplitName(osValue, oNewGroup);
             }
         }
-        else if (EQUAL(osName, "END") || EQUAL(osName, "END_GROUP") ||
-                 EQUAL(osName, "END_OBJECT"))
+        else if (cpl::equals_ci(osName, "END") ||
+                 cpl::equals_ci(osName, "END_GROUP") ||
+                 cpl::equals_ci(osName, "END_OBJECT"))
         {
             return true;
         }
@@ -222,13 +225,14 @@ bool NASAKeywordHandler::ReadPair(CPLString &osName, CPLString &osValue,
 
     SkipWhite();
 
-    if (EQUAL(osName, "END"))
+    if (cpl::equals_ci(osName, "END"))
         return true;
 
     if (*pszHeaderNext != '=')
     {
         // ISIS3 does not have anything after the end group/object keyword.
-        if (EQUAL(osName, "End_Group") || EQUAL(osName, "End_Object"))
+        if (cpl::equals_ci(osName, "End_Group") ||
+            cpl::equals_ci(osName, "End_Object"))
             return true;
 
         return false;
@@ -388,7 +392,7 @@ bool NASAKeywordHandler::ReadPair(CPLString &osName, CPLString &osValue,
 
     const auto AddToCur = [&oCur, &osName](const CPLJSONObject &o)
     {
-        auto oExistingObjForName = oCur[osName];
+        auto oExistingObjForName = oCur.GetObjNoSplitName(osName);
         if (oExistingObjForName.IsValid())
         {
             if (oExistingObjForName["values"].GetType() ==
@@ -403,20 +407,21 @@ bool NASAKeywordHandler::ReadPair(CPLString &osName, CPLString &osValue,
                 ar.Add(o);
                 CPLJSONObject oObj;
                 oObj.Add("values", ar);
-                oCur.Delete(osName);
-                oCur[osName] = std::move(oObj);
+                oCur.DeleteNoSplitName(osName);
+                oCur.AddNoSplitName(osName, std::move(oObj));
             }
         }
         else
         {
-            oCur.Add(osName, o);
+            oCur.AddNoSplitName(osName, o);
         }
     };
 
     // No units keyword?
     if (*pszHeaderNext != '<')
     {
-        if (!EQUAL(osName, "OBJECT") && !EQUAL(osName, "GROUP"))
+        if (!cpl::equals_ci(osName, "OBJECT") &&
+            !cpl::equals_ci(osName, "GROUP"))
         {
             if (oArray.Size() > 0)
             {
@@ -448,7 +453,7 @@ bool NASAKeywordHandler::ReadPair(CPLString &osName, CPLString &osValue,
     // Append units keyword.  For lines that like like this:
     //  MAP_RESOLUTION               = 4.0 <PIXEL/DEGREE>
 
-    osValue += " ";
+    osValue += ' ';
 
     CPLString osWord;
     CPLString osUnit;

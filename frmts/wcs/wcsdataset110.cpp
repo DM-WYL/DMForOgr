@@ -676,7 +676,7 @@ CPLErr WCSDataset110::ParseCapabilities(CPLXMLNode *Capabilities,
     if (strcmp(Capabilities->pszValue, "Capabilities") != 0)
     {
         CPLError(CE_Failure, CPLE_AppDefined,
-                 "Error in capabilities document.\n");
+                 "Error in capabilities document.");
         return CE_Failure;
     }
 
@@ -779,7 +779,7 @@ CPLErr WCSDataset110::ParseCapabilities(CPLXMLNode *Capabilities,
         }
     }
     // if DescribeCoverageURL looks wrong, we change it
-    if (DescribeCoverageURL.find("localhost") != std::string::npos)
+    if (cpl::contains(DescribeCoverageURL, "localhost"))
     {
         DescribeCoverageURL = URLRemoveKey(url.c_str(), "request");
     }
@@ -868,7 +868,7 @@ CPLErr WCSDataset110::ParseCapabilities(CPLXMLNode *Capabilities,
                     // within CoverageSummary (07-067r5 Fig4)
                     CSLDestroy(metadata);
                     CPLError(CE_Failure, CPLE_AppDefined,
-                             "Error in capabilities document.\n");
+                             "Error in capabilities document.");
                     return CE_Failure;
                 }
             }
@@ -896,7 +896,7 @@ CPLErr WCSDataset110::ParseCapabilities(CPLXMLNode *Capabilities,
             // ParseCoverageCapabilities
         }
     }
-    this->SetMetadata(metadata, "SUBDATASETS");
+    this->SetMetadata(metadata, GDAL_MDD_SUBDATASETS);
     CSLDestroy(metadata);
     return CE_None;
 }

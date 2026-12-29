@@ -640,9 +640,9 @@ int JPIPKAKDataset::Initialize(const char *pszDatasetName, int bReinitializing)
         if ((poCodestream->get_bit_depth(0) % 8) != 0 &&
             poCodestream->get_bit_depth(0) < 16)
             SetMetadataItem(
-                "NBITS",
+                GDALMD_NBITS,
                 CPLString().Printf("%d", poCodestream->get_bit_depth(0)),
-                "IMAGE_STRUCTURE");
+                GDAL_MDD_IMAGE_STRUCTURE);
 
         // TODO add color interpretation
 
@@ -794,7 +794,7 @@ int JPIPKAKDataset::Initialize(const char *pszDatasetName, int bReinitializing)
     }
 
     VSIFCloseL(fpLL);
-    VSIUnlink(osFileBoxName.c_str());
+    CPL_IGNORE_RET_VAL(VSIUnlink(osFileBoxName.c_str()));
 
     bNeedReinitialize = FALSE;
 
@@ -1398,15 +1398,14 @@ GDALDataset *JPIPKAKDataset::Open(GDALOpenInfo *poOpenInfo)
         // using cpl_http for the connection
         if (CPLHTTPEnabled() == TRUE)
         {
-            JPIPKAKDataset *poDS = new JPIPKAKDataset();
+            auto poDS = std::make_unique<JPIPKAKDataset>();
             if (poDS->Initialize(poOpenInfo->pszFilename, FALSE))
             {
                 poDS->SetDescription(poOpenInfo->pszFilename);
-                return poDS;
+                return poDS.release();
             }
             else
             {
-                delete poDS;
                 return nullptr;
             }
         }

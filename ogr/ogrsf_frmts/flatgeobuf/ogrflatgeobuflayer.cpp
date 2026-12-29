@@ -95,7 +95,7 @@ OGRFlatGeobufLayer::OGRFlatGeobufLayer(const Header *poHeader, GByte *headerBuf,
         const auto crs_wkt = crs->wkt();
         CPLString wkt = crs_wkt ? crs_wkt->c_str() : "";
         double dfCoordEpoch = 0;
-        if (STARTS_WITH_CI(wkt.c_str(), "COORDINATEMETADATA["))
+        if (cpl::starts_with_ci(wkt, "COORDINATEMETADATA["))
         {
             size_t nPos = std::string::npos;
             // We don't want to match FRAMEEPOCH[
@@ -399,23 +399,22 @@ void OGRFlatGeobufLayer::writeHeader(VSILFILE *poFp, uint64_t featuresCount,
     if (m_poSRS)
     {
         int nAuthorityCode = 0;
-        const char *pszAuthorityName = m_poSRS->GetAuthorityName(nullptr);
+        const char *pszAuthorityName = m_poSRS->GetAuthorityName();
         if (pszAuthorityName == nullptr || strlen(pszAuthorityName) == 0)
         {
             // Try to force identify an EPSG code.
             m_poSRS->AutoIdentifyEPSG();
 
-            pszAuthorityName = m_poSRS->GetAuthorityName(nullptr);
+            pszAuthorityName = m_poSRS->GetAuthorityName();
             if (pszAuthorityName != nullptr && EQUAL(pszAuthorityName, "EPSG"))
             {
-                const char *pszAuthorityCode =
-                    m_poSRS->GetAuthorityCode(nullptr);
+                const char *pszAuthorityCode = m_poSRS->GetAuthorityCode();
                 if (pszAuthorityCode != nullptr && strlen(pszAuthorityCode) > 0)
                 {
                     /* Import 'clean' SRS */
                     m_poSRS->importFromEPSG(atoi(pszAuthorityCode));
 
-                    pszAuthorityName = m_poSRS->GetAuthorityName(nullptr);
+                    pszAuthorityName = m_poSRS->GetAuthorityName();
                 }
             }
         }
@@ -423,7 +422,7 @@ void OGRFlatGeobufLayer::writeHeader(VSILFILE *poFp, uint64_t featuresCount,
         {
             // For the root authority name 'EPSG', the authority code
             // should always be integral
-            nAuthorityCode = atoi(m_poSRS->GetAuthorityCode(nullptr));
+            nAuthorityCode = atoi(m_poSRS->GetAuthorityCode());
         }
 
         // Translate SRS to WKT.
@@ -440,7 +439,7 @@ void OGRFlatGeobufLayer::writeHeader(VSILFILE *poFp, uint64_t featuresCount,
         {
             std::string osCoordinateEpoch =
                 CPLSPrintf("%f", m_poSRS->GetCoordinateEpoch());
-            if (osCoordinateEpoch.find('.') != std::string::npos)
+            if (cpl::contains(osCoordinateEpoch, '.'))
             {
                 while (osCoordinateEpoch.back() == '0')
                     osCoordinateEpoch.pop_back();
@@ -530,8 +529,8 @@ void OGRFlatGeobufLayer::writeHeader(VSILFILE *poFp, uint64_t featuresCount,
 
 static bool SupportsSeekWhileWriting(const std::string &osFilename)
 {
-    return (!STARTS_WITH(osFilename.c_str(), "/vsi")) ||
-           STARTS_WITH(osFilename.c_str(), "/vsimem/");
+    return (!cpl::starts_with(osFilename, "/vsi")) ||
+           cpl::starts_with(osFilename, "/vsimem/");
 }
 
 bool OGRFlatGeobufLayer::CreateFinalFile()
@@ -654,8 +653,7 @@ bool OGRFlatGeobufLayer::CreateFinalFile()
     // final file. That is to say we try to separate reads in the source
     // temporary file and writes in the target file as much as possible, and by
     // reading source features in increasing offset within a batch.
-    const bool bUseBatchStrategy =
-        !STARTS_WITH(m_osTempFile.c_str(), "/vsimem/");
+    const bool bUseBatchStrategy = !cpl::starts_with(m_osTempFile, "/vsimem/");
     if (bUseBatchStrategy)
     {
         const uint32_t nMaxBufferSize = std::max(
@@ -828,7 +826,13 @@ CPLErr OGRFlatGeobufLayer::Close(GDALProgressFunc, void *)
 
     if (!m_osTempFile.empty())
     {
-        VSIUnlink(m_osTempFile.c_str());
+        VSIStatBufL sStatBuf;
+        if (VSIUnlink(m_osTempFile.c_str()) != 0 &&
+            VSIStatL(m_osTempFile.c_str(), &sStatBuf) == 0)
+        {
+            CPLError(CE_Warning, CPLE_FileIO, "Cannot delete %s",
+                     m_osTempFile.c_str());
+        }
         m_osTempFile.clear();
     }
 
@@ -2012,11 +2016,8 @@ after_loop:
         auto poFilterGeomBackup = m_poFilterGeom;
         m_poFilterGeom = nullptr;
         CPLStringList aosOptions;
-        if (!m_poFilterGeom)
-        {
-            aosOptions.SetNameValue("BASE_SEQUENTIAL_FID",
-                                    CPLSPrintf(CPL_FRMT_GIB, nFeatureIdxStart));
-        }
+        aosOptions.SetNameValue("BASE_SEQUENTIAL_FID",
+                                CPLSPrintf(CPL_FRMT_GIB, nFeatureIdxStart));
         PostFilterArrowArray(&schema, out_array, aosOptions.List());
         schema.release(&schema);
         m_poFilterGeom = poFilterGeomBackup;
@@ -2411,7 +2412,7 @@ OGRErr OGRFlatGeobufLayer::IGetExtent(int iGeomField, OGREnvelope *psExtent,
     return OGRLayer::IGetExtent(iGeomField, psExtent, bForce);
 }
 
-int OGRFlatGeobufLayer::TestCapability(const char *pszCap) const
+bool OGRFlatGeobufLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCCreateField))
         return m_create;
@@ -2456,24 +2457,30 @@ void OGRFlatGeobufLayer::ResetReading()
     return;
 }
 
-std::string OGRFlatGeobufLayer::GetTempFilePath(const CPLString &fileName,
-                                                CSLConstList papszOptions)
+// Only for use by CreateOutputFile()
+static std::string GetTempFilePath(const CPLString &fileName,
+                                   CSLConstList papszOptions)
 {
-    const CPLString osDirname(CPLGetPathSafe(fileName.c_str()));
-    const CPLString osBasename(CPLGetBasenameSafe(fileName.c_str()));
+    const std::string osBasename(CPLGetBasenameSafe(fileName.c_str()));
+    const std::string osTmpFilename =
+        CPLGenerateTempFilenameSafe((osBasename + "_temp").c_str()) + ".fgb";
+
     const char *pszTempDir = CSLFetchNameValue(papszOptions, "TEMPORARY_DIR");
-    std::string osTempFile =
-        pszTempDir ? CPLFormFilenameSafe(pszTempDir, osBasename, nullptr)
-        : (STARTS_WITH(fileName, "/vsi") && !STARTS_WITH(fileName, "/vsimem/"))
-            ? CPLGenerateTempFilenameSafe(osBasename)
-            : CPLFormFilenameSafe(osDirname, osBasename, nullptr);
-    osTempFile += "_temp.fgb";
-    return osTempFile;
+    if (pszTempDir)
+        return CPLFormFilenameSafe(
+            pszTempDir, CPLGetFilename(osTmpFilename.c_str()), nullptr);
+
+    if (STARTS_WITH(fileName, "/vsi") && !STARTS_WITH(fileName, "/vsimem/"))
+        return osTmpFilename;
+
+    const std::string osDirname(CPLGetDirnameSafe(fileName.c_str()));
+    return CPLFormFilenameSafe(osDirname.c_str(),
+                               CPLGetFilename(osTmpFilename.c_str()), nullptr);
 }
 
-VSILFILE *OGRFlatGeobufLayer::CreateOutputFile(const CPLString &osFilename,
-                                               CSLConstList papszOptions,
-                                               bool isTemp)
+std::pair<VSILFILE *, std::string>
+OGRFlatGeobufLayer::CreateOutputFile(const CPLString &osFilename,
+                                     CSLConstList papszOptions, bool isTemp)
 {
     std::string osTempFile;
     VSILFILE *poFpWrite;
@@ -2487,7 +2494,7 @@ VSILFILE *OGRFlatGeobufLayer::CreateOutputFile(const CPLString &osFilename,
         savedErrno = errno;
         // Unlink it now to avoid stale temporary file if killing the process
         // (only works on Unix)
-        VSIUnlink(osTempFile.c_str());
+        CPL_IGNORE_RET_VAL(VSIUnlink(osTempFile.c_str()));
     }
     else
     {
@@ -2503,9 +2510,9 @@ VSILFILE *OGRFlatGeobufLayer::CreateOutputFile(const CPLString &osFilename,
     {
         CPLError(CE_Failure, CPLE_OpenFailed, "Failed to create %s:\n%s",
                  osFilename.c_str(), VSIStrerror(savedErrno));
-        return nullptr;
+        return {nullptr, std::string()};
     }
-    return poFpWrite;
+    return {poFpWrite, osTempFile};
 }
 
 OGRFlatGeobufLayer *OGRFlatGeobufLayer::Create(
@@ -2513,8 +2520,7 @@ OGRFlatGeobufLayer *OGRFlatGeobufLayer::Create(
     const OGRSpatialReference *poSpatialRef, OGRwkbGeometryType eGType,
     bool bCreateSpatialIndexAtClose, CSLConstList papszOptions)
 {
-    std::string osTempFile = GetTempFilePath(pszFilename, papszOptions);
-    VSILFILE *poFpWrite =
+    auto [poFpWrite, osTempFile] =
         CreateOutputFile(pszFilename, papszOptions, bCreateSpatialIndexAtClose);
     if (poFpWrite == nullptr)
         return nullptr;

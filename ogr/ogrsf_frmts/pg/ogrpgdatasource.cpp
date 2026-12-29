@@ -344,7 +344,7 @@ int OGRPGDataSource::Open(const char *pszNewName, int bUpdate, int bTestOpen,
             if (bIsURI)
             {
                 osConnectionName +=
-                    osConnectionName.find('?') == std::string::npos ? '?' : '&';
+                    !cpl::contains(osConnectionName, '?') ? '?' : '&';
             }
             else
             {
@@ -352,7 +352,7 @@ int OGRPGDataSource::Open(const char *pszNewName, int bUpdate, int bTestOpen,
                     osConnectionName += ' ';
             }
             osConnectionName += pszOpenOption;
-            osConnectionName += "=";
+            osConnectionName += '=';
             if (bIsURI)
             {
                 char *pszTmp = CPLEscapeString(pszVal, -1, CPLES_URL);
@@ -376,7 +376,7 @@ int OGRPGDataSource::Open(const char *pszNewName, int bUpdate, int bTestOpen,
         if (bIsURI)
         {
             osConnectionName +=
-                osConnectionName.find('?') == std::string::npos ? '?' : '&';
+                !cpl::contains(osConnectionName, '?') ? '?' : '&';
         }
         else
         {
@@ -613,7 +613,7 @@ int OGRPGDataSource::Open(const char *pszNewName, int bUpdate, int bTestOpen,
     /* -------------------------------------------------------------------- */
     /*      Detect PostGIS schema                                           */
     /* -------------------------------------------------------------------- */
-    CPLString osPostgisSchema;
+    std::string osPostgisSchema;
     {
         PGresult *hResult = OGRPG_PQexec(
             hPGConn,
@@ -655,7 +655,7 @@ int OGRPGDataSource::Open(const char *pszNewName, int bUpdate, int bTestOpen,
     /* -------------------------------------------------------------------- */
     if (osActiveSchema != "public" ||
         (!osPostgisSchema.empty() &&
-         osSearchPath.find(osPostgisSchema) == std::string::npos))
+         !cpl::contains(osSearchPath, osPostgisSchema)))
     {
         std::string osNewSearchPath;
         if (!osActiveSchema.empty() && osActiveSchema != "public")
@@ -665,7 +665,7 @@ int OGRPGDataSource::Open(const char *pszNewName, int bUpdate, int bTestOpen,
         }
         // SHOW search_path reports "", but SET search_path doesn't accept it!
         // It must be transformed to ''
-        if (STARTS_WITH(osSearchPath.c_str(), "\"\""))
+        if (cpl::starts_with(osSearchPath, "\"\""))
             osSearchPath = "''" + osSearchPath.substr(2);
         if (!osSearchPath.empty())
         {
@@ -674,7 +674,7 @@ int OGRPGDataSource::Open(const char *pszNewName, int bUpdate, int bTestOpen,
             osNewSearchPath += osSearchPath;
         }
         if (!osPostgisSchema.empty() &&
-            osSearchPath.find(osPostgisSchema) == std::string::npos)
+            !cpl::contains(osSearchPath, osPostgisSchema))
         {
             if (!osNewSearchPath.empty())
                 osNewSearchPath += ',';
@@ -1704,7 +1704,7 @@ OGRLayer *OGRPGDataSource::ICreateLayer(const char *pszLayerName,
     else
     {
         osSQLLayerName = pszSchemaName;
-        osSQLLayerName += ".";
+        osSQLLayerName += '.';
         osSQLLayerName += pszTableName;
     }
 
@@ -1722,7 +1722,7 @@ OGRLayer *OGRPGDataSource::ICreateLayer(const char *pszLayerName,
 
     for (int iLayer = 0; iLayer < nLayers; iLayer++)
     {
-        if (EQUAL(osSQLLayerName.c_str(), papoLayers[iLayer]->GetName()))
+        if (cpl::equals_ci(osSQLLayerName, papoLayers[iLayer]->GetName()))
         {
             if (CSLFetchNameValue(papszOptions, "OVERWRITE") != nullptr &&
                 !EQUAL(CSLFetchNameValue(papszOptions, "OVERWRITE"), "NO"))
@@ -2082,7 +2082,7 @@ OGRLayer *OGRPGDataSource::ICreateLayer(const char *pszLayerName,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRPGDataSource::TestCapability(const char *pszCap) const
+bool OGRPGDataSource::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, ODsCCreateLayer) || EQUAL(pszCap, ODsCDeleteLayer) ||
@@ -2325,7 +2325,7 @@ OGRErr OGRPGDataSource::InitializeMetadataTables()
 /*      OGRSpatialReference, as handles may be cached.                  */
 /************************************************************************/
 
-const OGRSpatialReference *OGRPGDataSource::FetchSRS(int nId)
+OGRSpatialReferenceRefCountedPtr OGRPGDataSource::FetchSRS(int nId)
 
 {
     if (nId < 0 || !m_bHasSpatialRefSys)
@@ -2337,7 +2337,7 @@ const OGRSpatialReference *OGRPGDataSource::FetchSRS(int nId)
     auto oIter = m_oSRSCache.find(nId);
     if (oIter != m_oSRSCache.end())
     {
-        return oIter->second.get();
+        return oIter->second;
     }
 
     EndCopy();
@@ -2346,7 +2346,7 @@ const OGRSpatialReference *OGRPGDataSource::FetchSRS(int nId)
     /*      Try looking up in spatial_ref_sys table.                        */
     /* -------------------------------------------------------------------- */
     CPLString osCommand;
-    std::unique_ptr<OGRSpatialReference, OGRSpatialReferenceReleaser> poSRS;
+    OGRSpatialReferenceRefCountedPtr poSRS;
 
     osCommand.Printf("SELECT srtext, auth_name, auth_srid FROM spatial_ref_sys "
                      "WHERE srid = %d",
@@ -2359,7 +2359,7 @@ const OGRSpatialReference *OGRPGDataSource::FetchSRS(int nId)
         const char *pszWKT = PQgetvalue(hResult, 0, 0);
         const char *pszAuthName = PQgetvalue(hResult, 0, 1);
         const char *pszAuthSRID = PQgetvalue(hResult, 0, 2);
-        poSRS.reset(new OGRSpatialReference());
+        poSRS = OGRSpatialReferenceRefCountedPtr::makeInstance();
         poSRS->SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
 
         // Try to import first from EPSG code, and then from WKT
@@ -2389,7 +2389,7 @@ const OGRSpatialReference *OGRPGDataSource::FetchSRS(int nId)
     /*      Add to the cache.                                               */
     /* -------------------------------------------------------------------- */
     oIter = m_oSRSCache.emplace(nId, std::move(poSRS)).first;
-    return oIter->second.get();
+    return oIter->second;
 }
 
 /************************************************************************/
@@ -2409,7 +2409,7 @@ int OGRPGDataSource::FetchSRSId(const OGRSpatialReference *poSRS)
     // cppcheck-suppress uselessAssignmentPtrArg
     poSRS = nullptr;
 
-    const char *pszAuthorityName = oSRS.GetAuthorityName(nullptr);
+    const char *pszAuthorityName = oSRS.GetAuthorityName();
 
     if (pszAuthorityName == nullptr || strlen(pszAuthorityName) == 0)
     {
@@ -2420,16 +2420,16 @@ int OGRPGDataSource::FetchSRSId(const OGRSpatialReference *poSRS)
          */
         oSRS.AutoIdentifyEPSG();
 
-        pszAuthorityName = oSRS.GetAuthorityName(nullptr);
+        pszAuthorityName = oSRS.GetAuthorityName();
         if (pszAuthorityName != nullptr && EQUAL(pszAuthorityName, "EPSG"))
         {
-            const char *pszAuthorityCode = oSRS.GetAuthorityCode(nullptr);
+            const char *pszAuthorityCode = oSRS.GetAuthorityCode();
             if (pszAuthorityCode != nullptr && strlen(pszAuthorityCode) > 0)
             {
                 /* Import 'clean' SRS */
                 oSRS.importFromEPSG(atoi(pszAuthorityCode));
 
-                pszAuthorityName = oSRS.GetAuthorityName(nullptr);
+                pszAuthorityName = oSRS.GetAuthorityName();
             }
         }
     }
@@ -2442,7 +2442,7 @@ int OGRPGDataSource::FetchSRSId(const OGRSpatialReference *poSRS)
     if (pszAuthorityName != nullptr)
     {
         /* Check that the authority code is integral */
-        nAuthorityCode = atoi(oSRS.GetAuthorityCode(nullptr));
+        nAuthorityCode = atoi(oSRS.GetAuthorityCode());
         if (nAuthorityCode > 0)
         {
             osCommand.Printf("SELECT srid FROM spatial_ref_sys WHERE "
@@ -2540,7 +2540,7 @@ int OGRPGDataSource::FetchSRSId(const OGRSpatialReference *poSRS)
 
     if (pszAuthorityName != nullptr && nAuthorityCode > 0)
     {
-        nAuthorityCode = atoi(oSRS.GetAuthorityCode(nullptr));
+        nAuthorityCode = atoi(oSRS.GetAuthorityCode());
 
         osCommand.Printf("INSERT INTO spatial_ref_sys "
                          "(srid,srtext,proj4text,auth_name,auth_srid) "
@@ -2852,7 +2852,7 @@ class OGRPGNoResetResultLayer final : public OGRPGLayer
 
     void ResetReading() override;
 
-    int TestCapability(const char *) const override
+    bool TestCapability(const char *) const override
     {
         return FALSE;
     }
@@ -2959,7 +2959,7 @@ class OGRPGMemLayerWrapper final : public OGRLayer
         return poMemLayer->GetLayerDefn();
     }
 
-    int TestCapability(const char *) const override
+    bool TestCapability(const char *) const override
     {
         return FALSE;
     }

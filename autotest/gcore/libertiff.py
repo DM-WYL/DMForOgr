@@ -26,15 +26,13 @@ pytestmark = pytest.mark.require_driver("LIBERTIFF")
 
 
 def libertiff_open(filename, open_options=[]):
-    return gdal.OpenEx(
-        filename, allowed_drivers=["LIBERTIFF"], open_options=open_options
-    )
+    return gdal.Open(filename, allowed_drivers=["LIBERTIFF"], open_options=open_options)
 
 
 def test_libertiff_basic():
     ds = libertiff_open("data/byte.tif")
     assert ds.GetMetadataItem("AREA_OR_POINT") == "Area"
-    assert ds.GetSpatialRef().GetAuthorityCode(None) == "26711"
+    assert ds.GetSpatialRef().GetAuthorityCode() == "26711"
     assert ds.GetGeoTransform() == pytest.approx(
         (440720.0, 60.0, 0.0, 3751320.0, 0.0, -60.0)
     )
@@ -69,7 +67,7 @@ def test_libertiff_basic():
 @pytest.mark.require_driver("GTiff")
 def test_libertiff_basic_compare_gtiff():
     ds = libertiff_open("data/byte.tif")
-    ds_ref = gdal.OpenEx("data/byte.tif", allowed_drivers=["GTiff"])
+    ds_ref = gdal.Open("data/byte.tif", allowed_drivers=["GTiff"])
     assert ds.ReadRaster() == ds_ref.ReadRaster()
     assert ds.ReadRaster(1, 2, 1, 1) == ds_ref.ReadRaster(1, 2, 1, 1)
     assert ds.ReadRaster(band_list=[1, 1]) == ds_ref.ReadRaster(band_list=[1, 1])
@@ -90,7 +88,7 @@ def test_libertiff_basic_compare_gtiff():
 def test_libertiff_3band_separate(GDAL_FORCE_CACHING):
     with gdal.config_option("GDAL_FORCE_CACHING", GDAL_FORCE_CACHING):
         ds = libertiff_open("data/rgbsmall.tif")
-    ds_ref = gdal.OpenEx("data/rgbsmall.tif", allowed_drivers=["GTiff"])
+    ds_ref = gdal.Open("data/rgbsmall.tif", allowed_drivers=["GTiff"])
     assert ds.ReadRaster() == ds_ref.ReadRaster()
     assert ds.GetRasterBand(2).ReadRaster() == ds_ref.GetRasterBand(2).ReadRaster()
     assert ds.ReadRaster(1, 2, 1, 1) == ds_ref.ReadRaster(1, 2, 1, 1)
@@ -119,7 +117,7 @@ def test_libertiff_3band_separate(GDAL_FORCE_CACHING):
 def test_libertiff_3band_pixel_interleaved(GDAL_FORCE_CACHING):
     with gdal.config_option("GDAL_FORCE_CACHING", GDAL_FORCE_CACHING):
         ds = libertiff_open("data/gtiff/rgbsmall_NONE.tif")
-    ds_ref = gdal.OpenEx("data/gtiff/rgbsmall_NONE.tif", allowed_drivers=["GTiff"])
+    ds_ref = gdal.Open("data/gtiff/rgbsmall_NONE.tif", allowed_drivers=["GTiff"])
     if False:
         assert ds.ReadRaster() == ds_ref.ReadRaster()
         assert ds.GetRasterBand(2).ReadRaster() == ds_ref.GetRasterBand(2).ReadRaster()
@@ -168,7 +166,7 @@ def test_libertiff_3band_pixel_interleaved(GDAL_FORCE_CACHING):
 def test_libertiff_4band_pixel_interleaved(GDAL_FORCE_CACHING):
     with gdal.config_option("GDAL_FORCE_CACHING", GDAL_FORCE_CACHING):
         ds = libertiff_open("data/stefan_full_rgba.tif")
-    ds_ref = gdal.OpenEx("data/stefan_full_rgba.tif", allowed_drivers=["GTiff"])
+    ds_ref = gdal.Open("data/stefan_full_rgba.tif", allowed_drivers=["GTiff"])
     assert ds.ReadRaster() == ds_ref.ReadRaster()
     assert ds.ReadRaster(buf_pixel_space=4, buf_band_space=1) == ds_ref.ReadRaster(
         buf_pixel_space=4, buf_band_space=1
@@ -333,7 +331,7 @@ def test_libertiff_check_byte(filename_middle):
     if "JPEG" in filename_middle:
         assert ds.GetRasterBand(1).Checksum() > 0
         if gdal.GetDriverByName("GTiff"):
-            ds_ref = gdal.OpenEx(
+            ds_ref = gdal.Open(
                 f"data/gtiff/byte_{filename_middle}.tif", allowed_drivers=["GTiff"]
             )
             assert ds.GetRasterBand(1).Checksum() == ds_ref.GetRasterBand(1).Checksum()
@@ -435,7 +433,7 @@ def test_libertiff_check_rgbsmall(filename_middle, NUM_THREADS):
     if "JPEG" in filename_middle:
         assert ds.GetRasterBand(1).Checksum() > 0
         if gdal.GetDriverByName("GTiff"):
-            ds_ref = gdal.OpenEx(
+            ds_ref = gdal.Open(
                 f"data/gtiff/rgbsmall_{filename_middle}.tif",
                 allowed_drivers=["GTiff"],
             )
@@ -889,7 +887,7 @@ def test_libertiff_srs_read_epsg4326_3855_geotiff1_1():
 def test_libertiff_srs_read_epsg4979_geotiff1_1():
     ds = libertiff_open("data/epsg4979_geotiff1_1.tif")
     sr = ds.GetSpatialRef()
-    assert sr.GetAuthorityCode(None) == "4979"
+    assert sr.GetAuthorityCode() == "4979"
 
 
 def test_libertiff_strip_block_size():
@@ -1013,3 +1011,34 @@ def test_libertiff_read_tiled_blockysize_larger_than_rasterysize():
 
     ds = libertiff_open("data/gtiff/tiled_blockysize_larger_than_rasterysize.tif")
     assert ds.ReadRaster() == array.array("B", [i for i in range(32)])
+
+
+def test_libertiff_read_uint16_nodata_65535_bigtiff():
+
+    ds = libertiff_open("data/gtiff/uint16_nodata_65535_bigtiff.tif")
+    assert ds.GetRasterBand(1).GetNoDataValue() == 65535
+
+
+###############################################################################
+# Test JPEG2000 compression
+
+
+@pytest.mark.require_driver("JP2OpenJPEG")
+def test_libertiff_read_jpeg2000():
+
+    ds = libertiff_open("data/gtiff/byte_jpeg2000.tif")
+    assert ds.GetRasterBand(1).Checksum() == 4672
+
+    ds = libertiff_open("data/gtiff/rgbsmall_jpeg2000.tif")
+    assert [ds.GetRasterBand(i + 1).Checksum() for i in range(3)] == [
+        21212,
+        21053,
+        21349,
+    ]
+
+    ds = libertiff_open("data/gtiff/rgbsmall_tiled_jpeg2000.tif")
+    assert [ds.GetRasterBand(i + 1).Checksum() for i in range(3)] == [
+        21212,
+        21053,
+        21349,
+    ]

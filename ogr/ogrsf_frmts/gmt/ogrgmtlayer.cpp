@@ -22,12 +22,10 @@
 
 OGRGmtLayer::OGRGmtLayer(GDALDataset *poDS, const char *pszFilename,
                          VSILFILE *fp, const OGRSpatialReference *poSRS,
-                         int bUpdateIn)
-    : m_poDS(poDS), poFeatureDefn(nullptr), iNextFID(0),
-      bUpdate(CPL_TO_BOOL(bUpdateIn)),
+                         bool bUpdateIn)
+    : m_poDS(poDS), poFeatureDefn(nullptr), iNextFID(0), bUpdate(bUpdateIn),
       // Assume header complete in readonly mode.
-      bHeaderComplete(CPL_TO_BOOL(!bUpdate)), bRegionComplete(false),
-      nRegionOffset(0),
+      bHeaderComplete(!bUpdate), bRegionComplete(false), nRegionOffset(0),
       m_fp(fp ? fp : VSIFOpenL(pszFilename, (bUpdateIn ? "r+" : "r"))),
       papszKeyedValues(nullptr), bValidFile(false)
 {
@@ -66,7 +64,7 @@ OGRGmtLayer::OGRGmtLayer(GDALDataset *poDS, const char *pszFilename,
                 break;
             }
 
-            if (STARTS_WITH_CI(osLine, "# REGION_STUB "))
+            if (cpl::starts_with_ci(osLine, "# REGION_STUB "))
                 nRegionOffset = nStartOfLine;
 
             for (int iKey = 0; papszKeyedValues != nullptr &&
@@ -632,6 +630,16 @@ OGRFeature *OGRGmtLayer::GetNextRawFeature()
                     }
                     break;
 
+                    case wkbMultiPoint:
+                    {
+                        OGRMultiPoint *poMP = poGeom->toMultiPoint();
+                        OGRPoint oPoint(dfX, dfY);
+                        if (nDim == 3)
+                            oPoint.setZ(dfZ);
+                        poMP->addGeometry(&oPoint);
+                    }
+                    break;
+
                     default:
                         CPLAssert(false);
                 }
@@ -734,8 +742,8 @@ OGRErr OGRGmtLayer::CompleteHeader(OGRGeometry *poThisGeom)
     {
         if (iField > 0)
         {
-            osFieldNames += "|";
-            osFieldTypes += "|";
+            osFieldNames += '|';
+            osFieldTypes += '|';
         }
 
         osFieldNames += poFeatureDefn->GetFieldDefn(iField)->GetNameRef();
@@ -834,7 +842,7 @@ OGRErr OGRGmtLayer::ICreateFeature(OGRFeature *poFeature)
             const char *pszRawValue = poFeature->GetFieldAsString(iField);
 
             if (iField > 0)
-                osFieldData += "|";
+                osFieldData += '|';
 
             // We do not want prefix spaces for numeric values.
             if (eFType == OFTInteger || eFType == OFTReal)
@@ -844,14 +852,14 @@ OGRErr OGRGmtLayer::ICreateFeature(OGRFeature *poFeature)
             if (strchr(pszRawValue, ' ') || strchr(pszRawValue, '|') ||
                 strchr(pszRawValue, '\t') || strchr(pszRawValue, '\n'))
             {
-                osFieldData += "\"";
+                osFieldData += '\"';
 
                 char *pszEscapedVal =
                     CPLEscapeString(pszRawValue, -1, CPLES_BackslashQuotable);
                 osFieldData += pszEscapedVal;
                 CPLFree(pszEscapedVal);
 
-                osFieldData += "\"";
+                osFieldData += '\"';
             }
             else
                 osFieldData += pszRawValue;
@@ -985,7 +993,7 @@ OGRErr OGRGmtLayer::IGetExtent(int iGeomField, OGREnvelope *psExtent,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRGmtLayer::TestCapability(const char *pszCap) const
+bool OGRGmtLayer::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, OLCRandomRead))

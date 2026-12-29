@@ -16,11 +16,13 @@
 
 #include "cpl_minixml.h"
 
+#include "gdalalgorithm.h"
 #include "gdal_frmts.h"
 
 #include <algorithm>
 #include <cassert>
 #include <cinttypes>
+#include <cmath>
 #include <limits>
 #include <future>
 #include <mutex>
@@ -119,9 +121,9 @@ static bool ExploreGroup(const std::shared_ptr<GDALGroup> &poGroup,
 const char *ZarrDataset::GetMetadataItem(const char *pszName,
                                          const char *pszDomain)
 {
-    if (pszDomain != nullptr && EQUAL(pszDomain, "SUBDATASETS"))
+    if (pszDomain != nullptr && EQUAL(pszDomain, GDAL_MDD_SUBDATASETS))
         return m_aosSubdatasets.FetchNameValue(pszName);
-    if (pszDomain != nullptr && EQUAL(pszDomain, "IMAGE_STRUCTURE"))
+    if (pszDomain != nullptr && EQUAL(pszDomain, GDAL_MDD_IMAGE_STRUCTURE))
         return GDALDataset::GetMetadataItem(pszName, pszDomain);
     return nullptr;
 }
@@ -132,11 +134,62 @@ const char *ZarrDataset::GetMetadataItem(const char *pszName,
 
 CSLConstList ZarrDataset::GetMetadata(const char *pszDomain)
 {
-    if (pszDomain != nullptr && EQUAL(pszDomain, "SUBDATASETS"))
+    if (pszDomain != nullptr && EQUAL(pszDomain, GDAL_MDD_SUBDATASETS))
         return m_aosSubdatasets.List();
-    if (pszDomain != nullptr && EQUAL(pszDomain, "IMAGE_STRUCTURE"))
+    if (pszDomain != nullptr && EQUAL(pszDomain, GDAL_MDD_IMAGE_STRUCTURE))
         return GDALDataset::GetMetadata(pszDomain);
     return nullptr;
+}
+
+/************************************************************************/
+/*                          IBuildOverviews()                           */
+/************************************************************************/
+
+CPLErr ZarrDataset::IBuildOverviews(const char *pszResampling, int nOverviews,
+                                    const int *panOverviewList,
+                                    int /* nListBands */,
+                                    const int * /*panBandList*/,
+                                    GDALProgressFunc pfnProgress,
+                                    void *pProgressData,
+                                    CSLConstList papszOptions)
+{
+    for (int i = 0; i < nBands; ++i)
+    {
+        auto poBand = cpl::down_cast<ZarrRasterBand *>(papoBands[i]);
+        for (auto &[_, value] : poBand->m_oMapOverview)
+        {
+            poBand->m_aoOverviewOld.push_back(std::move(value));
+        }
+        poBand->m_oMapOverview.clear();
+    }
+
+    if (m_poSingleArray)
+    {
+        return m_poSingleArray->BuildOverviews(pszResampling, nOverviews,
+                                               panOverviewList, pfnProgress,
+                                               pProgressData, papszOptions);
+    }
+    else
+    {
+        CPLErr eErr = CE_None;
+        for (int i = 0; i < nBands && eErr == CE_None; ++i)
+        {
+            std::unique_ptr<void, decltype(&GDALDestroyScaledProgress)>
+                pScaledProgress(
+                    GDALCreateScaledProgress(static_cast<double>(i) /
+                                                 static_cast<double>(nBands),
+                                             static_cast<double>(i + 1) /
+                                                 static_cast<double>(nBands),
+                                             pfnProgress, pProgressData),
+                    GDALDestroyScaledProgress);
+            eErr = cpl::down_cast<ZarrRasterBand *>(papoBands[i])
+                       ->m_poArray->BuildOverviews(
+                           pszResampling, nOverviews, panOverviewList,
+                           pScaledProgress ? GDALScaledProgress : nullptr,
+                           pScaledProgress.get(), papszOptions);
+        }
+        return eErr;
+    }
 }
 
 /************************************************************************/
@@ -370,8 +423,8 @@ GDALDataset *ZarrDataset::Open(GDALOpenInfo *poOpenInfo)
             osErrorMsg = "There is likely a quoting error of the whole "
                          "connection string.";
         }
-        else if (STARTS_WITH(osFilename.c_str(), "http://") ||
-                 STARTS_WITH(osFilename.c_str(), "https://"))
+        else if (cpl::starts_with(osFilename, "http://") ||
+                 cpl::starts_with(osFilename, "https://"))
         {
             osErrorMsg =
                 "The filename should likely be prefixed with /vsicurl/";
@@ -508,7 +561,7 @@ GDALDataset *ZarrDataset::Open(GDALOpenInfo *poOpenInfo)
                 {
                     auto poArray = poRG->OpenMDArrayFromFullname(osArrayName);
                     if (poArray && poArray->GetDimensionCount() >= 2 &&
-                        osArrayName.find("/ovr_") == std::string::npos)
+                        !cpl::contains(osArrayName, "/ovr_"))
                     {
                         if (osMainArray.empty())
                         {
@@ -626,7 +679,7 @@ GDALDataset *ZarrDataset::Open(GDALOpenInfo *poOpenInfo)
                         for (const auto &poDim : apoDims)
                         {
                             if (!osDim.empty())
-                                osDim += "x";
+                                osDim += 'x';
                             osDim += CPLSPrintf(
                                 "%" PRIu64,
                                 static_cast<uint64_t>(poDim->GetSize()));
@@ -715,7 +768,8 @@ GDALDataset *ZarrDataset::Open(GDALOpenInfo *poOpenInfo)
         }
         if (!poDS->m_aosSubdatasets.empty())
         {
-            poNewDS->SetMetadata(poDS->m_aosSubdatasets.List(), "SUBDATASETS");
+            poNewDS->SetMetadata(poDS->m_aosSubdatasets.List(),
+                                 GDAL_MDD_SUBDATASETS);
         }
         return poNewDS.release();
     }
@@ -1101,7 +1155,7 @@ void ZarrDriver::InitMetadata()
                 CPLCreateXMLNode(oTree.get(), CXT_Element, "Option");
             CPLAddXMLAttributeAndValue(psFormat, "name", "FORMAT");
             CPLAddXMLAttributeAndValue(psFormat, "type", "string-select");
-            CPLAddXMLAttributeAndValue(psFormat, "default", "ZARR_V2");
+            CPLAddXMLAttributeAndValue(psFormat, "default", "ZARR_V3");
             {
                 auto poValueNode =
                     CPLCreateXMLNode(psFormat, CXT_Element, "Value");
@@ -1138,7 +1192,8 @@ void ZarrDriver::InitMetadata()
 
             auto psInterleaveNode =
                 CPLCreateXMLNode(oTree.get(), CXT_Element, "Option");
-            CPLAddXMLAttributeAndValue(psInterleaveNode, "name", "INTERLEAVE");
+            CPLAddXMLAttributeAndValue(psInterleaveNode, "name",
+                                       GDALMD_INTERLEAVE);
             CPLAddXMLAttributeAndValue(psInterleaveNode, "type",
                                        "string-select");
             CPLAddXMLAttributeAndValue(psInterleaveNode, "default", "BAND");
@@ -1180,7 +1235,7 @@ ZarrDataset::CreateMultiDimensional(const char *pszFilename,
                                     CSLConstList papszOptions)
 {
     const char *pszFormat =
-        CSLFetchNameValueDef(papszOptions, "FORMAT", "ZARR_V2");
+        CSLFetchNameValueDef(papszOptions, "FORMAT", "ZARR_V3");
     std::shared_ptr<ZarrGroupBase> poRG;
     auto poSharedResource =
         ZarrSharedResource::Create(pszFilename, /*bUpdatable=*/true);
@@ -1258,22 +1313,21 @@ GDALDataset *ZarrDataset::Create(const char *pszName, int nXSize, int nYSize,
     {
         VSIStatBufL sStat;
         const bool bExists = VSIStatL(pszName, &sStat) == 0;
-        const bool bIsFile = bExists && !VSI_ISDIR(sStat.st_mode);
-        const bool bIsDirectory =
-            !bIsFile && ((bExists && VSI_ISDIR(sStat.st_mode)) ||
-                         !CPLStringList(VSIReadDirEx(pszName, 1)).empty());
-        if (bIsFile || bIsDirectory || bExists)
+        const char *pszObjType = nullptr;
+        if (bExists && !VSI_ISDIR(sStat.st_mode))
+            pszObjType = "File";
+        else if ((bExists /* && VSI_ISDIR(sStat.st_mode)*/) ||
+                 !CPLStringList(VSIReadDirEx(pszName, 1)).empty())
+            pszObjType = "Directory";
+        if (pszObjType)
         {
             CPLError(CE_Failure, CPLE_FileIO, "%s %s already exists.",
-                     bIsFile        ? "File"
-                     : bIsDirectory ? "Directory"
-                                    : "Object",
-                     pszName);
+                     pszObjType, pszName);
             return nullptr;
         }
 
         const char *pszFormat =
-            CSLFetchNameValueDef(papszOptions, "FORMAT", "ZARR_V2");
+            CSLFetchNameValueDef(papszOptions, "FORMAT", "ZARR_V3");
         auto poSharedResource =
             ZarrSharedResource::Create(pszName, /*bUpdatable=*/true);
         const bool bCreateZMetadata = CPLTestBool(CSLFetchNameValueDef(
@@ -1317,8 +1371,9 @@ GDALDataset *ZarrDataset::Create(const char *pszName, int nXSize, int nYSize,
 
         if (bAppendSubDS)
         {
-            VSIRmdir(
-                CPLFormFilenameSafe(pszName, pszArrayName, nullptr).c_str());
+            const std::string osFilename =
+                CPLFormFilenameSafe(pszName, pszArrayName, nullptr);
+            CPL_IGNORE_RET_VAL(VSIRmdir(osFilename.c_str()));
         }
         else
         {
@@ -1331,27 +1386,38 @@ GDALDataset *ZarrDataset::Create(const char *pszName, int nXSize, int nYSize,
             {
                 for (const char *pszFile : aosFiles)
                 {
+                    const std::string osFilename =
+                        CPLFormFilenameSafe(pszName, pszFile, nullptr);
                     if (pszArrayName && strcmp(pszFile, pszArrayName) == 0)
                     {
-                        VSIRmdir(CPLFormFilenameSafe(pszName, pszFile, nullptr)
-                                     .c_str());
+                        if (VSIRmdir(osFilename.c_str()) != 0)
+                        {
+                            CPLError(CE_Warning, CPLE_FileIO,
+                                     "Cannot remove %s", osFilename.c_str());
+                        }
                     }
                     else if (!pszArrayName &&
                              strcmp(pszFile,
                                     CPLGetBasenameSafe(pszName).c_str()) == 0)
                     {
-                        VSIRmdir(CPLFormFilenameSafe(pszName, pszFile, nullptr)
-                                     .c_str());
+                        if (VSIRmdir(osFilename.c_str()) != 0)
+                        {
+                            CPLError(CE_Warning, CPLE_FileIO,
+                                     "Cannot remove %s", osFilename.c_str());
+                        }
                     }
                     else if (strcmp(pszFile, ".zgroup") == 0 ||
                              strcmp(pszFile, ".zmetadata") == 0 ||
                              strcmp(pszFile, "zarr.json") == 0)
                     {
-                        VSIUnlink(CPLFormFilenameSafe(pszName, pszFile, nullptr)
-                                      .c_str());
+                        VSIUnlinkOrEmit(osFilename.c_str(), CE_Warning);
                     }
                 }
-                VSIRmdir(pszName);
+                if (VSIRmdir(pszName) != 0)
+                {
+                    CPLError(CE_Warning, CPLE_FileIO, "Cannot remove %s",
+                             pszName);
+                }
             }
         }
     };
@@ -1411,8 +1477,8 @@ GDALDataset *ZarrDataset::Create(const char *pszName, int nXSize, int nYSize,
 
     const bool bSingleArray =
         CPLTestBool(CSLFetchNameValueDef(papszOptions, "SINGLE_ARRAY", "YES"));
-    const bool bBandInterleave =
-        EQUAL(CSLFetchNameValueDef(papszOptions, "INTERLEAVE", "BAND"), "BAND");
+    const bool bBandInterleave = EQUAL(
+        CSLFetchNameValueDef(papszOptions, GDALMD_INTERLEAVE, "BAND"), "BAND");
     std::shared_ptr<GDALDimension> poBandDim(
         (bSingleArray && nBandsIn > 1)
             ? poRG->CreateDimension("Band", std::string(), std::string(),
@@ -1437,15 +1503,16 @@ GDALDataset *ZarrDataset::Create(const char *pszName, int nXSize, int nYSize,
         CPL_IGNORE_RET_VAL(poBandDim);
         poDS->m_poSingleArray =
             std::dynamic_pointer_cast<ZarrArray>(poRG->CreateMDArray(
-                osNonNullArrayName.c_str(), apoDims,
+                osNonNullArrayName, apoDims,
                 GDALExtendedDataType::Create(eType), papszOptions));
         if (!poDS->m_poSingleArray)
         {
             CleanupCreatedFiles();
             return nullptr;
         }
-        poDS->SetMetadataItem("INTERLEAVE", bBandInterleave ? "BAND" : "PIXEL",
-                              "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_INTERLEAVE,
+                              bBandInterleave ? "BAND" : "PIXEL",
+                              GDAL_MDD_IMAGE_STRUCTURE);
         if (bBandInterleave)
         {
             const char *pszBlockSize =
@@ -1457,17 +1524,18 @@ GDALDataset *ZarrDataset::Create(const char *pszName, int nXSize, int nYSize,
                 if (aosTokens.size() == 3 && atoi(aosTokens[0]) == nBandsIn)
                 {
                     // Actually expose as pixel interleaved
-                    poDS->SetMetadataItem("INTERLEAVE", "PIXEL",
-                                          "IMAGE_STRUCTURE");
+                    poDS->SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                          GDAL_MDD_IMAGE_STRUCTURE);
                 }
             }
         }
         for (int i = 0; i < nBandsIn; i++)
         {
-            auto poSlicedArray = poDS->m_poSingleArray->GetView(
-                CPLSPrintf(bBandInterleave ? "[%d,::,::]" : "[::,::,%d]", i));
-            poDS->SetBand(i + 1,
-                          std::make_unique<ZarrRasterBand>(poSlicedArray));
+            const std::string viewDef =
+                CPLSPrintf(bBandInterleave ? "[%d,::,::]" : "[::,::,%d]", i);
+            auto poSlicedArray = poDS->m_poSingleArray->GetView(viewDef);
+            poDS->SetBand(i + 1, std::make_unique<ZarrRasterBand>(poSlicedArray,
+                                                                  viewDef));
         }
     }
     else
@@ -1517,13 +1585,142 @@ CPLErr ZarrDataset::FlushCache(bool bAtClosing)
 
     if (bAtClosing && m_poSingleArray)
     {
-        bool bFound = false;
+        auto poFirstBand = cpl::down_cast<ZarrRasterBand *>(papoBands[0]);
+        if (poFirstBand->m_dfNoData.has_value())
+        {
+            const double dfFirstBandNoData =
+                poFirstBand->m_dfNoData.value_or(0);
+            bool bSameValue = true;
+            for (int i = 1; bSameValue && i < nBands; ++i)
+            {
+                auto poBand = cpl::down_cast<ZarrRasterBand *>(papoBands[i]);
+                const double dfNoData = poBand->m_dfNoData.value_or(0);
+                bSameValue =
+                    poBand->m_dfNoData.has_value() &&
+                    ((std::isnan(dfFirstBandNoData) && std::isnan(dfNoData)) ||
+                     (dfFirstBandNoData == dfNoData));
+            }
+            if (!bSameValue)
+            {
+                CPLError(CE_Failure, CPLE_NotSupported,
+                         "Not all bands have the same nodata value. It will be "
+                         "ignored as the array can only have a single nodata "
+                         "value for all bands.");
+                eErr = CE_Failure;
+            }
+            else
+            {
+                m_poSingleArray->SetNoDataValue(dfFirstBandNoData);
+            }
+        }
+        else if (poFirstBand->m_nNoDataInt64.has_value())
+        {
+            const auto nFirstBandNoData =
+                poFirstBand->m_nNoDataInt64.value_or(0);
+            bool bSameValue = true;
+            for (int i = 1; bSameValue && i < nBands; ++i)
+            {
+                auto poBand = cpl::down_cast<ZarrRasterBand *>(papoBands[i]);
+                bSameValue =
+                    poBand->m_nNoDataInt64.has_value() &&
+                    nFirstBandNoData == poBand->m_nNoDataInt64.value_or(0);
+            }
+            if (!bSameValue)
+            {
+                CPLError(CE_Failure, CPLE_NotSupported,
+                         "Not all bands have the same nodata value. It will be "
+                         "ignored as the array can only have a single nodata "
+                         "value for all bands.");
+                eErr = CE_Failure;
+            }
+            else
+            {
+                m_poSingleArray->SetNoDataValue(nFirstBandNoData);
+            }
+        }
+        else if (poFirstBand->m_nNoDataUInt64.has_value())
+        {
+            const auto nFirstBandNoData =
+                poFirstBand->m_nNoDataUInt64.value_or(0);
+            bool bSameValue = true;
+            for (int i = 1; bSameValue && i < nBands; ++i)
+            {
+                auto poBand = cpl::down_cast<ZarrRasterBand *>(papoBands[i]);
+                bSameValue =
+                    poBand->m_nNoDataUInt64.has_value() &&
+                    nFirstBandNoData == poBand->m_nNoDataUInt64.value_or(0);
+            }
+            if (!bSameValue)
+            {
+                CPLError(CE_Failure, CPLE_NotSupported,
+                         "Not all bands have the same nodata value. It will be "
+                         "ignored as the array can only have a single nodata "
+                         "value for all bands.");
+                eErr = CE_Failure;
+            }
+            else
+            {
+                m_poSingleArray->SetNoDataValue(nFirstBandNoData);
+            }
+        }
+
+        if (poFirstBand->m_dfOffset.has_value())
+        {
+            const double dfOffsetFirstBand =
+                poFirstBand->m_dfOffset.value_or(0);
+            bool bSameValue = true;
+            for (int i = 1; bSameValue && i < nBands; ++i)
+            {
+                auto poBand = cpl::down_cast<ZarrRasterBand *>(papoBands[i]);
+                bSameValue =
+                    poBand->m_dfOffset.has_value() &&
+                    dfOffsetFirstBand == poBand->m_dfOffset.value_or(0);
+            }
+            if (!bSameValue)
+            {
+                CPLError(CE_Failure, CPLE_NotSupported,
+                         "Not all bands have the same offset value. It will be "
+                         "ignored as the array can only have a single offset "
+                         "value for all bands.");
+                eErr = CE_Failure;
+            }
+            else
+            {
+                m_poSingleArray->SetOffset(dfOffsetFirstBand);
+            }
+        }
+
+        if (poFirstBand->m_dfScale.has_value())
+        {
+            const double dfScaleFirstBand = poFirstBand->m_dfScale.value_or(0);
+            bool bSameValue = true;
+            for (int i = 1; bSameValue && i < nBands; ++i)
+            {
+                auto poBand = cpl::down_cast<ZarrRasterBand *>(papoBands[i]);
+                bSameValue = poBand->m_dfScale.has_value() &&
+                             dfScaleFirstBand == poBand->m_dfScale.value_or(0);
+            }
+            if (!bSameValue)
+            {
+                CPLError(CE_Failure, CPLE_NotSupported,
+                         "Not all bands have the same scale value. It will be "
+                         "ignored as the array can only have a single scale "
+                         "value for all bands.");
+                eErr = CE_Failure;
+            }
+            else
+            {
+                m_poSingleArray->SetScale(dfScaleFirstBand);
+            }
+        }
+
+        bool bFoundColorInterp = false;
         for (int i = 0; i < nBands; ++i)
         {
             if (papoBands[i]->GetColorInterpretation() != GCI_Undefined)
-                bFound = true;
+                bFoundColorInterp = true;
         }
-        if (bFound)
+        if (bFoundColorInterp)
         {
             const auto oStringDT = GDALExtendedDataType::CreateString();
             auto poAttr = m_poSingleArray->GetAttribute("COLOR_INTERPRETATION");
@@ -1583,11 +1780,20 @@ std::shared_ptr<GDALGroup> ZarrDataset::GetRootGroup() const
 
 const OGRSpatialReference *ZarrDataset::GetSpatialRef() const
 {
-    if (nBands >= 1)
+    if (m_poSingleArray)
+    {
+        return m_poSingleArray->GetSpatialRef().get();
+    }
+    else if (nBands >= 1)
+    {
         return cpl::down_cast<ZarrRasterBand *>(papoBands[0])
             ->m_poArray->GetSpatialRef()
             .get();
-    return nullptr;
+    }
+    else
+    {
+        return nullptr;
+    }
 }
 
 /************************************************************************/
@@ -1596,10 +1802,17 @@ const OGRSpatialReference *ZarrDataset::GetSpatialRef() const
 
 CPLErr ZarrDataset::SetSpatialRef(const OGRSpatialReference *poSRS)
 {
-    for (int i = 0; i < nBands; ++i)
+    if (m_poSingleArray)
     {
-        cpl::down_cast<ZarrRasterBand *>(papoBands[i])
-            ->m_poArray->SetSpatialRef(poSRS);
+        m_poSingleArray->SetSpatialRef(poSRS);
+    }
+    else
+    {
+        for (int i = 0; i < nBands; ++i)
+        {
+            cpl::down_cast<ZarrRasterBand *>(papoBands[i])
+                ->m_poArray->SetSpatialRef(poSRS);
+        }
     }
     return CE_None;
 }
@@ -1787,11 +2000,14 @@ CPLErr ZarrDataset::SetMetadata(CSLConstList papszMetadata,
 /*                   ZarrRasterBand::ZarrRasterBand()                   */
 /************************************************************************/
 
-ZarrRasterBand::ZarrRasterBand(const std::shared_ptr<GDALMDArray> &poArray)
-    : m_poArray(poArray)
+ZarrRasterBand::ZarrRasterBand(const std::shared_ptr<GDALMDArray> &poArray,
+                               const std::string &viewDef)
+    : m_poArray(poArray), m_osViewDef(viewDef)
 {
     assert(poArray->GetDimensionCount() == 2);
     eDataType = poArray->GetDataType().GetNumericDataType();
+    nRasterXSize = static_cast<int>(poArray->GetDimensions()[1]->GetSize());
+    nRasterYSize = static_cast<int>(poArray->GetDimensions()[0]->GetSize());
     nBlockXSize = static_cast<int>(poArray->GetBlockSize()[1]);
     nBlockYSize = static_cast<int>(poArray->GetBlockSize()[0]);
 }
@@ -1802,6 +2018,12 @@ ZarrRasterBand::ZarrRasterBand(const std::shared_ptr<GDALMDArray> &poArray)
 
 double ZarrRasterBand::GetNoDataValue(int *pbHasNoData)
 {
+    if (m_dfNoData.has_value())
+    {
+        if (pbHasNoData)
+            *pbHasNoData = true;
+        return m_dfNoData.value();
+    }
     bool bHasNodata = false;
     const auto res = m_poArray->GetNoDataValueAsDouble(&bHasNodata);
     if (pbHasNoData)
@@ -1815,6 +2037,12 @@ double ZarrRasterBand::GetNoDataValue(int *pbHasNoData)
 
 int64_t ZarrRasterBand::GetNoDataValueAsInt64(int *pbHasNoData)
 {
+    if (m_nNoDataInt64.has_value())
+    {
+        if (pbHasNoData)
+            *pbHasNoData = true;
+        return m_nNoDataInt64.value();
+    }
     bool bHasNodata = false;
     const auto res = m_poArray->GetNoDataValueAsInt64(&bHasNodata);
     if (pbHasNoData)
@@ -1828,6 +2056,12 @@ int64_t ZarrRasterBand::GetNoDataValueAsInt64(int *pbHasNoData)
 
 uint64_t ZarrRasterBand::GetNoDataValueAsUInt64(int *pbHasNoData)
 {
+    if (m_nNoDataUInt64.has_value())
+    {
+        if (pbHasNoData)
+            *pbHasNoData = true;
+        return m_nNoDataUInt64.value();
+    }
     bool bHasNodata = false;
     const auto res = m_poArray->GetNoDataValueAsUInt64(&bHasNodata);
     if (pbHasNoData)
@@ -1841,7 +2075,13 @@ uint64_t ZarrRasterBand::GetNoDataValueAsUInt64(int *pbHasNoData)
 
 CPLErr ZarrRasterBand::SetNoDataValue(double dfNoData)
 {
-    return m_poArray->SetNoDataValue(dfNoData) ? CE_None : CE_Failure;
+    auto poGDS = cpl::down_cast<ZarrDataset *>(poDS);
+    if (!poGDS->m_poSingleArray)
+    {
+        return m_poArray->SetNoDataValue(dfNoData) ? CE_None : CE_Failure;
+    }
+    m_dfNoData = dfNoData;
+    return CE_None;
 }
 
 /************************************************************************/
@@ -1850,7 +2090,13 @@ CPLErr ZarrRasterBand::SetNoDataValue(double dfNoData)
 
 CPLErr ZarrRasterBand::SetNoDataValueAsInt64(int64_t nNoData)
 {
-    return m_poArray->SetNoDataValue(nNoData) ? CE_None : CE_Failure;
+    auto poGDS = cpl::down_cast<ZarrDataset *>(poDS);
+    if (!poGDS->m_poSingleArray)
+    {
+        return m_poArray->SetNoDataValue(nNoData) ? CE_None : CE_Failure;
+    }
+    m_nNoDataInt64 = nNoData;
+    return CE_None;
 }
 
 /************************************************************************/
@@ -1859,7 +2105,13 @@ CPLErr ZarrRasterBand::SetNoDataValueAsInt64(int64_t nNoData)
 
 CPLErr ZarrRasterBand::SetNoDataValueAsUInt64(uint64_t nNoData)
 {
-    return m_poArray->SetNoDataValue(nNoData) ? CE_None : CE_Failure;
+    auto poGDS = cpl::down_cast<ZarrDataset *>(poDS);
+    if (!poGDS->m_poSingleArray)
+    {
+        return m_poArray->SetNoDataValue(nNoData) ? CE_None : CE_Failure;
+    }
+    m_nNoDataUInt64 = nNoData;
+    return CE_None;
 }
 
 /************************************************************************/
@@ -1868,6 +2120,12 @@ CPLErr ZarrRasterBand::SetNoDataValueAsUInt64(uint64_t nNoData)
 
 double ZarrRasterBand::GetOffset(int *pbSuccess)
 {
+    if (m_dfOffset.has_value())
+    {
+        if (pbSuccess)
+            *pbSuccess = true;
+        return m_dfOffset.value();
+    }
     bool bHasValue = false;
     double dfRet = m_poArray->GetOffset(&bHasValue);
     if (pbSuccess)
@@ -1881,7 +2139,13 @@ double ZarrRasterBand::GetOffset(int *pbSuccess)
 
 CPLErr ZarrRasterBand::SetOffset(double dfNewOffset)
 {
-    return m_poArray->SetOffset(dfNewOffset) ? CE_None : CE_Failure;
+    auto poGDS = cpl::down_cast<ZarrDataset *>(poDS);
+    if (!poGDS->m_poSingleArray)
+    {
+        return m_poArray->SetOffset(dfNewOffset) ? CE_None : CE_Failure;
+    }
+    m_dfOffset = dfNewOffset;
+    return CE_None;
 }
 
 /************************************************************************/
@@ -1890,6 +2154,12 @@ CPLErr ZarrRasterBand::SetOffset(double dfNewOffset)
 
 double ZarrRasterBand::GetScale(int *pbSuccess)
 {
+    if (m_dfScale.has_value())
+    {
+        if (pbSuccess)
+            *pbSuccess = true;
+        return m_dfScale.value();
+    }
     bool bHasValue = false;
     double dfRet = m_poArray->GetScale(&bHasValue);
     if (pbSuccess)
@@ -1903,7 +2173,13 @@ double ZarrRasterBand::GetScale(int *pbSuccess)
 
 CPLErr ZarrRasterBand::SetScale(double dfNewScale)
 {
-    return m_poArray->SetScale(dfNewScale) ? CE_None : CE_Failure;
+    auto poGDS = cpl::down_cast<ZarrDataset *>(poDS);
+    if (!poGDS->m_poSingleArray)
+    {
+        return m_poArray->SetScale(dfNewScale) ? CE_None : CE_Failure;
+    }
+    m_dfScale = dfNewScale;
+    return CE_None;
 }
 
 /************************************************************************/
@@ -1964,6 +2240,52 @@ CPLErr ZarrRasterBand::SetColorInterpretation(GDALColorInterp eColorInterp)
         }
     }
     return CE_None;
+}
+
+/************************************************************************/
+/*                          GetOverviewCount()                          */
+/************************************************************************/
+
+int ZarrRasterBand::GetOverviewCount()
+{
+    auto poGDS = cpl::down_cast<ZarrDataset *>(poDS);
+    if (poGDS->m_poSingleArray)
+        return poGDS->m_poSingleArray->GetOverviewCount();
+    return m_poArray->GetOverviewCount();
+}
+
+/************************************************************************/
+/*                            GetOverview()                             */
+/************************************************************************/
+
+GDALRasterBand *ZarrRasterBand::GetOverview(int idx)
+{
+    auto oIter = m_oMapOverview.find(idx);
+    if (oIter != m_oMapOverview.end())
+        return oIter->second.get();
+    auto poGDS = cpl::down_cast<ZarrDataset *>(poDS);
+    if (poGDS->m_poSingleArray)
+    {
+        auto ovrArray = poGDS->m_poSingleArray->GetOverview(idx);
+        if (!ovrArray)
+            return nullptr;
+        auto ovrArrayView = ovrArray->GetView(m_osViewDef);
+        if (!ovrArrayView)
+            return nullptr;  // not supposed to happen
+        return m_oMapOverview
+            .insert({idx, std::make_unique<ZarrRasterBand>(ovrArrayView,
+                                                           m_osViewDef)})
+            .first->second.get();
+    }
+    else
+    {
+        auto ovrArray = m_poArray->GetOverview(idx);
+        if (!ovrArray)
+            return nullptr;  // not supposed to happen
+        return m_oMapOverview
+            .insert({idx, std::make_unique<ZarrRasterBand>(ovrArray)})
+            .first->second.get();
+    }
 }
 
 /************************************************************************/
@@ -2210,6 +2532,93 @@ GDALDataset *ZarrDataset::CreateCopy(const char *pszFilename,
 }
 
 /************************************************************************/
+/*               ZARRAddGeoreferencingConventionAlgorithm               */
+/************************************************************************/
+
+#ifndef _
+#define _(x) (x)
+#endif
+
+namespace
+{
+class ZARRAddGeoreferencingConventionAlgorithm final : public GDALAlgorithm
+{
+  public:
+    ZARRAddGeoreferencingConventionAlgorithm()
+        : GDALAlgorithm(
+              "add-georeferencing-convention",
+              std::string("Add a georeferencing convention to an existing ZARR "
+                          "dataset"),
+              "/programs/gdal_driver_zarr_add_georeferencing_convention.html")
+    {
+        AddProgressArg(/* hidden = */ true);
+        AddInputDatasetArg(&m_dataset,
+                           GDAL_OF_MULTIDIM_RASTER | GDAL_OF_UPDATE);
+        AddArg("convention", 0, _("Georeferencing convention"),
+               &m_georeferencingConvention)
+            .SetRequired()
+            .SetPositional()
+            .SetChoices("GDAL", "spatial_proj");
+    }
+
+  protected:
+    bool RunImpl(GDALProgressFunc, void *) override;
+
+  private:
+    GDALArgDatasetValue m_dataset{};
+    std::string m_georeferencingConvention{};
+};
+
+bool ZARRAddGeoreferencingConventionAlgorithm::RunImpl(GDALProgressFunc, void *)
+{
+    auto poDS = dynamic_cast<ZarrDataset *>(m_dataset.GetDatasetRef());
+    if (!poDS)
+    {
+        ReportError(CE_Failure, CPLE_AppDefined, "%s is not a ZARR dataset",
+                    m_dataset.GetName().c_str());
+        return false;
+    }
+
+    auto poRG = poDS->GetRootGroup();
+    CPLAssert(poRG);
+
+    poRG->RecursivelyVisitArrays(
+        [this](const std::shared_ptr<GDALMDArray> &poArray)
+        {
+            ZarrArray *poZarrArray = dynamic_cast<ZarrArray *>(poArray.get());
+            if (poZarrArray && poZarrArray->GetSpatialRef())
+            {
+                CPLStringList aosOptions;
+                aosOptions.SetNameValue("GEOREFERENCING_CONVENTION",
+                                        m_georeferencingConvention.c_str());
+                poZarrArray->SetCreationOptions(aosOptions.List());
+                poZarrArray->InvalidateGeoreferencing();
+            }
+        });
+
+    return true;
+}
+}  // namespace
+
+/************************************************************************/
+/*                   ZarrDriverInstantiateAlgorithm()                   */
+/************************************************************************/
+
+static GDALAlgorithm *
+ZarrDriverInstantiateAlgorithm(const std::vector<std::string> &aosPath)
+{
+    if (aosPath.size() == 1 && aosPath[0] == "add-georeferencing-convention")
+    {
+        return std::make_unique<ZARRAddGeoreferencingConventionAlgorithm>()
+            .release();
+    }
+    else
+    {
+        return nullptr;
+    }
+}
+
+/************************************************************************/
 /*                         GDALRegister_Zarr()                          */
 /************************************************************************/
 
@@ -2224,6 +2633,10 @@ void GDALRegister_Zarr()
     GDALDriver *poDriver = new ZarrDriver();
     ZARRDriverSetCommonMetadata(poDriver);
 
+#ifdef HAVE_PCODEC
+    poDriver->SetMetadataItem("HAVE_PCODEC", "YES");
+#endif
+
     poDriver->pfnOpen = ZarrDataset::Open;
     poDriver->pfnCreateMultiDimensional = ZarrDataset::CreateMultiDimensional;
     poDriver->pfnCreate = ZarrDataset::Create;
@@ -2232,6 +2645,7 @@ void GDALRegister_Zarr()
     poDriver->pfnRename = ZarrDatasetRename;
     poDriver->pfnCopyFiles = ZarrDatasetCopyFiles;
     poDriver->pfnClearCaches = ZarrDriverClearCaches;
+    poDriver->pfnInstantiateAlgorithm = ZarrDriverInstantiateAlgorithm;
 
     GetGDALDriverManager()->RegisterDriver(poDriver);
 }

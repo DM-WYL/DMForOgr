@@ -18,8 +18,8 @@
 
 typedef struct
 {
-    OGRBoolean bEmpty;
-    OGRBoolean bExtended;
+    bool bEmpty;
+    bool bExtended;
     OGRwkbByteOrder eByteOrder;
     int iSrsId;
     bool bExtentHasXY;
@@ -44,8 +44,9 @@ OGRwkbGeometryType GPkgGeometryTypeToWKB(const char *pszGpkgType, bool bHasZ,
 GByte *GPkgGeometryFromOGR(const OGRGeometry *poGeometry, int iSrsId,
                            const OGRGeomCoordinateBinaryPrecision *psPrecision,
                            size_t *pnWkbLen);
-OGRGeometry *GPkgGeometryToOGR(const GByte *pabyGpkg, size_t nGpkgLen,
-                               OGRSpatialReference *poSrs);
+std::unique_ptr<OGRGeometry> GPkgGeometryToOGR(const GByte *pabyGpkg,
+                                               size_t nGpkgLen,
+                                               OGRSpatialReference *poSrs);
 
 OGRErr GPkgHeaderFromWKB(const GByte *pabyGpkg, size_t nGpkgLen,
                          GPkgHeader *poHeader);

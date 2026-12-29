@@ -126,8 +126,8 @@ EHdrRasterBand::EHdrRasterBand(GDALDataset *poDSIn, int nBandIn,
         nBlockXSize = poDS->GetRasterXSize();
         nBlockYSize = 1;
 
-        SetMetadataItem("NBITS", CPLString().Printf("%d", nBits),
-                        "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_NBITS, CPLString().Printf("%d", nBits),
+                        GDAL_MDD_IMAGE_STRUCTURE);
     }
 }
 
@@ -536,7 +536,9 @@ void EHdrDataset::RewriteCLR(GDALRasterBand *poBand) const
     }
     else
     {
-        VSIUnlink(osCLRFilename);
+        VSIStatBufL sStatBuf;
+        if (VSIStatL(osCLRFilename.c_str(), &sStatBuf) == 0)
+            VSIUnlinkOrEmit(osCLRFilename, CE_Failure);
     }
 }
 
@@ -707,8 +709,7 @@ CPLErr EHdrDataset::RewriteSTX() const
     bool bOK = true;
     for (int i = 0; bOK && i < nBands; ++i)
     {
-        EHdrRasterBand *poBand =
-            reinterpret_cast<EHdrRasterBand *>(papoBands[i]);
+        EHdrRasterBand *poBand = cpl::down_cast<EHdrRasterBand *>(papoBands[i]);
         bOK &= VSIFPrintfL(fp, "%d %.10f %.10f ", i + 1, poBand->dfMin,
                            poBand->dfMax) >= 0;
         if (poBand->minmaxmeanstddev & HAS_MEAN_FLAG)
@@ -755,7 +756,7 @@ CPLErr EHdrDataset::ReadSTX() const
             if (i > 0 && i <= nBands)
             {
                 EHdrRasterBand *poBand =
-                    reinterpret_cast<EHdrRasterBand *>(papoBands[i - 1]);
+                    cpl::down_cast<EHdrRasterBand *>(papoBands[i - 1]);
                 poBand->dfMin = CPLAtof(papszTokens[1]);
                 poBand->dfMax = CPLAtof(papszTokens[2]);
 
@@ -846,8 +847,7 @@ CPLString EHdrDataset::GetImageRepFilename(const char *pszFilename)
                 CPLFree(cwd);
             }
         }
-        while (dirName[0] != 0 && EQUAL(dirName, ".") == FALSE &&
-               EQUAL(dirName, "/") == FALSE)
+        while (!dirName.empty() && dirName != "." && dirName != "/")
         {
             osImageRepFilename =
                 CPLFormCIFilenameSafe(dirName.c_str(), "image", "rep");
@@ -856,7 +856,7 @@ CPLString EHdrDataset::GetImageRepFilename(const char *pszFilename)
                 return osImageRepFilename;
 
             // Don't try to recurse above the 'image' subdirectory.
-            if (EQUAL(dirName, "image"))
+            if (cpl::equals_ci(dirName, "image"))
             {
                 break;
             }
@@ -961,7 +961,8 @@ GDALDataset *EHdrDataset::Open(GDALOpenInfo *poOpenInfo, bool bFileSizeCheck)
         osHDRFilename = CPLFormCIFilenameSafe(osPath, osName, pszHeaderExt);
     }
 
-    const bool bSelectedHDR = EQUAL(osHDRFilename, poOpenInfo->pszFilename);
+    const bool bSelectedHDR =
+        cpl::equals_ci(osHDRFilename, poOpenInfo->pszFilename);
 
     // Do we have a .hdr file?
     VSILFILE *fp = VSIFOpenL(osHDRFilename, "r");
@@ -1073,7 +1074,7 @@ GDALDataset *EHdrDataset::Open(GDALOpenInfo *poOpenInfo, bool bFileSizeCheck)
             dfNoData = CPLAtofM(papszTokens[1]);
             bNoDataSet = TRUE;
         }
-        else if (EQUAL(papszTokens[0], "NBITS"))
+        else if (EQUAL(papszTokens[0], GDALMD_NBITS))
         {
             nBits = atoi(papszTokens[1]);
         }
@@ -1532,54 +1533,26 @@ GDALDataset *EHdrDataset::Open(GDALOpenInfo *poOpenInfo, bool bFileSizeCheck)
 
     // Only read the .clr for byte, int16 or uint16 bands.
     if (nItemSize <= 2)
-        fp = VSIFOpenL(osCLRFilename.c_str(), "r");
-    else
-        fp = nullptr;
-
-    if (fp != nullptr)
     {
-        std::shared_ptr<GDALRasterAttributeTable> poRat(
-            new GDALDefaultRasterAttributeTable());
-        poRat->CreateColumn("Value", GFT_Integer, GFU_Generic);
-        poRat->CreateColumn("Red", GFT_Integer, GFU_Red);
-        poRat->CreateColumn("Green", GFT_Integer, GFU_Green);
-        poRat->CreateColumn("Blue", GFT_Integer, GFU_Blue);
-
-        poDS->m_poColorTable.reset(new GDALColorTable());
-
-        bool bHasFoundNonCTValues = false;
-        int nRatRow = 0;
-
-        while (true)
+        auto poRAT = GDALLoadEsriCLRAsRAT(osCLRFilename.c_str());
+        if (poRAT && poRAT->GetColumnCount() == 4)
         {
-            pszLine = CPLReadLineL(fp);
-            if (!pszLine)
-                break;
+            poDS->m_poColorTable = std::make_unique<GDALColorTable>();
 
-            if (*pszLine == '#' || *pszLine == '!')
-                continue;
+            bool bHasFoundNonCTValues = false;
 
-            char **papszValues =
-                CSLTokenizeString2(pszLine, "\t ", CSLT_HONOURSTRINGS);
-
-            if (CSLCount(papszValues) >= 4)
+            for (int iRow = 0; iRow < poRAT->GetRowCount(); ++iRow)
             {
-                const int nIndex = atoi(papszValues[0]);
-                poRat->SetValue(nRatRow, 0, nIndex);
-                poRat->SetValue(nRatRow, 1, atoi(papszValues[1]));
-                poRat->SetValue(nRatRow, 2, atoi(papszValues[2]));
-                poRat->SetValue(nRatRow, 3, atoi(papszValues[3]));
-                nRatRow++;
-
+                const int nIndex = poRAT->GetValueAsInt(iRow, 0);
                 if (nIndex >= 0 && nIndex < 65536)
                 {
                     const GDALColorEntry oEntry = {
-                        static_cast<short>(
-                            std::clamp(atoi(papszValues[1]), 0, 255)),  // Red
-                        static_cast<short>(
-                            std::clamp(atoi(papszValues[2]), 0, 255)),  // Green
-                        static_cast<short>(
-                            std::clamp(atoi(papszValues[3]), 0, 255)),  // Blue
+                        static_cast<short>(std::clamp(
+                            poRAT->GetValueAsInt(iRow, 1), 0, 255)),  // Red
+                        static_cast<short>(std::clamp(
+                            poRAT->GetValueAsInt(iRow, 2), 0, 255)),  // Green
+                        static_cast<short>(std::clamp(
+                            poRAT->GetValueAsInt(iRow, 3), 0, 255)),  // Blue
                         255};
 
                     poDS->m_poColorTable->SetColorEntry(nIndex, &oEntry);
@@ -1591,32 +1564,28 @@ GDALDataset *EHdrDataset::Open(GDALOpenInfo *poOpenInfo, bool bFileSizeCheck)
                     //   http://www.ngdc.noaa.gov/mgg/topo/elev/esri/clr/
                     // But, there's no way of representing them with GDAL color
                     // table model.
-                    if (!bHasFoundNonCTValues)
-                        CPLDebug("EHdr", "Ignoring color index : %d", nIndex);
+                    CPLDebug("EHdr", "Ignoring color index : %d", nIndex);
                     bHasFoundNonCTValues = true;
+                    break;
                 }
             }
 
-            CSLDestroy(papszValues);
+            if (bHasFoundNonCTValues)
+            {
+                poDS->m_poRAT.reset(poRAT.release());
+            }
+
+            for (int i = 1; i <= poDS->nBands; i++)
+            {
+                EHdrRasterBand *poBand =
+                    cpl::down_cast<EHdrRasterBand *>(poDS->GetRasterBand(i));
+                poBand->m_poColorTable = poDS->m_poColorTable;
+                poBand->m_poRAT = poDS->m_poRAT;
+                poBand->SetColorInterpretation(GCI_PaletteIndex);
+            }
+
+            poDS->bCLRDirty = false;
         }
-
-        CPL_IGNORE_RET_VAL(VSIFCloseL(fp));
-
-        if (bHasFoundNonCTValues)
-        {
-            poDS->m_poRAT.swap(poRat);
-        }
-
-        for (int i = 1; i <= poDS->nBands; i++)
-        {
-            EHdrRasterBand *poBand =
-                cpl::down_cast<EHdrRasterBand *>(poDS->GetRasterBand(i));
-            poBand->m_poColorTable = poDS->m_poColorTable;
-            poBand->m_poRAT = poDS->m_poRAT;
-            poBand->SetColorInterpretation(GCI_PaletteIndex);
-        }
-
-        poDS->bCLRDirty = false;
     }
 
     // Read statistics (.STX).
@@ -1693,7 +1662,7 @@ GDALDataset *EHdrDataset::Create(const char *pszFilename, int nXSize,
     }
 
     // Decide how many bits the file should have.
-    const char *pszNBITS = CSLFetchNameValue(papszParamList, "NBITS");
+    const char *pszNBITS = CSLFetchNameValue(papszParamList, GDALMD_NBITS);
     const int nBits =
         pszNBITS ? atoi(pszNBITS) : GDALGetDataTypeSizeBits(eType);
     if (nBits <= 0 || nXSize > (static_cast<int64_t>(INT_MAX) * 8 - 7) / nBits)
@@ -1772,12 +1741,13 @@ GDALDataset *EHdrDataset::CreateCopy(const char *pszFilename,
 
     // Ensure we pass on NBITS and PIXELTYPE structure information.
     auto poSrcBand = poSrcDS->GetRasterBand(1);
-    if (poSrcBand->GetMetadataItem("NBITS", "IMAGE_STRUCTURE") != nullptr &&
-        CSLFetchNameValue(papszOptions, "NBITS") == nullptr)
+    if (poSrcBand->GetMetadataItem(GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE) !=
+            nullptr &&
+        CSLFetchNameValue(papszOptions, GDALMD_NBITS) == nullptr)
     {
         papszAdjustedOptions = CSLSetNameValue(
-            papszAdjustedOptions, "NBITS",
-            poSrcBand->GetMetadataItem("NBITS", "IMAGE_STRUCTURE"));
+            papszAdjustedOptions, GDALMD_NBITS,
+            poSrcBand->GetMetadataItem(GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE));
     }
 
     if (poSrcBand->GetRasterDataType() == GDT_UInt8 &&
@@ -1785,7 +1755,7 @@ GDALDataset *EHdrDataset::CreateCopy(const char *pszFilename,
     {
         poSrcBand->EnablePixelTypeSignedByteWarning(false);
         const char *pszPixelType =
-            poSrcBand->GetMetadataItem("PIXELTYPE", "IMAGE_STRUCTURE");
+            poSrcBand->GetMetadataItem("PIXELTYPE", GDAL_MDD_IMAGE_STRUCTURE);
         poSrcBand->EnablePixelTypeSignedByteWarning(true);
         if (pszPixelType != nullptr)
         {

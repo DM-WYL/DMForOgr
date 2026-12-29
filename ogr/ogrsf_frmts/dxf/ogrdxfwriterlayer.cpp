@@ -64,7 +64,7 @@ void OGRDXFWriterLayer::ResetFP(VSILFILE *fpNew)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRDXFWriterLayer::TestCapability(const char *pszCap) const
+bool OGRDXFWriterLayer::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, OLCStringsAsUTF8))
@@ -117,7 +117,7 @@ int OGRDXFWriterLayer::WriteValue(int nCode, const char *pszValue)
     else
         osLinePair.append(pszValue, 255);
 
-    osLinePair += "\n";
+    osLinePair += '\n';
 
     return VSIFWriteL(osLinePair.c_str(), 1, osLinePair.size(), fp) ==
            osLinePair.size();

@@ -410,7 +410,7 @@ std::shared_ptr<TileDBArray> TileDBArray::OpenFromDisk(
                             if (psIter->eType == CXT_Element &&
                                 strcmp(psIter->pszValue, "Metadata") == 0 &&
                                 strcmp(CPLGetXMLValue(psIter, "domain", ""),
-                                       "IMAGE_STRUCTURE") == 0)
+                                       GDAL_MDD_IMAGE_STRUCTURE) == 0)
                             {
                                 for (const CPLXMLNode *psIter2 =
                                          psIter->psChild;
@@ -683,16 +683,6 @@ std::shared_ptr<TileDBArray> TileDBArray::OpenFromDisk(
         // with https://github.com/TileDB-Inc/TileDB-CF-Py
         if (poParent && !poSRS)
         {
-            const auto ENDS_WITH_CI =
-                [](const char *pszStr, const char *pszNeedle)
-            {
-                const size_t nLenStr = strlen(pszStr);
-                const size_t nLenNeedle = strlen(pszNeedle);
-                return nLenStr >= nLenNeedle &&
-                       memcmp(pszStr + (nLenStr - nLenNeedle), pszNeedle,
-                              nLenNeedle) == 0;
-            };
-
             const auto GetSRSFromGridMappingArray =
                 [](const std::shared_ptr<GDALMDArray> &poOtherArray,
                    const std::string &osGMPrefix)
@@ -700,8 +690,7 @@ std::shared_ptr<TileDBArray> TileDBArray::OpenFromDisk(
                 CPLStringList aosGridMappingKeyValues;
                 for (const auto &poGMAttr : poOtherArray->GetAttributes())
                 {
-                    if (STARTS_WITH(poGMAttr->GetName().c_str(),
-                                    osGMPrefix.c_str()))
+                    if (cpl::starts_with(poGMAttr->GetName(), osGMPrefix))
                     {
                         const std::string osKey =
                             poGMAttr->GetName().c_str() + osGMPrefix.size();
@@ -743,9 +732,8 @@ std::shared_ptr<TileDBArray> TileDBArray::OpenFromDisk(
             for (const auto &poAttr : poAttributes)
             {
                 if (poAttr->GetDataType().GetClass() == GEDTC_STRING &&
-                    STARTS_WITH_CI(poAttr->GetName().c_str(),
-                                   "__tiledb_attr.") &&
-                    ENDS_WITH_CI(poAttr->GetName().c_str(), ".grid_mapping"))
+                    cpl::starts_with_ci(poAttr->GetName(), "__tiledb_attr.") &&
+                    cpl::ends_with_ci(poAttr->GetName(), ".grid_mapping"))
                 {
                     const char *pszGridMapping = poAttr->ReadAsString();
                     if (pszGridMapping)
@@ -1388,10 +1376,9 @@ std::shared_ptr<TileDBArray> TileDBArray::CreateOnDisk(
     {
         const auto osSanitizedName =
             TileDBSharedResource::SanitizeNameForPath(osName);
-        if (osSanitizedName.empty() || STARTS_WITH(osName.c_str(), "./") ||
-            STARTS_WITH(osName.c_str(), "../") ||
-            STARTS_WITH(osName.c_str(), ".\\") ||
-            STARTS_WITH(osName.c_str(), "..\\"))
+        if (osSanitizedName.empty() || cpl::starts_with(osName, "./") ||
+            cpl::starts_with(osName, "../") ||
+            cpl::starts_with(osName, ".\\") || cpl::starts_with(osName, "..\\"))
         {
             CPLError(CE_Failure, CPLE_AppDefined, "Invalid array name");
             return nullptr;
@@ -1427,7 +1414,7 @@ std::shared_ptr<TileDBArray> TileDBArray::CreateOnDisk(
 
         tiledb::FilterList filterList(ctx);
         const char *pszCompression =
-            CSLFetchNameValue(papszOptions, "COMPRESSION");
+            CSLFetchNameValue(papszOptions, GDALMD_COMPRESSION);
         const char *pszCompressionLevel =
             CSLFetchNameValue(papszOptions, "COMPRESSION_LEVEL");
 
@@ -1501,7 +1488,7 @@ std::shared_ptr<TileDBArray> TileDBArray::CreateOnDisk(
             {
                 CPLDebug("TILEDB",
                          "Dimension %s has indexing variable %s, "
-                         "but not compatible of a dimension label",
+                         "but not compatible with a dimension label",
                          poDim->GetName().c_str(),
                          poIndexingVar->GetName().c_str());
             }

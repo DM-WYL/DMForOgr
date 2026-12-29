@@ -14,6 +14,7 @@
 
 #include "cpl_vsi.h"
 #include "cpl_mem_cache.h"
+#include "ogr_p.h"
 
 #include <algorithm>
 #include <set>
@@ -61,12 +62,12 @@ GDALVectorPartitionAlgorithm::GDALVectorPartitionAlgorithm(bool standaloneStep)
     if (standaloneStep)
     {
         AddVectorInputArgs(false);
+        AddProgressArg();
     }
     else
     {
         AddVectorHiddenInputDatasetArg();
     }
-    AddProgressArg();
 
     AddArg(GDAL_ARG_NAME_OUTPUT, 'o', _("Output directory"), &m_output)
         .SetRequired()
@@ -88,9 +89,13 @@ GDALVectorPartitionAlgorithm::GDALVectorPartitionAlgorithm(bool standaloneStep)
     AddCreationOptionsArg(&m_creationOptions);
     AddLayerCreationOptionsArg(&m_layerCreationOptions);
 
-    AddArg("field", 0,
-           _("Attribute or geometry field(s) on which to partition"),
-           &m_fields);
+    auto &fieldNameArg = AddArg(
+        "field", 0, _("Attribute or geometry field(s) on which to partition"),
+        &m_fields);
+    SetAutoCompleteFunctionForFieldName(fieldNameArg, nullptr,
+                                        /* attributeFields = */ true,
+                                        /* geometryFields = */ true,
+                                        m_inputDataset);
     AddArg("scheme", 0, _("Partitioning scheme"), &m_scheme)
         .SetChoices(SCHEME_HIVE, SCHEME_FLAT)
         .SetDefault(m_scheme);
@@ -151,7 +156,7 @@ GDALVectorPartitionAlgorithm::GDALVectorPartitionAlgorithm(bool standaloneStep)
                     {
                         ReportError(CE_Failure, CPLE_IllegalArg,
                                     "Number of digits in part number "
-                                    "specifiation should be in [1,10] range");
+                                    "specification should be in [1,10] range");
                         return false;
                     }
                     m_partDigitLeadingZeroes =
@@ -444,7 +449,7 @@ static bool GetCurrentOutputLayer(
         ret.replaceAll("{LAYER_NAME}",
                        PercentEncode(poSrcLayer->GetDescription()));
 
-        if (ret.find("{FIELD_VALUE}") != std::string::npos)
+        if (cpl::contains(ret, "{FIELD_VALUE}"))
         {
             std::string fieldValue;
             const CPLStringList aosTokens(
@@ -649,6 +654,7 @@ static bool GetCurrentOutputLayer(
             }
         }
 
+        // cppcheck-suppress knownConditionTrueFalse
         if (bCreateNewFile)
         {
             outputLayer->nFileSize = MIN_FILE_SIZE;
@@ -1004,9 +1010,21 @@ bool GDALVectorPartitionAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
             int nIdx = poSrcFeatureDefn->GetFieldIndex(fieldName.c_str());
             if (nIdx < 0)
             {
-                if (fieldName == "OGR_GEOMETRY" &&
+                if (cpl::equals_ci(fieldName, "OGR_GEOMETRY") &&
                     poSrcFeatureDefn->GetGeomFieldCount() > 0)
+                {
+                    CPLError(CE_Warning, CPLE_AppDefined,
+                             "'%s' is deprecated. Please use '%s' instead",
+                             "OGR_GEOMETRY",
+                             OGR_GEOMETRY_DEFAULT_NON_EMPTY_NAME);
                     nIdx = 0;
+                }
+                else if (cpl::equals_ci(fieldName,
+                                        OGR_GEOMETRY_DEFAULT_NON_EMPTY_NAME) &&
+                         poSrcFeatureDefn->GetGeomFieldCount() > 0)
+                {
+                    nIdx = 0;
+                }
                 else
                     nIdx =
                         poSrcFeatureDefn->GetGeomFieldIndex(fieldName.c_str());
@@ -1025,7 +1043,8 @@ bool GDALVectorPartitionAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                     f.nIdx = nIdx;
                     f.bIsGeom = true;
                     if (fieldName.empty())
-                        f.encodedFieldName = "OGR_GEOMETRY";
+                        f.encodedFieldName =
+                            OGR_GEOMETRY_DEFAULT_NON_EMPTY_NAME;
                     else
                         f.encodedFieldName = PercentEncode(fieldName);
                     asFields.push_back(std::move(f));
@@ -1190,7 +1209,7 @@ bool GDALVectorPartitionAlgorithm::RunStep(GDALPipelineStepRunContext &ctxt)
                 asSingleField[0].nIdx = 0;
                 for (auto &poFeature : *poSQLLayer)
                 {
-                    const auto sPair = BuildKey(asFields, poFeature.get());
+                    const auto sPair = BuildKey(asSingleField, poFeature.get());
                     const std::string &osKey = sPair.first;
                     oSetKeys.insert(osKey);
 #ifdef DEBUG_VERBOSE

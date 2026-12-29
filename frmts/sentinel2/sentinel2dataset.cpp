@@ -275,7 +275,8 @@ CPLErr SENTINEL2AlphaBand::IRasterIO(GDALRWFlag eRWFlag, int nXOff, int nYOff,
         eBufType, nPixelSpace, nLineSpace, psExtraArg);
     if (eErr == CE_None)
     {
-        const char *pszNBITS = GetMetadataItem("NBITS", "IMAGE_STRUCTURE");
+        const char *pszNBITS =
+            GetMetadataItem(GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE);
         const int nBits = (pszNBITS) ? atoi(pszNBITS) : 16;
         const GUInt16 nMaxVal = (nBits > 8 && nBits <= 16)
                                     ? static_cast<GUInt16>((1 << nBits) - 1)
@@ -393,7 +394,7 @@ int SENTINEL2Dataset::Identify(GDALOpenInfo *poOpenInfo)
          IsS2Prefixed(pszJustFilename, "_MSIL2A_") ||
          IsS2Prefixed(pszJustFilename, "_OPER_PRD_MSI") ||
          IsS2Prefixed(pszJustFilename, "_USER_PRD_MSI")) &&
-        EQUAL(CPLGetExtensionSafe(pszJustFilename).c_str(), "zip"))
+        cpl::equals_ci(CPLGetExtensionSafe(pszJustFilename), "zip"))
     {
         return TRUE;
     }
@@ -503,7 +504,7 @@ GDALDataset *SENTINEL2Dataset::Open(GDALOpenInfo *poOpenInfo)
     const char *pszJustFilename = CPLGetFilename(poOpenInfo->pszFilename);
     if ((IsS2Prefixed(pszJustFilename, "_OPER_PRD_MSI") ||
          IsS2Prefixed(pszJustFilename, "_USER_PRD_MSI")) &&
-        EQUAL(CPLGetExtensionSafe(pszJustFilename).c_str(), "zip"))
+        cpl::equals_ci(CPLGetExtensionSafe(pszJustFilename), "zip"))
     {
         const CPLString osBasename(CPLGetBasenameSafe(pszJustFilename));
         CPLString osFilename(poOpenInfo->pszFilename);
@@ -529,14 +530,14 @@ GDALDataset *SENTINEL2Dataset::Open(GDALOpenInfo *poOpenInfo)
         return Open(&oOpenInfo);
     }
     else if (IsS2Prefixed(pszJustFilename, "_MSIL1C_") &&
-             EQUAL(CPLGetExtensionSafe(pszJustFilename).c_str(), "zip"))
+             cpl::equals_ci(CPLGetExtensionSafe(pszJustFilename), "zip"))
     {
         CPLString osFilename(poOpenInfo->pszFilename);
         CPLString osSAFE(CPLGetBasenameSafe(pszJustFilename));
         // S2B_MSIL1C_20171004T233419_N0206_R001_T54DWM_20171005T001811.SAFE.zip
         // has .SAFE.zip extension, but other products have just a .zip
         // extension. So for the subdir in the zip only add .SAFE when needed
-        if (!EQUAL(CPLGetExtensionSafe(osSAFE).c_str(), "SAFE"))
+        if (!cpl::equals_ci(CPLGetExtensionSafe(osSAFE), "SAFE"))
             osSAFE += ".SAFE";
         osFilename = osFilename + "/" + osSAFE + "/MTD_MSIL1C.xml";
         if (strncmp(osFilename, "/vsizip/", strlen("/vsizip/")) != 0)
@@ -546,14 +547,14 @@ GDALDataset *SENTINEL2Dataset::Open(GDALOpenInfo *poOpenInfo)
         return Open(&oOpenInfo);
     }
     else if (IsS2Prefixed(pszJustFilename, "_MSIL2A_") &&
-             EQUAL(CPLGetExtensionSafe(pszJustFilename).c_str(), "zip"))
+             cpl::equals_ci(CPLGetExtensionSafe(pszJustFilename), "zip"))
     {
         CPLString osFilename(poOpenInfo->pszFilename);
         CPLString osSAFE(CPLGetBasenameSafe(pszJustFilename));
         // S2B_MSIL1C_20171004T233419_N0206_R001_T54DWM_20171005T001811.SAFE.zip
         // has .SAFE.zip extension, but other products have just a .zip
         // extension. So for the subdir in the zip only add .SAFE when needed
-        if (!EQUAL(CPLGetExtensionSafe(osSAFE).c_str(), "SAFE"))
+        if (!cpl::equals_ci(CPLGetExtensionSafe(osSAFE), "SAFE"))
             osSAFE += ".SAFE";
         osFilename = osFilename + "/" + osSAFE + "/MTD_MSIL2A.xml";
         if (strncmp(osFilename, "/vsizip/", strlen("/vsizip/")) != 0)
@@ -1382,11 +1383,11 @@ static CPLString SENTINEL2GetPolygonWKTFromPosList(const char *pszPosList)
             if (papszIter != papszTokens)
                 osPolygon += ", ";
             osPolygon += papszIter[1];
-            osPolygon += " ";
+            osPolygon += ' ';
             osPolygon += papszIter[0];
             if (nDim == 3)
             {
-                osPolygon += " ";
+                osPolygon += ' ';
                 osPolygon += papszIter[2];
             }
         }
@@ -1505,7 +1506,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1BUserProduct(GDALOpenInfo *poOpenInfo)
                 std::vector<std::string> aosVRTs;
                 for (const char *pszVRT : aosListVRT)
                 {
-                    if (EQUAL(CPLGetExtensionSafe(pszVRT).c_str(), "VRT"))
+                    if (cpl::equals_ci(CPLGetExtensionSafe(pszVRT), "VRT"))
                     {
                         aosVRTs.push_back(pszVRT);
                     }
@@ -1518,7 +1519,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1BUserProduct(GDALOpenInfo *poOpenInfo)
                         CPLSPrintf("SENTINEL2_L1B_WITH_GEOLOC:\"%s\":%s",
                                    poOpenInfo->pszFilename,
                                    CPLGetBasenameSafe(osVRT.c_str()).c_str()),
-                        "SUBDATASETS");
+                        GDAL_MDD_SUBDATASETS);
                     ++iSubDSNum;
                 }
             }
@@ -1565,7 +1566,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1BUserProduct(GDALOpenInfo *poOpenInfo)
                 CPLSPrintf("SUBDATASET_%d_NAME", iSubDSNum),
                 CPLSPrintf("SENTINEL2_L1B:%s:%dm", aosGranuleList[i].c_str(),
                            nResolution),
-                "SUBDATASETS");
+                GDAL_MDD_SUBDATASETS);
 
             CPLString osBandNames = SENTINEL2GetBandListForResolution(
                 oMapResolutionsToBands[nResolution]);
@@ -1576,7 +1577,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1BUserProduct(GDALOpenInfo *poOpenInfo)
                            CPLGetFilename(aosGranuleList[i]), nResolution));
             poDS->GDALDataset::SetMetadataItem(
                 CPLSPrintf("SUBDATASET_%d_DESC", iSubDSNum), osDesc.c_str(),
-                "SUBDATASETS");
+                GDAL_MDD_SUBDATASETS);
 
             iSubDSNum++;
         }
@@ -1772,7 +1773,7 @@ SENTINEL2GetTilename(const std::string &osGranulePath,
         }
         else if (!procBaseLineIs1)
         {
-            osTile += "_";
+            osTile += '_';
             osTile += osBandName;
         }
         if (nPrecisionL2A)
@@ -1801,8 +1802,7 @@ SENTINEL2GetMainMTDFilenameFromGranuleMTD(const char *pszFilename)
     {
         // GRANULE/bla/bla.xml
         const std::string osPath = CPLGetPathSafe(pszFilename);
-        if (osPath.find('/') != std::string::npos ||
-            osPath.find('\\') != std::string::npos)
+        if (cpl::contains(osPath, '/') || cpl::contains(osPath, '\\'))
         {
             osTopDir = CPLGetPathSafe(CPLGetPathSafe(osPath.c_str()).c_str());
             if (osTopDir == "")
@@ -1883,8 +1883,8 @@ static void SENTINEL2GetResolutionSetAndMainMDFromGranule(
                 osBandName = "0" + osBandName;
 
             CPLString osTile(SENTINEL2GetTilename(
-                CPLGetPathSafe(pszFilename).c_str(),
-                CPLGetBasenameSafe(pszFilename).c_str(), osBandName));
+                CPLGetPathSafe(pszFilename), CPLGetBasenameSafe(pszFilename),
+                osBandName));
             VSIStatBufL sStat;
             if (VSIStatExL(osTile, &sStat, VSI_STAT_EXISTS_FLAG) == 0)
             {
@@ -1979,7 +1979,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1BGranule(const char *pszFilename,
         poDS->GDALDataset::SetMetadataItem(
             CPLSPrintf("SUBDATASET_%d_NAME", iSubDSNum),
             CPLSPrintf("SENTINEL2_L1B:%s:%dm", pszFilename, nResolution),
-            "SUBDATASETS");
+            GDAL_MDD_SUBDATASETS);
 
         CPLString osBandNames = SENTINEL2GetBandListForResolution(
             oMapResolutionsToBands[nResolution]);
@@ -1988,7 +1988,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1BGranule(const char *pszFilename,
                                     osBandNames.c_str(), nResolution));
         poDS->GDALDataset::SetMetadataItem(
             CPLSPrintf("SUBDATASET_%d_DESC", iSubDSNum), osDesc.c_str(),
-            "SUBDATASETS");
+            GDAL_MDD_SUBDATASETS);
 
         iSubDSNum++;
     }
@@ -2031,13 +2031,13 @@ static void SENTINEL2SetBandMetadata(GDALRasterBand *poBand,
         poBand->SetMetadataItem("WAVELENGTH_UNIT", "nm");
 
         poBand->SetMetadataItem(
-            "CENTRAL_WAVELENGTH_UM",
+            GDALMD_CENTRAL_WAVELENGTH_UM,
             CPLSPrintf("%.3f", double(psBandDesc->nWaveLength) / 1000),
-            "IMAGERY");
+            GDAL_MDD_IMAGERY);
         poBand->SetMetadataItem(
-            "FWHM_UM",
+            GDALMD_FWHM_UM,
             CPLSPrintf("%.3f", double(psBandDesc->nBandWidth) / 1000),
-            "IMAGERY");
+            GDAL_MDD_IMAGERY);
     }
     else
     {
@@ -2118,8 +2118,8 @@ GDALDataset *SENTINEL2Dataset::OpenL1BSubdataset(GDALOpenInfo *poOpenInfo)
         for (size_t i = 0; i < aosBands.size(); i++)
         {
             CPLString osTile(SENTINEL2GetTilename(
-                CPLGetPathSafe(osFilename).c_str(),
-                CPLGetBasenameSafe(osFilename).c_str(), aosBands[i]));
+                CPLGetPathSafe(osFilename), CPLGetBasenameSafe(osFilename),
+                aosBands[i]));
             if (SENTINEL2GetTileInfo(osTile, &nCols, &nRows, &nBits))
             {
                 if (nBits <= 16)
@@ -2227,9 +2227,9 @@ GDALDataset *SENTINEL2Dataset::OpenL1BSubdataset(GDALOpenInfo *poOpenInfo)
         else
             osBandName = aosBands[0];
 
-        CPLString osTile(SENTINEL2GetTilename(
-            CPLGetPathSafe(osFilename).c_str(),
-            CPLGetBasenameSafe(osFilename).c_str(), osBandName));
+        CPLString osTile(SENTINEL2GetTilename(CPLGetPathSafe(osFilename),
+                                              CPLGetBasenameSafe(osFilename),
+                                              osBandName));
 
         bool bTileFound = false;
         if (nValMax == 0)
@@ -2277,8 +2277,8 @@ GDALDataset *SENTINEL2Dataset::OpenL1BSubdataset(GDALOpenInfo *poOpenInfo)
 
         if ((nBits % 8) != 0)
         {
-            poBand->SetMetadataItem("NBITS", CPLSPrintf("%d", nBits),
-                                    "IMAGE_STRUCTURE");
+            poBand->SetMetadataItem(GDALMD_NBITS, CPLSPrintf("%d", nBits),
+                                    GDAL_MDD_IMAGE_STRUCTURE);
         }
     }
 
@@ -2621,7 +2621,7 @@ SENTINEL2Dataset::OpenL1BSubdatasetWithGeoloc(GDALOpenInfo *poOpenInfo)
             SENTINEL2GetTilename(std::string(osGranuleRoot)
                                      .append(achSeparator)
                                      .append(sGranule.pszGranuleId),
-                                 sGranule.pszGranuleId, osBandId.c_str()));
+                                 sGranule.pszGranuleId, osBandId));
 
         bool bTileFound = false;
         if (nValMax == 0)
@@ -2673,8 +2673,8 @@ SENTINEL2Dataset::OpenL1BSubdatasetWithGeoloc(GDALOpenInfo *poOpenInfo)
 
     if ((nBits % 8) != 0)
     {
-        poBand->SetMetadataItem("NBITS", CPLSPrintf("%d", nBits),
-                                "IMAGE_STRUCTURE");
+        poBand->SetMetadataItem(GDALMD_NBITS, CPLSPrintf("%d", nBits),
+                                GDAL_MDD_IMAGE_STRUCTURE);
     }
 
     // Get metadata from top MTD XML filename
@@ -2728,7 +2728,7 @@ SENTINEL2Dataset::OpenL1BSubdatasetWithGeoloc(GDALOpenInfo *poOpenInfo)
             osMD.SetNameValue("SRS", oSRS.exportToWkt().c_str());
         }
 
-        poDS->SetMetadata(osMD.List(), "GEOLOCATION");
+        poDS->SetMetadata(osMD.List(), GDAL_MDD_GEOLOCATION);
     }
 
     return poDS.release();
@@ -3098,7 +3098,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1C_L2A(const char *pszFilename,
                 CPLSPrintf("SUBDATASET_%d_NAME", iSubDSNum),
                 CPLSPrintf("%s:%s:%dm:EPSG_%d", pszPrefix, pszFilename,
                            nResolution, nEPSGCode),
-                "SUBDATASETS");
+                GDAL_MDD_SUBDATASETS);
 
             CPLString osBandNames = SENTINEL2GetBandListForResolution(
                 oMapResolutionsToBands[nResolution]);
@@ -3113,7 +3113,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1C_L2A(const char *pszFilename,
                 osDesc += CPLSPrintf(", EPSG:%d", nEPSGCode);
             poDS->GDALDataset::SetMetadataItem(
                 CPLSPrintf("SUBDATASET_%d_DESC", iSubDSNum), osDesc.c_str(),
-                "SUBDATASETS");
+                GDAL_MDD_SUBDATASETS);
 
             iSubDSNum++;
         }
@@ -3130,7 +3130,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1C_L2A(const char *pszFilename,
                 CPLSPrintf("SUBDATASET_%d_NAME", iSubDSNum),
                 CPLSPrintf("%s:%s:TCI:EPSG_%d", pszPrefix, pszFilename,
                            nEPSGCode),
-                "SUBDATASETS");
+                GDAL_MDD_SUBDATASETS);
 
             CPLString osDesc("True color image");
             if (nEPSGCode >= 32601 && nEPSGCode <= 32660)
@@ -3141,7 +3141,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1C_L2A(const char *pszFilename,
                 osDesc += CPLSPrintf(", EPSG:%d", nEPSGCode);
             poDS->GDALDataset::SetMetadataItem(
                 CPLSPrintf("SUBDATASET_%d_DESC", iSubDSNum), osDesc.c_str(),
-                "SUBDATASETS");
+                GDAL_MDD_SUBDATASETS);
 
             iSubDSNum++;
         }
@@ -3156,7 +3156,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1C_L2A(const char *pszFilename,
                 CPLSPrintf("SUBDATASET_%d_NAME", iSubDSNum),
                 CPLSPrintf("%s:%s:PREVIEW:EPSG_%d", pszPrefix, pszFilename,
                            nEPSGCode),
-                "SUBDATASETS");
+                GDAL_MDD_SUBDATASETS);
 
             CPLString osDesc("RGB preview");
             if (nEPSGCode >= 32601 && nEPSGCode <= 32660)
@@ -3167,7 +3167,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1C_L2A(const char *pszFilename,
                 osDesc += CPLSPrintf(", EPSG:%d", nEPSGCode);
             poDS->GDALDataset::SetMetadataItem(
                 CPLSPrintf("SUBDATASET_%d_DESC", iSubDSNum), osDesc.c_str(),
-                "SUBDATASETS");
+                GDAL_MDD_SUBDATASETS);
 
             iSubDSNum++;
         }
@@ -3310,7 +3310,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1CTile(const char *pszFilename,
             CPLSPrintf("SUBDATASET_%d_NAME", iSubDSNum),
             CPLSPrintf("%s:%s:%dm", "SENTINEL2_L1C_TILE", pszFilename,
                        nResolution),
-            "SUBDATASETS");
+            GDAL_MDD_SUBDATASETS);
 
         CPLString osBandNames = SENTINEL2GetBandListForResolution(
             oMapResolutionsToBands[nResolution]);
@@ -3319,7 +3319,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1CTile(const char *pszFilename,
                                     osBandNames.c_str(), nResolution));
         poDS->GDALDataset::SetMetadataItem(
             CPLSPrintf("SUBDATASET_%d_DESC", iSubDSNum), osDesc.c_str(),
-            "SUBDATASETS");
+            GDAL_MDD_SUBDATASETS);
 
         iSubDSNum++;
     }
@@ -3328,12 +3328,12 @@ GDALDataset *SENTINEL2Dataset::OpenL1CTile(const char *pszFilename,
     poDS->GDALDataset::SetMetadataItem(
         CPLSPrintf("SUBDATASET_%d_NAME", iSubDSNum),
         CPLSPrintf("%s:%s:PREVIEW", "SENTINEL2_L1C_TILE", pszFilename),
-        "SUBDATASETS");
+        GDAL_MDD_SUBDATASETS);
 
     CPLString osDesc("RGB preview");
     poDS->GDALDataset::SetMetadataItem(
         CPLSPrintf("SUBDATASET_%d_DESC", iSubDSNum), osDesc.c_str(),
-        "SUBDATASETS");
+        GDAL_MDD_SUBDATASETS);
 
     return poDS;
 }
@@ -3373,7 +3373,7 @@ static CPLString LaunderUnit(const char *pszUnit)
                     2) == 0) /* square / 2 */
         {
             i += 2;
-            osUnit += "2";
+            osUnit += '2';
         }
         else if (strncmp(pszUnit + i,
                          "\xC2"
@@ -3381,7 +3381,7 @@ static CPLString LaunderUnit(const char *pszUnit)
                          2) == 0) /* micro */
         {
             i += 2;
-            osUnit += "u";
+            osUnit += 'u';
         }
         else
         {
@@ -3491,7 +3491,7 @@ static bool SENTINEL2GetTileInfo(const char *pszFilename, int *pnWidth,
                 {
                     const char *pszNBits =
                         poDS->GetRasterBand(1)->GetMetadataItem(
-                            "NBITS", "IMAGE_STRUCTURE");
+                            GDALMD_NBITS, GDAL_MDD_IMAGE_STRUCTURE);
                     if (pszNBits == nullptr)
                     {
                         GDALDataType eDT =
@@ -3537,7 +3537,7 @@ GDALDataset *SENTINEL2Dataset::OpenL1C_L2ASubdataset(GDALOpenInfo *poOpenInfo,
         return nullptr;
     }
 
-    if (!STARTS_WITH_CI(osEPSGCode.c_str(), "EPSG_"))
+    if (!cpl::starts_with_ci(osEPSGCode, "EPSG_"))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "Invalid syntax for %s:", pszPrefix);
@@ -3925,7 +3925,7 @@ void SENTINEL2Dataset::AddL1CL2ABandMetadata(
     int nSCLBand = 0;
     for (int nBand = 1; nBand <= static_cast<int>(aosBands.size()); nBand++)
     {
-        if (EQUAL(aosBands[nBand - 1], "SCL"))
+        if (cpl::equals_ci(aosBands[nBand - 1], "SCL"))
         {
             nSCLBand = nBand;
             break;
@@ -4092,11 +4092,11 @@ SENTINEL2Dataset *SENTINEL2Dataset::CreateL1CL2ADataset(
 
     poDS->SetGeoTransform(GDALGeoTransform(dfMinX, nSubDSPrecision, 0, dfMaxY,
                                            0, -nSubDSPrecision));
-    poDS->GDALDataset::SetMetadataItem("COMPRESSION", "JPEG2000",
-                                       "IMAGE_STRUCTURE");
+    poDS->GDALDataset::SetMetadataItem(GDALMD_COMPRESSION, "JPEG2000",
+                                       GDAL_MDD_IMAGE_STRUCTURE);
     if (bIsPreview || bIsTCI)
-        poDS->GDALDataset::SetMetadataItem("INTERLEAVE", "PIXEL",
-                                           "IMAGE_STRUCTURE");
+        poDS->GDALDataset::SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                                           GDAL_MDD_IMAGE_STRUCTURE);
 
     int nBits = (bIsPreview || bIsTCI) ? 8 : 0 /* 0 = unknown yet*/;
     int nValMax = (bIsPreview || bIsTCI) ? 255 : 0 /* 0 = unknown yet*/;
@@ -4231,8 +4231,8 @@ SENTINEL2Dataset *SENTINEL2Dataset::CreateL1CL2ADataset(
 
         if ((nBits % 8) != 0)
         {
-            poBand->SetMetadataItem("NBITS", CPLSPrintf("%d", nBits),
-                                    "IMAGE_STRUCTURE");
+            poBand->SetMetadataItem(GDALMD_NBITS, CPLSPrintf("%d", nBits),
+                                    GDAL_MDD_IMAGE_STRUCTURE);
         }
     }
 

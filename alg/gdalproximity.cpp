@@ -180,7 +180,7 @@ CPLErr CPL_STDCALL GDALComputeProximity(GDALRasterBandH hSrcBand,
     pszOpt = CSLFetchNameValue(papszOptions, "NODATA");
     if (pszOpt != nullptr)
     {
-        fNoDataValue = static_cast<float>(CPLAtof(pszOpt));
+        fNoDataValue = static_cast<float>(CPLStrtod(pszOpt, nullptr));
     }
     else
     {
@@ -469,7 +469,9 @@ static CPLErr ProcessProximityLine(GInt32 *panSrcScanline, int *panNearX,
          */
         if (nTargetValues == 0)
         {
-            bIsTarget = panSrcScanline[iPixel] != 0;
+            bIsTarget = panSrcScanline[iPixel] != 0 &&
+                        (pdfSrcNoDataValue == nullptr ||
+                         panSrcScanline[iPixel] != *pdfSrcNoDataValue);
         }
         else
         {

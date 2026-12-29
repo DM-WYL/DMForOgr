@@ -655,7 +655,7 @@ def test_gdalalg_raster_pixel_info_from_to_vector_dataset(tmp_vsimem, include_fi
     with ogr.Open(tmp_vsimem / "out.gpkg") as out_ds:
         out_lyr = out_ds.GetLayer(0)
         assert out_lyr.GetGeomType() == ogr.wkbPoint
-        assert out_lyr.GetSpatialRef().GetAuthorityCode(None) == "4267"
+        assert out_lyr.GetSpatialRef().GetAuthorityCode() == "4267"
         f = out_lyr.GetNextFeature()
         assert f["line"] == pytest.approx(9.5)
         assert f["column"] == pytest.approx(10.5)
@@ -669,6 +669,65 @@ def test_gdalalg_raster_pixel_info_from_to_vector_dataset(tmp_vsimem, include_fi
         assert f.GetGeometryRef().GetY(0) == pytest.approx(33.8972472661961)
 
         assert out_lyr.GetNextFeature() is None
+
+
+def test_gdalalg_raster_pixel_info_from_vector_dataset_no_layer():
+
+    position_dataset = gdal.GetDriverByName("MEM").CreateVector("")
+
+    with pytest.raises(Exception, match="Dataset '' has no vector layer"):
+        gdal.alg.raster.pixel_info(
+            input="../gcore/data/byte.tif",
+            position_dataset=position_dataset,
+            output_format="MEM",
+            output="",
+        )
+
+
+def test_gdalalg_raster_pixel_info_from_vector_dataset_no_geom_field():
+
+    position_dataset = gdal.GetDriverByName("MEM").CreateVector("")
+    position_dataset.CreateLayer("no_geom_field", geom_type=ogr.wkbNone)
+
+    with pytest.raises(
+        Exception, match="Layer 'no_geom_field' of '' has no geometry column"
+    ):
+        gdal.alg.raster.pixel_info(
+            input="../gcore/data/byte.tif",
+            position_dataset=position_dataset,
+            output_format="MEM",
+            output="",
+        )
+
+
+def test_gdalalg_raster_pixel_info_from_vector_dataset_no_mem():
+
+    position_dataset = gdal.GetDriverByName("MEM").CreateVector("")
+    lyr = position_dataset.CreateLayer("test")
+    f = ogr.Feature(lyr.GetLayerDefn())
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT(0 0)"))
+    lyr.CreateFeature(f)
+
+    with gdal.alg.raster.pixel_info(
+        input="../gcore/data/byte.tif",
+        position_dataset=position_dataset,
+        output_format="MEM",
+        output="",
+    ) as alg:
+        ds = alg.Output()
+        lyr = ds.GetLayer(0)
+        f = lyr.GetNextFeature()
+        assert f.ExportToJson(as_object=True) == {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [440720.0, 3751320.0]},
+            "properties": {
+                "column": 0.0,
+                "line": 0.0,
+                "band_1_raw_value": 107.0,
+                "band_1_unscaled_value": 107.0,
+            },
+            "id": 0,
+        }
 
 
 def test_gdalalg_raster_pixel_info_from_vector_dataset_to_geojson(tmp_vsimem):
@@ -752,7 +811,7 @@ def test_gdalalg_raster_pixel_info_from_to_vector_dataset_with_pos_crs_user_crs(
     with ogr.Open(tmp_vsimem / "out.gpkg") as out_ds:
         out_lyr = out_ds.GetLayer(0)
         assert out_lyr.GetGeomType() == ogr.wkbPoint
-        assert out_lyr.GetSpatialRef().GetAuthorityCode(None) == "4267"
+        assert out_lyr.GetSpatialRef().GetAuthorityCode() == "4267"
         f = out_lyr.GetNextFeature()
         assert f["line"] == pytest.approx(9.5)
         assert f["column"] == pytest.approx(10.5)
@@ -785,7 +844,7 @@ def test_gdalalg_raster_pixel_info_from_to_vector_dataset_with_pos_crs_pixel(
     with ogr.Open(tmp_vsimem / "out.gpkg") as out_ds:
         out_lyr = out_ds.GetLayer(0)
         assert out_lyr.GetGeomType() == ogr.wkbPoint
-        assert out_lyr.GetSpatialRef().GetAuthorityCode(None) == "26711"
+        assert out_lyr.GetSpatialRef().GetAuthorityCode() == "26711"
         f = out_lyr.GetNextFeature()
         assert f["line"] == pytest.approx(9.5)
         assert f["column"] == pytest.approx(10.5)
@@ -815,7 +874,7 @@ def test_gdalalg_raster_pixel_info_from_to_vector_dataset_complex(tmp_vsimem):
     with ogr.Open(tmp_vsimem / "out.gpkg") as out_ds:
         out_lyr = out_ds.GetLayer(0)
         assert out_lyr.GetGeomType() == ogr.wkbPoint
-        assert out_lyr.GetSpatialRef().GetAuthorityCode(None) == "26711"
+        assert out_lyr.GetSpatialRef().GetAuthorityCode() == "26711"
         f = out_lyr.GetNextFeature()
         assert f["line"] == pytest.approx(10)
         assert f["column"] == pytest.approx(5)
@@ -905,7 +964,7 @@ def test_gdalalg_raster_pixel_info_in_pipeline(tmp_vsimem):
         out_ds = alg.Output()
         out_lyr = out_ds.GetLayer(0)
         assert out_lyr.GetGeomType() == ogr.wkbPoint
-        assert out_lyr.GetSpatialRef().GetAuthorityCode(None) == "26711"
+        assert out_lyr.GetSpatialRef().GetAuthorityCode() == "26711"
         f = out_lyr.GetNextFeature()
         assert f["line"] == pytest.approx(9.5)
         assert f["column"] == pytest.approx(10.5)
@@ -918,6 +977,13 @@ def test_gdalalg_raster_pixel_info_in_pipeline(tmp_vsimem):
 
     with gdal.alg.pipeline(
         pipeline=f"read ../gcore/data/byte.tif ! pixel-info --position-dataset {tmp_vsimem}/coords.shp"
+    ) as alg:
+        out_ds = alg.Output()
+        out_lyr = out_ds.GetLayer(0)
+        assert out_lyr.GetFeatureCount() == 1
+
+    with gdal.alg.pipeline(
+        pipeline="read ../gcore/data/byte.tif ! pixel-info --position 1,2"
     ) as alg:
         out_ds = alg.Output()
         out_lyr = out_ds.GetLayer(0)
@@ -939,7 +1005,7 @@ def test_gdalalg_raster_pixel_info_in_pipeline(tmp_vsimem):
 
     with pytest.raises(
         Exception,
-        match="Positional arguments starting at 'POSITION-DATASET' have not been specified",
+        match="Argument 'position' or 'position-dataset' must be specified",
     ):
         gdal.alg.pipeline(pipeline="read ../gcore/data/byte.tif ! pixel-info")
 

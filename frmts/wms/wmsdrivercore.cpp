@@ -41,7 +41,7 @@ int WMSDriverIdentify(GDALOpenInfo *poOpenInfo)
     }
     else if (poOpenInfo->nHeaderBytes == 0 &&
              (STARTS_WITH_CI(pszFilename, "WMS:") ||
-              CPLString(pszFilename).ifind("SERVICE=WMS") != std::string::npos))
+              cpl::contains_ci(pszFilename, "SERVICE=WMS")))
     {
         return TRUE;
     }
@@ -127,7 +127,7 @@ struct WMSDriverSubdatasetInfo final : public GDALSubdatasetInfo
 
 void WMSDriverSubdatasetInfo::parseFileName()
 {
-    if (!STARTS_WITH_CI(m_fileName.c_str(), "WMS:"))
+    if (!cpl::starts_with_ci(m_fileName, "WMS:"))
     {
         return;
     }
@@ -140,8 +140,9 @@ void WMSDriverSubdatasetInfo::parseFileName()
         m_driverPrefixComponent = "WMS";
 
         m_pathComponent = m_fileName;
-        m_pathComponent.erase(m_pathComponent.find(m_subdatasetComponent),
-                              m_subdatasetComponent.length());
+        m_pathComponent.erase(
+            CPLString(m_pathComponent).ifind(m_subdatasetComponent),
+            m_subdatasetComponent.length());
         m_pathComponent.erase(0, 4);
         const std::size_t nDoubleAndPos = m_pathComponent.find("&&");
         if (nDoubleAndPos != std::string::npos)

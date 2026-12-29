@@ -2395,7 +2395,7 @@ GDALDataset *GDALPDFCreateFromCompositionFile(const char *pszPDFFilename,
 
 #ifdef EMBED_RESOURCE_FILES
         if (!osTmpFilename.empty())
-            VSIUnlink(osTmpFilename.c_str());
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFilename.c_str()));
 #endif
     }
 
@@ -2405,7 +2405,7 @@ GDALDataset *GDALPDFCreateFromCompositionFile(const char *pszPDFFilename,
     VSILFILE *fp = VSIFOpenL(pszPDFFilename, "wb");
     if (fp == nullptr)
     {
-        CPLError(CE_Failure, CPLE_OpenFailed, "Unable to create PDF file %s.\n",
+        CPLError(CE_Failure, CPLE_OpenFailed, "Unable to create PDF file %s.",
                  pszPDFFilename);
         return nullptr;
     }

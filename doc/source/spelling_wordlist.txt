@@ -64,6 +64,7 @@ Analyse
 analysing
 Analysing
 analytics
+analyzed
 Andrey
 AndreyK
 anMapNewAxisToOldAxis
@@ -91,6 +92,7 @@ argv
 ari
 Arrayname
 arrayStartIdx
+artifacts
 ASC
 ascii
 aspatial
@@ -194,8 +196,10 @@ bCopy
 bDelete
 bDstToSrc
 bedrijven
+behavior
 behaviours
 Belge
+benchmarking
 Benchmarking
 Bergh
 bExactMatch
@@ -306,6 +310,7 @@ Cadcorp
 calc
 Calc
 calloc
+cancelled
 capi
 cardinality
 Cardinality
@@ -322,6 +327,8 @@ CCache
 ceil
 celldepth
 cellDepth
+center
+centered
 centerline
 Centos
 CentOS
@@ -368,6 +375,7 @@ ClassificationCode
 Clayers
 CleanTimeout
 clearerr
+cli
 CLI
 clib
 clipdst
@@ -411,8 +419,11 @@ Codewords
 Coeff
 Coefs
 colname
+color
+coloring
 colorinterp
 ColorInterpretation
+colorized
 colormap
 colormapped
 colorspace
@@ -508,6 +519,8 @@ CurvePolygon
 curvepolygons
 CurveToLine
 CustNo
+customize
+customized
 customly
 cutline
 cutlineDSName
@@ -526,6 +539,7 @@ danlittle
 dat
 DataArray
 dataAxisToSRSAxisMapping
+datacube
 DATADIR
 DataElement
 datafile
@@ -742,6 +756,8 @@ earthengine
 eas
 easting
 Easting
+eastings
+Eastings
 eBufDataType
 eBufType
 Eckert
@@ -819,6 +835,7 @@ eWorkingDataType
 eXchange
 exe
 executables
+exfiltration
 Exif
 explodeCollections
 eXploration
@@ -1089,6 +1106,7 @@ georaster
 georef
 Georef
 georeference
+georeferences
 Georeference
 georeferenced
 georeferencing
@@ -1161,6 +1179,7 @@ giga
 Gilad
 Gillingham
 GInt
+Girvin
 GIS
 gisinternals
 github
@@ -1198,6 +1217,7 @@ gpsbabel
 gpx
 gradians
 Grantor
+graticule
 graylevel
 grayscale
 Grayscale
@@ -1290,6 +1310,7 @@ hielev
 hifuel
 hiheight
 hillshade
+hillshaded
 hillshading
 hinorth
 hislope
@@ -1334,6 +1355,9 @@ hSrcBand
 hSrcDataset
 hSrcDS
 hST
+hsv
+HSV
+hsv-value
 hTarget
 hTargetEDT
 hThenBand
@@ -1490,6 +1514,7 @@ jpips
 jportiz
 jpp
 jpx
+jq
 jratike
 js
 json
@@ -1704,6 +1729,7 @@ lwf
 lyr
 macOS
 MacOS
+MacOSX
 magellan
 magnetics
 Mahamood
@@ -1734,6 +1760,9 @@ Maptech
 maptools
 Marek
 marshaller
+materialize
+materialized
+materializing
 Mateusz
 MateuszL
 MateuzL
@@ -1794,6 +1823,7 @@ Minidriver
 minidrivers
 Minidrivers
 Minières
+Miniforge
 minilanguage
 minimalistic
 minimising
@@ -1825,6 +1855,7 @@ modeKnown
 modelisation
 modelled
 modelling
+Modernization
 modis
 MOLA
 Mollweide
@@ -1856,6 +1887,7 @@ msmitherdc
 mssql
 mssqlspatial
 MSVC
+msys
 MSys
 mtime
 mtimeKnown
@@ -1983,6 +2015,7 @@ NearblackOptions
 neatline
 Neatline
 neatlines
+neighbors
 neighbour
 neighbourhood
 neighbouring
@@ -2044,9 +2077,10 @@ nn
 nNewSize
 nNumToRemove
 NOAA
-nodata
-noData
+NoData
 Nodata
+noData
+nodata
 NODATA
 NoDataFromMaskSource
 NoDataValue
@@ -2061,10 +2095,13 @@ noNativeData
 nOpenFlags
 nOptions
 norbit
+normalized
 normanb
 NormanB
 northing
 Northing
+northings
+Northings
 northup
 Northwood
 notnull
@@ -2229,11 +2266,13 @@ opj
 optfile
 optfiles
 optimise
+optimized
 Optionality
 orderByFields
 or'ed
 Organisation
 organisationName
+organization
 ORing
 ortho
 Ortho
@@ -2367,6 +2406,7 @@ parseable
 Parseable
 parsers
 Parsers
+partitioning
 pasGCPList
 pasMimePart
 Pasotti
@@ -2375,6 +2415,7 @@ pathname
 PAux
 pauxdataset
 pbCannotBeExactlyRepresented
+pbError
 pbf
 pbHasNoData
 pbHasNoDataValue
@@ -2456,6 +2497,7 @@ pkgconfig
 pkid
 Placemark
 plaintext
+planView
 Plessis
 plmosaic
 plscenes
@@ -2488,6 +2530,7 @@ pnXSize
 pnYSize
 poCRS
 podaac
+Podman
 podofo
 PoDoFo
 poDS
@@ -2527,6 +2570,7 @@ positionName
 posix
 Posix
 posList
+poSR
 poSrcDS
 poSrcFDefn
 poSrcFeature
@@ -2555,6 +2599,7 @@ ppoReturn
 pppppppppppp
 pProgressArg
 ppszAreaName
+ppszData
 ppszDetailedFormat
 ppszDstText
 ppszFailureReason
@@ -2579,6 +2624,7 @@ precompiled
 precompute
 predefine
 predelete
+prefetch
 preinstalled
 preload
 premultiplication
@@ -2720,6 +2766,7 @@ Pythonic
 pythonX
 pZ
 qGIS
+qgis
 qix
 qlr
 qml
@@ -2766,6 +2813,7 @@ rbz
 rc
 rdb
 rdblib
+RDBMS
 rdc
 rdensty
 ReadAsArray
@@ -2817,6 +2865,7 @@ relaxedFieldNameMatch
 relink
 RemoveM
 renderer
+replayable
 repo
 reportings
 reportSrcColumn
@@ -2862,6 +2911,7 @@ rfc
 rgb
 RGB
 rgba
+RGBA
 rgdal
 rgx
 RHEL
@@ -2996,6 +3046,7 @@ sig
 Sightlines
 signedness
 Simmon
+Simularia
 sinc
 sizeBytes
 sizeKnown
@@ -3281,6 +3332,7 @@ tim
 timePosition
 timesheet
 timezones
+Timișoara
 TinZ
 tippecanoe
 tm
@@ -3297,6 +3349,7 @@ tokenizing
 tolower
 toml
 Toolchain
+toolchain
 toolchains
 toolkits
 toolset
@@ -3621,7 +3674,6 @@ worldfile
 worldfiles
 WriteArray
 WriteArrowBatch
-wwith
 www
 Wx
 xA

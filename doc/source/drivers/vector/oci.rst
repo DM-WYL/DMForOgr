@@ -69,6 +69,11 @@ It is also possible to request the driver to handle SQL commands with
 :ref:`OGR SQL <ogr_sql_dialect>` engine, by passing **"OGRSQL"**
 string to the ExecuteSQL() method, as name of the SQL dialect.
 
+To control the character set used by the OCI client for string data 
+exchanged with Oracle, set the NLS_LANG environment variable. Its value 
+has the form language_territory.character_set.
+For example, set AMERICAN_AMERICA.UTF8 for Oracle’s UTF8 client character set.
+
 Caveats
 -------
 
@@ -131,6 +136,12 @@ The following configuration options are available:
       :default: OGR_FID
 
       Sets the name of the field to be used as the FID.
+
+-  .. config:: OCI_PREFETCH_ROWS
+      :default: 1000
+      :since: 3.14
+
+      Sets the number of rows to prefetch per round-trip.
 
 Layer Creation Options
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -313,7 +324,7 @@ The following open options are supported:
 
 -  .. oo:: MULTI_LOAD_COUNT
 
-      See Layer Create Options comments on :lco:MULTI_LOAD_COUNT`.
+      See Layer Create Options comments on :lco:`MULTI_LOAD_COUNT`.
 
 -  .. oo:: WORKSPACE
 

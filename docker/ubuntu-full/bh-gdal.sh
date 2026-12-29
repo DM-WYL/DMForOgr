@@ -4,7 +4,7 @@ set -eu
 cd gdal
 
 if [ "${GDAL_VERSION}" = "master" ]; then
-    GDAL_VERSION=$(curl -Ls https://api.github.com/repos/${GDAL_REPOSITORY}/commits/HEAD -H "Accept: application/vnd.github.VERSION.sha")
+    GDAL_VERSION=$(curl --retry 3 --retry-all-errors --retry-delay 3 -Ls https://api.github.com/repos/${GDAL_REPOSITORY}/commits/HEAD -H "Accept: application/vnd.github.VERSION.sha")
     export GDAL_VERSION
     GDAL_RELEASE_DATE=$(date "+%Y%m%d")
     export GDAL_RELEASE_DATE
@@ -15,7 +15,7 @@ if [ "${GDAL_VERSION}" = "local" ]; then
     export GDAL_VERSION
 else
     rm -rf ./*
-    (curl -Lo - -fsS "https://github.com/${GDAL_REPOSITORY}/archive/${GDAL_VERSION}.tar.gz" \
+    (curl --retry 3 --retry-all-errors --retry-delay 3 -Lo - -fsS "https://github.com/${GDAL_REPOSITORY}/archive/${GDAL_VERSION}.tar.gz" \
       | tar xz --strip-components=1) || exit 1
 fi
 
@@ -41,9 +41,11 @@ fi
         ccache -M 1G
     fi
 
-    export CFLAGS="-DPROJ_RENAME_SYMBOLS -O2 -g"
+    # -fzero-init-padding-bits=unions: restore GCC < 15 behavior with respect
+    # to union initialization.
+    export CFLAGS="-DPROJ_RENAME_SYMBOLS -O2 -g -fzero-init-padding-bits=unions"
     # -Wno-psabi avoid 'note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1' on arm64
-    export CXXFLAGS="-DPROJ_RENAME_SYMBOLS -DPROJ_INTERNAL_CPP_NAMESPACE -O2 -g -Wno-psabi"
+    export CXXFLAGS="-DPROJ_RENAME_SYMBOLS -DPROJ_INTERNAL_CPP_NAMESPACE -O2 -g -Wno-psabi -fzero-init-padding-bits=unions"
     export LDFLAGS="-Wl,-rpath=${PROJ_INSTALL_PREFIX}/lib"
 
     mkdir build
@@ -95,9 +97,10 @@ fi
         -DOpenDrive_DIR=/usr/lib/ \
         -DOGR_ENABLE_DRIVER_XODR_PLUGIN=TRUE \
         -DGDAL_USE_EXPRTK:BOOL=ON \
+        -DGDAL_USE_PCODEC=ON \
 
     ninja
-    DESTDIR="/build" ninja install
+    DEB_PYTHON_INSTALL_LAYOUT=deb_system DESTDIR="/build" ninja install
 
     cd ..
 

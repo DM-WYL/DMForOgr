@@ -166,7 +166,7 @@ PLMosaicRasterBand::PLMosaicRasterBand(PLMosaicDataset *poDSIn, int nBandIn,
     if (eDataType == GDT_UInt16)
     {
         if (nBand <= 3)
-            SetMetadataItem("NBITS", "12", "IMAGE_STRUCTURE");
+            SetMetadataItem(GDALMD_NBITS, "12", GDAL_MDD_IMAGE_STRUCTURE);
     }
 }
 
@@ -244,7 +244,7 @@ const char *PLMosaicRasterBand::GetMetadataItem(const char *pszName,
 {
     PLMosaicDataset *poMOSDS = cpl::down_cast<PLMosaicDataset *>(poDS);
     int nPixel, nLine;
-    if (poMOSDS->bQuadDownload && pszName != nullptr && pszDomain != nullptr &&
+    if (poMOSDS->bQuadDownload && pszDomain != nullptr &&
         EQUAL(pszDomain, "LocationInfo") &&
         sscanf(pszName, "Pixel_%d_%d", &nPixel, &nLine) == 2)
     {
@@ -320,7 +320,7 @@ PLMosaicDataset::PLMosaicDataset()
 {
     m_oSRS.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
 
-    SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+    SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL", GDAL_MDD_IMAGE_STRUCTURE);
     osCachePathRoot = CPLGetPathSafe(CPLGenerateTempFilenameSafe("").c_str());
 }
 
@@ -428,7 +428,8 @@ CPLHTTPResult *PLMosaicDataset::Download(const char *pszURL, int bQuiet404Error)
 {
     char **papszOptions = CSLAddString(GetBaseHTTPOptions(), nullptr);
     CPLHTTPResult *psResult = nullptr;
-    if (STARTS_WITH(osBaseURL, "/vsimem/") && STARTS_WITH(pszURL, "/vsimem/"))
+    if (cpl::starts_with(osBaseURL, "/vsimem/") &&
+        STARTS_WITH(pszURL, "/vsimem/"))
     {
         CPLDebug("PLSCENES", "Fetching %s", pszURL);
         psResult = reinterpret_cast<CPLHTTPResult *>(
@@ -647,7 +648,7 @@ GDALDataset *PLMosaicDataset::Open(GDALOpenInfo *poOpenInfo)
                     CPLSPrintf("SUBDATASET_%d_DESC", nDatasetIdx),
                     CPLSPrintf("Mosaic %s", osName.c_str()));
             }
-            poDS->SetMetadata(aosSubdatasets.List(), "SUBDATASETS");
+            poDS->SetMetadata(aosSubdatasets.List(), GDAL_MDD_SUBDATASETS);
         }
     }
 
@@ -1282,7 +1283,7 @@ GDALDataset *PLMosaicDataset::GetMetaTile(int tile_x, int tile_y)
             VSIStatBufL sRemoteTileStatBuf;
             char *pszEscapedURL = CPLEscapeString(
                 (osURL + "?api_key=" + osAPIKey).c_str(), -1, CPLES_URL);
-            CPLString osVSICURLUrl(STARTS_WITH(osURL, "/vsimem/")
+            CPLString osVSICURLUrl(cpl::starts_with(osURL, "/vsimem/")
                                        ? osURL
                                        : "/vsicurl?use_head=no&url=" +
                                              CPLString(pszEscapedURL));
@@ -1296,7 +1297,7 @@ GDALDataset *PLMosaicDataset::GetMetaTile(int tile_x, int tile_y)
             else
             {
                 CPLDebug("PLMOSAIC", "Cached tile is not up-to-date");
-                VSIUnlink(osTmpFilename);
+                VSIUnlinkOrEmit(osTmpFilename, CE_Warning);
             }
         }
 
@@ -1347,7 +1348,7 @@ GDALDataset *PLMosaicDataset::GetMetaTile(int tile_x, int tile_y)
         GDALDataset *poDS = OpenAndInsertNewDataset(osTmpFilename, osTilename);
 
         if (bUnlink)
-            VSIUnlink(osTilename);
+            CPL_IGNORE_RET_VAL(VSIUnlink(osTilename));
 
         return poDS;
     }

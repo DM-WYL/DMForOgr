@@ -92,6 +92,7 @@ typedef struct
 
 static void USGSDEMRefillBuffer(Buffer *psBuffer)
 {
+    CPLAssert(psBuffer->cur_index <= psBuffer->buffer_size);
     memmove(psBuffer->buffer, psBuffer->buffer + psBuffer->cur_index,
             psBuffer->buffer_size - psBuffer->cur_index);
 
@@ -142,10 +143,10 @@ static int USGSDEMReadIntFromBuffer(Buffer *psBuffer, int *pbSuccess = nullptr)
 
     while (true)
     {
-        if (psBuffer->cur_index >= psBuffer->buffer_size)
+        if (psBuffer->cur_index == psBuffer->buffer_size)
         {
             USGSDEMRefillBuffer(psBuffer);
-            if (psBuffer->cur_index >= psBuffer->buffer_size)
+            if (psBuffer->cur_index == psBuffer->buffer_size)
             {
                 if (pbSuccess)
                     *pbSuccess = FALSE;
@@ -176,10 +177,10 @@ static int USGSDEMReadIntFromBuffer(Buffer *psBuffer, int *pbSuccess = nullptr)
 
     while (true)
     {
-        if (psBuffer->cur_index >= psBuffer->buffer_size)
+        if (psBuffer->cur_index == psBuffer->buffer_size)
         {
             USGSDEMRefillBuffer(psBuffer);
-            if (psBuffer->cur_index >= psBuffer->buffer_size)
+            if (psBuffer->cur_index == psBuffer->buffer_size)
             {
                 if (pbSuccess)
                     *pbSuccess = TRUE;
@@ -624,21 +625,31 @@ int USGSDEMDataset::LoadFromFile(VSILFILE *InDem)
         else
         {
             nDataStartOffset = 1024;
-
-            // Some files use 1025 byte records ending with a newline character.
-            // See https://github.com/OSGeo/gdal/issues/5007
-            CPL_IGNORE_RET_VAL(VSIFSeekL(InDem, 1024, 0));
-            char c;
-            if (VSIFReadL(&c, 1, 1, InDem) == 1 && c == '\n' &&
-                VSIFSeekL(InDem, 1024 + 1024 + 1, 0) == 0 &&
-                VSIFReadL(&c, 1, 1, InDem) == 1 && c == '\n')
-            {
-                nDataStartOffset = 1025;
-            }
         }
     }
     else
         nDataStartOffset = 864;
+
+    CPL_IGNORE_RET_VAL(VSIFSeekL(InDem, nDataStartOffset, 0));
+    char c;
+    if (VSIFReadL(&c, 1, 1, InDem) == 1)
+    {
+        if (c == '\n' && VSIFSeekL(InDem, 2 * nDataStartOffset + 1, 0) == 0 &&
+            VSIFReadL(&c, 1, 1, InDem) == 1 && c == '\n')
+        {
+            // Some files use 1025 byte records ending with a newline
+            // character.
+            // See https://github.com/OSGeo/gdal/issues/5007
+            nDataStartOffset++;
+        }
+        else if (c == '\r' && VSIFReadL(&c, 1, 1, InDem) == 1 && c == '\n' &&
+                 VSIFSeekL(InDem, 2 * nDataStartOffset + 2, 0) == 0 &&
+                 VSIFReadL(&c, 1, 1, InDem) == 1 && c == '\r' &&
+                 VSIFReadL(&c, 1, 1, InDem) == 1 && c == '\n')
+        {
+            nDataStartOffset += 2;
+        }
+    }
 
     CPL_IGNORE_RET_VAL(VSIFSeekL(InDem, 156, 0));
     const int nCoordSystem = ReadInt(InDem);
@@ -804,8 +815,12 @@ int USGSDEMDataset::LoadFromFile(VSILFILE *InDem)
         /* njunk = */ ReadInt(InDem);
         const double dxStart = DConvert(InDem, 24);
 
-        nRasterYSize =
-            static_cast<int>((extent_max.y - extent_min.y) / dydelta + 1.5);
+        const double dfRasterYSize =
+            (extent_max.y - extent_min.y) / dydelta + 1.5;
+        if (dfRasterYSize <= INT_MIN || dfRasterYSize >= INT_MAX ||
+            !std::isfinite(dfRasterYSize))
+            return FALSE;
+        nRasterYSize = static_cast<int>(dfRasterYSize);
         nRasterXSize = nProfiles;
 
         m_gt.xorig = dxStart - dxdelta / 2.0;
@@ -820,8 +835,12 @@ int USGSDEMDataset::LoadFromFile(VSILFILE *InDem)
     /* -------------------------------------------------------------------- */
     else
     {
-        nRasterYSize =
-            static_cast<int>((extent_max.y - extent_min.y) / dydelta + 1.5);
+        const double dfRasterYSize =
+            (extent_max.y - extent_min.y) / dydelta + 1.5;
+        if (dfRasterYSize <= INT_MIN || dfRasterYSize >= INT_MAX ||
+            !std::isfinite(dfRasterYSize))
+            return FALSE;
+        nRasterYSize = static_cast<int>(dfRasterYSize);
         nRasterXSize = nProfiles;
 
         // Translate extents from arc-seconds to decimal degrees.

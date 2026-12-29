@@ -853,7 +853,7 @@ bool FGdbLayer::GDBToOGRFields(CPLXMLNode *psRoot)
                     osDefault = "'";
                     osDefault += pszTmp;
                     CPLFree(pszTmp);
-                    osDefault += "'";
+                    osDefault += '\'';
                     fieldTemplate.SetDefault(osDefault.c_str());
                 }
                 else if (ogrType == OFTInteger || ogrType == OFTReal)
@@ -1613,7 +1613,7 @@ OGRErr FGdbLayer::GetLayerMetadataXML(char **ppXml)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int FGdbLayer::TestCapability(const char *pszCap) const
+bool FGdbLayer::TestCapability(const char *pszCap) const
 {
 
     if (EQUAL(pszCap, OLCRandomRead))

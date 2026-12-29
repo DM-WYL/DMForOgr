@@ -465,7 +465,7 @@ void OGRLVBAGLayer::StartElementCbk(const char *pszName, const char **ppszAttr)
         StartDataCollect();
     else if (nGeometryElementDepth > 0 && STARTS_WITH_CI(pszName, "gml"))
     {
-        osElementString += "<";
+        osElementString += '<';
         osElementString += pszName;
 
         const char **papszIter = ppszAttr;
@@ -481,15 +481,15 @@ void OGRLVBAGLayer::StartElementCbk(const char *pszName, const char **ppszAttr)
                 poSRS->Release();
             }
 
-            osElementString += " ";
+            osElementString += ' ';
             osElementString += papszIter[0];
             osElementString += "=\"";
             osElementString += papszIter[1];
-            osElementString += "\"";
+            osElementString += '\"';
             papszIter += 2;
         }
 
-        osElementString += ">";
+        osElementString += '>';
     }
     else if (nFeatureCollectionDepth > 0 && nFeatureElementDepth == 0 &&
              EQUAL("sl-bag-extract:bagObject", pszName) && bHasReadSchema)
@@ -633,7 +633,7 @@ void OGRLVBAGLayer::EndElementCbk(const char *pszName)
     {
         osElementString += "</";
         osElementString += pszName;
-        osElementString += ">";
+        osElementString += '>';
     }
     else if (nGeometryElementDepth == nCurrentDepth)
     {
@@ -822,14 +822,9 @@ bool OGRLVBAGLayer::IsParserFinished(XML_Status status)
             return false;
 
         case XML_STATUS_ERROR:
-            CPLError(
-                CE_Failure, CPLE_AppDefined,
-                "Parsing of LV BAG file failed : %s at line %d, "
-                "column %d",
-                XML_ErrorString(XML_GetErrorCode(oParser.get())),
-                static_cast<int>(XML_GetCurrentLineNumber(oParser.get())),
-                static_cast<int>(XML_GetCurrentColumnNumber(oParser.get())));
-
+            CPLError(CE_Failure, CPLE_AppDefined,
+                     "XML parsing of LV BAG file failed: %s",
+                     OGRExpatGetParseError(oParser.get()));
             delete m_poFeature;
             m_poFeature = nullptr;
             return true;
@@ -932,7 +927,7 @@ OGRFeature *OGRLVBAGLayer::GetNextRawFeature()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRLVBAGLayer::TestCapability(const char *pszCap) const
+bool OGRLVBAGLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCStringsAsUTF8))
     {

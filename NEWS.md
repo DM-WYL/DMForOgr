@@ -1,6 +1,1121 @@
-# GDAL/OGR 3.13.0dev *preliminary* Release Notes
+# GDAL/OGR 3.14.0 "Frombork" Release
 
-up to commit cbee63f3bf227e4f49534f97cea521cfc4ada250 (Feb 18th 2026)
+**FIXME**: up to efb0a515292dc392ae239fcee2da3c278ce87001
+
+GDAL 3.14.0 is a feature release
+These notes include changes since GDAL 3.14.0, but not already included in a
+GDAL 3.13.x bugfix release.
+
+## In a nutshell...
+
+* New "gdal" CLI commands:
+  - [gdal crs info](https://gdal.org/en/latest/programs/gdal_crs_info.html)
+  - [gdal driver zarr add-georeferencing-convention](https://gdal.org/en/latest/programs/gdal_driver_zarr_add_georeferencing_convention.html)
+  - [gdal mdim compare](https://gdal.org/en/latest/programs/gdal_mdim_compare.html)
+  - [gdal mdim pipeline](https://gdal.org/en/latest/programs/gdal_mdim_pipeline.html)
+  - [gdal mdim reproject](https://gdal.org/en/latest/programs/gdal_mdim_reproject.html)
+  - [gdal raster shift-longitude](https://gdal.org/en/latest/programs/gdal_raster_shift_longitude.html)
+  - [gdal vector compare](https://gdal.org/en/latest/programs/gdal_vector_compare.html)
+  - [gdal vector explode](https://gdal.org/en/latest/programs/gdal_vector_explode.html)
+* Add IHO [S-101](https://gdal.org/en/latest/drivers/vector/s101.html) read only vector driver
+* [PMTiles](https://gdal.org/en/latest/drivers/raster/pmtiles.html): add raster read/write support
+* Add read-only raster [LERC](https://gdal.org/en/latest/drivers/raster/lerc.html) driver
+* Add read-only multidim/raster [Icechunk](https://gdal.org/en/latest/drivers/raster/icechunk.html) driver
+* Code linting
+* Bump of shared lib major version
+
+## New installed files
+
+* share/gdal/101_Feature_Catalogue_2.0.0.xml
+* share/gdal/101_Feature_Catalogue_2.0.0.xml.LICENSE
+
+## Backward compatibility issues
+
+See [MIGRATION_GUIDE.TXT](https://github.com/OSGeo/gdal/blob/release/3.13/MIGRATION_GUIDE.TXT)
+
+## Build
+
+* Add support for kealib 2.0 (#14596)
+* Add support for expat >= 2.9.0 (#15362)
+* CMake: set BUILD_WITH_INSTALL_NAME_DIR for macOS
+* CMake: do not attempt find_package(Python) if BUILD_PYTHON_BINDINGS=OFF
+  (#14770)
+* CMake: skip SQLite3 checks when support is disabled (#15404)
+* CMake: optional support for the ``pcodec`` codec used by Zarr. See https://gdal.org/en/latest/drivers/raster/zarr.html#building-the-zarr-driver-with-numcodecs-pcodec-support
+* Build of JP2Grok driver requires libjp2grok >= 20.3.9
+* Fix cross compilation with clang-cl
+
+## GDAL 3.14.0
+
+### Port
+
+* /vsis3/: add support for NASA Earthdata credentials
+* /vsigs/: Handle Query-Based Generation Params to Support GCS Object
+  Versioning (#14947)
+* Add GDAL_USE_CURL=YES/NO configuration option to be able to disable network
+  at runtime
+* Avoid hang on Windows with curl 8.20.0
+* /vsicurl/: deal (in error) with server returning 'transfer-encoding: chunked'
+  without a 'content-range' to a range GET request used to determine file size
+* /vsicurl/ and the like: reuse connections (3.13.4 perf regression fix, #15787)
+* /vsis3/: support changing region and endpoint in a single operation, for
+  virtual hosting as well
+* Make VSIFOpenL() to fail on a /vsis3/.../some_dir_with.ext and the default
+  AWS region is changed when attempting to do a directory listing of the parent
+* CPLUTF8ForceToASCII(): make it better deal with non-UTF8 content
+* CSLTokenizeString2(): add CSLT_HONOURSINGLEQUOTES
+* CPLZSTDDecompressor(): make it work when frame size is unknown
+* Tag a number of VSIxxxx functions as CPL_WARN_UNUSED_RESULT and add
+  VSIUnlinkOrEmit()
+* VSIInstallPluginHandler(): make Unlink() call the plugin unlink callback
+  (#15766)
+
+### Algorithms
+
+* gdal_rasterize: linearize curved geometries
+* GDALWarpOperation: Fail on invalid RESET_DEST_PIXELS
+* contour: speed-up polygonize mode (#14983)
+* Pansharpening: change None spatial adjustment mode (#15549)
+* GDALFillNodata(): do not alter pixels beyond max distance with
+  INTERPOLATION=NEAREST (#15666)
+* GDALFillNodata(): use double precision internally (#15721)
+* GDALComputeProximity(): ignore nodata pixels as targets (#15722)
+
+### Raster core
+
+* gdal.h: add #define for metadata domains and items
+* GDALCopyWords float -> signed int8/int16/int32 SSE2 code path: convert NaN to
+  0 for consistency with scalar code path (#14641)
+* GDALCopyWords: speed optimizations for some cases
+* Add GDALLoadEsriCLRAsRAT() to load Esri .clr files as RAT
+* GDALRasterBand::HasConflictingMaskSources(): fix wrong test
+* Make GDALClearMemoryCaches() work with deferred loaded plugins
+* Overview/rasterio cubic/lanczos resampling: avoid artifacts with images with
+  very small alpha values (#14728)
+* C++/Python band arithmetic: do not rely on intermediate datasets for complex
+  expressions
+* GDALMDArray: add +, -, *, / operators on same-shape arrays. Map to C and SWIG
+* GDALRasterBand::ComputeStatistics(): add optional options parameter to
+  disallow setting statistics in metadata; add GDALComputeRasterStatisticsEx()
+* GDALNoDataMaskBand: implement GRIORA_Mode resampling (#12220, #12172)
+* CreateCopy(): copy band unit type in the default implementation (#15563)
+* GDALCopyWholeRasterGetSwathSize(): make it use the raster size as the swath
+  shape when possible
+* GDALMDArray::GetView(): fix ellipsis combined with newaxis
+
+### Raster utilities
+
+* gdal CLI: fix completion in nested pipeline
+* gdal CLI: do not call AddProgressArg() in pipeline mode
+* gdal CLI --input help: use singular 'input dataset' when
+  SetInputDatasetMaxCount(1) (#14769)
+* gdal CLI: make sure all algorithms expose --quiet, even hidden
+* gdal CLI: fix 'gdal some_symlink_that_is_not_a_file'
+* gdal CLI: limit return code to 255 for gdal raster/vector/mdim compare
+* gdal mdim convert: accept a classic raster driver as --output-format (#15139)
+* gdal mdim info: add --format=text/json, and defaults to text format when
+  invoked from command line
+* gdal mdim mosaic: make it usable as first step of a mdim pipeline
+* gdal mdim mosaic: propagate Unit for each dimension's indexing variable
+  (#14881)
+* gdal pipeline: make 'materialize' step guess output format when named output
+  is specified
+* gdal raster as-features: honour --band (#15376)
+* gdal raster calc: allow use as intermediate pipeline step
+* gdal raster clean-collar: make it available as a pipeline step
+* gdal raster compare: add --metric=diff/RMSD/PSNR/all/none
+* gdal raster compare: fix binary comparison of datasets that are directories
+  (like Zarr) (#15125)
+* gdal raster compare: fix swapped reference and input values in metadata
+  difference report
+* gdal raster create: support resolution and relative size (#14854)
+* gdal raster/vector info: improve simplified CRS output for CompoundCRS
+  (#14888)
+* gdal raster mosaic: include vertical component of CRS in mismatch error
+  (#14889)
+* gdal raster mosaic/stack: fix special characters in inputs (#15668)
+* gdal raster pipeline .... ! tile: avoid the output filename to be printed on
+  stdout
+* gdal raster pipeline: fix select/nodata-to-alpha fail on in-memory source
+  (#15533)
+* gdal raster proximity: rename --nodata to --output-nodata
+* gdal raster proximity: update output NoData default (#15151)
+* gdal raster reproject: avoid old CLI arguments in warning messages
+* gdal raster reclassify: add --keep-color-table (#14878)
+* gdal raster select: allow --band to select a range of bands
+* gdal raster select: allow --band to takeQL SQLite dialect: avoid re-opening underlying dat a single negative index
+* gdal raster zonal-stats: add median calculation for whole-pixel methods
+  (#15226)
+* gdal vsi list: display last modification timestamp of single file
+* fix error code retrieval order in apps/gdalalg_vsi_*.cpp (#15180)
+* gdal_translate: set band scale/offset when using -scale
+* gdalwarp: do set SOURCE_EXTRA=5 for TPS warping, and only emit the related
+  debug message in that case (refs #15010)
+* gdalwarp -r sum: improve result precision when source and target CRS are the
+  same (#15413)
+* gdaldem aspect: take pixel size into account
+* nearblack/gdal raster clean-collar: fix behavior of -white with floodfill
+  algorithm (#15651)
+* gdal_contour: accept -of, -co, -dsco and -lco in library mode, and store -dsco
+  as creation options
+* gdal_calc.py: no longer use deprecated shape attribute of numpy.array (#15127)
+* gdal_calc.py: performance improvements
+* pct2rgb.py: accept a raster file with a color table as -pct palette
+
+### Raster drivers
+
+GPKG/MEM/PCIDSK drivers:
+ * make GDALDataset::GetSpatialRef() return the raster SRS when there's one,
+   ignoring potential vector layers (#15364)
+
+BAG driver:
+ * fix VR interpolation handling (#14960)
+
+BYN driver:
+ * use nRealiz when nDatum is 0 (ITRF)
+
+COG driver:
+ * preserve band descriptions set on a dataset returned by Create() (#15562)
+ * writer: make it faster on source datasets with holes (sparse datasets)(#15532)
+
+ERS driver:
+ * Read GeoTransform from RegistrationCoord MetersX,MetersY (#15249)
+
+FAST driver:
+ * reject path traversal in band filename from header
+
+GeoRaster driver:
+ * Add signed Int8 support (#15468)
+
+GIF driver:
+ * Internal libgif: apply security updates of libgif 5.2.2-1ubuntu1.2 of Ubuntu
+   24.04
+
+GPKG driver:
+  * fix bands 2..n reading band 1's metadata on multi-band rasters (#15434)
+
+GRIB driver:
+ * Avoid failure in case where group size reduction algorithm fails (#15474)
+
+GTI driver:
+ * support band count adjustment between tile Gray(A)/RGB(A) and GTI
+   Gray(A)/RGB(A)
+ * add a ALLOWED_RASTER_DRIVERS open option
+
+GTiff driver:
+ * Internal libtiff: resync with upstream
+ * optimize 10 and 12 bit packing in write path
+ * add support for dataset with internal mask, and external overviews of the
+   mask in .ovr file
+ * Landsat metadata reader: add compatibility with Landsat 8 _MTL.txt files
+   (#15172)
+ * check presence of RAT from sibling files instead of explicit stat() (#15374)
+ * avoid disabling multi-threaded reads through VRT even for whole-pixel windows
+   (3.13.4 regression)
+ * add read-only support for JPEG2000-in-TIFF with internal libtiff + openjpeg
+
+HDF5 driver:
+ * use H5Dchunk_iter() for faster GetRawBlockInfo()
+ * Fix GetRawBlockInfo() for sparse files (#15423)
+
+HEIF driver:
+ * Add .heif to GDAL_DMD_EXTENSIONS metadata (#15297)
+
+ISIS3 driver:
+ * Support PROJ-string projections in USGS ISIS (#14894)
+ * read ProjStr from Mapping group to support PROJ-string projections (#14557)
+ * Add Float64 Support (#15044)
+
+LIBERTIFF driver:
+ * add read-only support for JPEG2000-in-TIFF
+
+MRF driver:
+ * use CPLAtof()/CPLStrtod() to parse numbers from .mrf descriptor
+
+netCDF driver:
+ * raise warning on invalid grid_mapping attribute
+ * Fix bottomUp check when both attribGT and CF conventions are used (##14877
+
+NITF driver:
+ * update parsing of BANDSB TRE to handle all WAVE_LENGTH_UNIT cases
+
+PDF driver:
+ * expose 1024x1024 tiled dataset even for images < 64 megapixels for faster
+   access
+
+PDS4 driver:
+ * add read support for browse images in PNG or GeoTIFF/COG format
+
+PNG driver:
+ * update internal libpng to 1.6.58
+
+TileDB driver:
+ * honour TILEDB_CONFIG in Identify() (#14920)
+ * Skip variable sized attributes when intermixed in TileDB arrays (#15049)
+
+USGSDEM driver:
+ * handle records ending with CR LF (#15050)
+
+VRT driver:
+ * add support for dataset with internal mask, and external overviews of the
+   mask in .ovr file
+ * add 'abs' and 'count' pixel functions
+ * multidim: add a GUESS_REGULARLY_SPACED_ARRAYS=NO multidim dataset creation
+   option
+ * multidim: raise error on invalid DataType
+ * Fail on invalid color table entry
+ * VRTProcessedDataset: reject an empty LUT
+ * VRTWarpedDataset::IRasterIO(): honour requested resampling on rescaled reads
+   (#15427)
+ * fix histogram of resized or type changed VRT (#15604)
+ * ComputeStatistics(): include pixels not covered by any source
+ * VRTComplexSource: use exact comparison against nodata value for integer
+   data types (#15780)
+ * VRTComplexSource: use nodata fast path for Int8 sources (#15775)
+
+WMS driver:
+ * capabilities: parse EX_GeographicBoundingBox element
+
+Zarr driver:
+ * Change default value of FORMAT creation option to be ZARR_V3 (#14838)
+ * add support for 'numcodecs.zlib' and 'numcodecs.shuffle' (#15565)
+ * add read support for 'numcodecs.zstd' and 'imagecodecs_delta' codecs (#15662)
+ * ZarrV3CodecShardingIndexed::BatchDecodePartial(): tighten chunk size check
+ * fix ZarrV3CodecShardingIndexed::Decode() with chunk index at start
+ * report explicit array name for unsupported codec
+ * add support for decoding 'numcodecs.pcodec' Zarr V3 codec
+ * classic dataset: make SetNoDataValue(), SetScale(), SetOffset(),
+   SetSpatialRef() work on multi-band datasets (#14952)
+ * fixes reading uint64 nodata values in the [INT64_MAX, UINT64_MAX] range
+ * fix BuildOverviews() on a new multiband dataset (#14963)
+ * make BuildOverviews() write proj and spatial convention metadata (#15718)
+ * fix reading proj and spatial convention attributes on parent, when there is
+   no consolidated metadata (#15726)
+ * fix hang in AdviseRead() when one chunk fails to decode (#15746)
+
+## OGR 3.14.0
+
+### Vector core
+
+* OGR C++ API: replace all uses of 'OGRBoolean' (aliased to 'int') with 'bool'
+* Make OGRCurve::get_IsClosed()/isClockwise() returns bool (instead of int)
+* OGRGeometryFactory: Support parsing EWKT
+* Do not redefine SFCGAL macros if they already exist
+* Add OGR_GetFieldTypeIsList, OGR_GetFieldTypeAsScalar
+* OGRPreparedGeometry: Avoid creating GEOS geom for point-in-polygon tests
+  (#14991)
+* Layer algebra operations: add a OUTPUT_GEOMETRY_TYPE option
+* OGR_GT_GetCollection(): return wkbMultiPolygon for wkbTriangle
+* C++ API: make GDALDataset/OGRLayer::TestCapability() return a bool instead of
+  a int
+* Add OGRFeature::IsSameFieldValue()
+* SQLite3: add missing result_text and result_blob64 to
+  OGRSQLITE_static_routines (#15254)
+* OGRLayer: Fix AttributeFilterEvaluationNeedsGeometry() accounting for
+  GeomFields of feature. (#15435)
+* OGRLayer::WriteArrowBatch(): fix field name issue with nested
+  ArrowTimeStampWithOffsetField
+* ogrlayerarrow.cpp: FillListArray(): properly take into account mem limit
+* OGRCloneArrowArray(): fix null_count computation when nParentOffset != 0
+* SQL SQLite dialect: avoid re-opening underlying dataset in some cases (#15122)
+* OGRCircularString::ExtendEnvelopeWithCircular(): fix bug
+* OGRWKBFixupCounterClockWiseExternalRingInternal(): fix bug
+
+### Spatial reference
+
+* Add OSRImportFromISISPVL() to OSRImportFromISISPVL (#14555)
+* Add cached reuse of OGRCoordinateTransformation in OGRGeometry::transformTo
+  (#14929)
+* Avoid checking for file existence with ALLOW_FILE_ACCESS=NO (#15479)
+* OGRSpatialReference::SetFromUserInput(): do not allow importFromDict() if
+  ALLOW_FILE_ACCESS=NO (#15478)
+* OGRProjCT: make sure cached coordinate transformations takes the coordinate
+  epoch in the cache key (#15773)
+
+### Vector utilities
+
+* gdal vector buffer: compute layer extent from output features, not
+  input layer (#15354)
+* gdal vector combine: add autocompletion for --group-by
+* gdal vector concat: return 1 if writing output fails (#15304)
+* gdal vector export-schema: add output argument for file name (#14640)
+* gdal vector filter: add completion for --where
+* gdal vector filter: add --bbox-crs (#14967)
+* gdal vector filter: add --geometry and --geometry-crs (#14975)
+* gdal vector info: emit upper case geometry type name that can be used as the
+  --geometry-type value of gdal vector edit (#15009)
+* gdal vector layer-algebra: make it available in pipelines
+* gdal vector layer-algebra: add warnings about inconsistent input/method layer
+  CRS, and honour geometry-type for output features, and warn about unexisting
+  input/method fields
+* gdal vector partition: add autocompletion for geometry field name with --field
+* gdal vector partition: add autocompletion for --field
+* gdal vector partition: change geometry default field from OGR_GEOMETRY to
+  ``_ogr_geometry_``
+* gdal vector pipeline: fix filter ignored after edit/set-field-type/make-point/
+  check-geometry (#15381)
+* gdal vector rasterize: add --like (#14936)
+* gdal vector read: support single WKT string as input dataset
+* gdal vector rename-layer: fix --max-length splitting UTF-8 characters (#15296)
+* gdal vector reproject: add --like, --like-layer
+* gdal vector select: add --geometry
+* gdal vector select: deprecate --fields, and add --field and --geometry-field
+* gdal vector set-field-type: keep features whose value cannot be converted
+  (#15547)
+* gdal vector set-geom-type: implement --auto (#14863)
+* gdal vector simplify-coverage / dissolve: report progress from GEOS (#15089)
+* gdal vector swap-xy: don't swap extent of geometry fields excluded by
+  --active-geometry (#15346)
+* gdal vector update: keep output geometry fields not present in input (#15308)
+* gdal vector select/filter/rename-layer/make-point/make-valid/etc: preserve FID
+  column name and feature FID (#15765)
+* ogr2ogr: suppress unneeded warning related to random layer writing (#14608)
+* ogr2ogr: guard against invalid -gcp value
+* ogr2ogr: fix copy & paste issue in GetSrcClipGeom()
+* ogr2ogr: fix bugs in OGRSplitListFieldLayer
+
+### Vector drivers
+
+GeoJSON/GeoJSONSeq/TopoJSON/ESRIJSON drivers:
+ * preserve result of a successful HTTP retry (#12081)
+
+AVCE00 driver:
+ * cache arc geometries for polygon assembly
+
+CSV driver:
+ * Emit warning if geometry will be dropped
+
+ESRIJSON driver:
+ * support 64-bit esriFieldTypeOID values (#15694)
+ * read responses with a top-level 'layers' array as one layer per entry (#4613)
+ * allow opening a FeatureServer layer URL directly (#14225)
+ * retry pages whose response is an ArcGIS error object (#12081)
+
+JSONFG driver:
+ * bump version number in URIs to 1.0 now the standard has been published
+   (#14633)
+ * fix invalid JSON when writing a layer without CRS (#15538)
+
+GeoJSON driver:
+ * reader: set 'application/geo+json' as native media type instead of
+   deprecated 'application/vnd.geo+json'
+
+GMT driver:
+ * fix MULTIPOINT read back as empty (#15262)
+
+GPKG driver:
+ * fix upsert on table with unique and generated columns
+ * Fix wrong feature count after failed when inside a transaction (#15382)
+ * GetArrowStream(): do not return features with a null geometry when a spatial
+   filter is set (#15465)
+
+GPX driver:
+ * Check for extensions at all levels in the XML (#15445)
+ * preserve newlines in ``<extensions>`` text values
+
+IDF driver:
+ * honour CPL_TMPDIR
+
+KML driver:
+ * be able to read back attributes we've written (#14698)
+
+LIBKML driver:
+ * fix updating an existing directory or .kmz dataset (#15367)
+
+MiraMonVector driver:
+ * Repeated field names/description improvements (#14517)
+
+MSSQL driver:
+ * ISetFeature fix (#15045)
+
+netCDF driver:
+ * make CreateFeature() return failure if WKT cannot be written
+ * fail when config file parsing emits CE_Failure
+ * Default to FORMAT=NC4 if required by extra dimension (#14989)
+ * resolve grid_mapping variables for vector layers (#15060)
+
+OCI driver:
+ * set OCI_ATTR_PREFETCH_ROWS for SELECT prefetch (default 1k) (#14546)
+ * Oracle table/view fix: suppress Error messages when a database view is
+   present in USER_SDO_GEOM_METADATA
+ * support extended string columns (#15366)
+
+OpenFileGDB driver:
+ * read default value of non-editable fields (#15385)
+ * fix stale read after CreateFeature() (#15720)
+ * fix MultiPatch writing (#15786)
+
+Parquet driver:
+ * add read/write support for GeoParquet 2.0.0, and a
+   GEOPARQUET_VERSION = 1.1 / 2.0 layer creation option that defaults to 1.1
+ * fix reading GeoArrow dataset with attr filter and no spatial filter
+
+PDS4 driver:
+ * honor read-only mode for operations on vector layers
+
+S57 driver:
+ * make it plugin capable
+ * support applying updates to edges that add/replace the SG2D field in the absence of the SGCC field (#5306)
+
+Shapefile driver:
+ * read arcs as MultiLineString and polygons as MultiPolygon, unless
+   PROMOTE_TO_MULTI open option, or SHAPE_PROMOTE_TO_MULTI configuration option
+   set to NO. (#14602)
+ * emit error/warning message when encountering corrupted .dbf file
+
+SQLite/GPKG:
+ * use SQLite >= 3.53.0 'ALTER TABLE x ALTER COLUMN y DROP NOT NULL' when
+   possible
+ * JSON convert to/from strings when possible (#15141, #14970)
+ * properly escape underscore wildcard in SQL LIKE clauses
+
+XLS driver:
+ * fix logic error on Windows regarding temporary file deletion
+
+XLSX driver:
+ * read back the header line of layers with only string fields
+
+## CSharp bindings
+
+* Drop Mono Support from CMAKE build system. See [RFC 112](https://gdal.org/en/latest/development/rfc/rfc112_dropmono.html)
+* Add ExceptionHelperUtf8 to decode strings with UTF8
+* Add support for file sizes larger than 2GB
+* Add C# binding to VSIStatExL
+* alias gdal.Open() and gdal.OpenEx() to match gdal.OpenEx()
+* C# user-defined string marshalling and improved safety
+
+## Java bindings
+
+* Add bindings for CoordinateTransformation.GetSource() and GetTarget() (#15057)
+* ReadRaster(): remove 2GB buffer size limit (#14966)
+* Add binding for SpatialReference.FindMatches from Java (#15033)
+
+## Python bindings
+
+* use 'pip install' instead of 'python setup.py install' (#9965)
+* custom error handler: transmit error message as bytes if not representable as
+  a (unicode) string
+* make CreateFieldsFromArrowSchema() more robust to non default fid / geometry
+  column name
+* samples/gdallocationinfo.py: fix gdal.InvGeoTransform() call in
+  val_at_coord() (#14715)
+* Fix crashes when using child objects after Dataset close (#15284)
+* fix use-after-free in Geometry.AddGeometryDirectly() (#15466)
+* fix Dataset.WriteArray() of a 3D array with interleave='pixel' on a single
+  band
+* gdal.VectorInfo() - honor deserialize=False (#15697)
+* Driver.CreateCopy(band): copy only that band of a multi-band dataset
+* ComputeMinMaxLocation()/IsLineOfSightVisible()/
+  MultipartUploadGetCapabilities(): return a named tuple instance
+
+## SWIG bindings
+
+* Add GDALMDArrayGuessGeoTransform() and corresponding SWIG API
+* add MDArray.GetRegularSpacing() (#14574)
+
+# GDAL/OGR 3.13.4 Release Notes
+
+GDAL 3.13.4 is a bugfix release.
+
+## Build
+
+* fix build with mingw-w64-x86_64-headers-14.0.0.r302.gd7f3c5201-1 due to
+  libopencad io.h
+* fix build against libhdf4 4.4.0dev (#15126)
+* Support expat >= 2.9.0 (#15365)
+* update to work with CMake 4.5 (#15528)
+
+## GDAL 3.13.4
+
+### Port
+
+* Perform curl requests in a worker thread (#15007)
+* vsicurl: Fix path traversal in header_file option (#15379)
+* Fix path traversal detection (#15360, #15570)
+* VSIGSFSHandler::GetOptions(): fix XML (#15237)
+* /vsicurl?url=...: reject URLs with a unsupported protocol (#15332)
+
+### Raster core
+
+* GDALGeneralCmdLineProcessor(): make --version work inside an optfile (#15062)
+* Python drivers: Fix crash at process exit on Windows
+* GDALThreadSafeDataset::Close(): avoid with global object
+* GDALRasterBandFromArray::AdviseRead(): use overviews (#15380)
+* RPC transformer: propagate RPC_DEM_SRS to transformer clones (#15641)
+* ComputeStatistics(): fix Float32 path with GDAL_NUM_THREADS > 1 (#15665)
+
+### Raster utilities
+
+* gdal CLI: fix parsing '--input *.tif --output something' (#15015)
+* gdal raster as-features: take a reference on the input dataset
+* gdal raster as-features: honour --band (#15378)
+* gdal raster calc: fix expressions without bands
+* gdal raster footprint: accept only a single input dataset (#15111)
+* gdal raster mosaic: return 1 if writing output fails (#15277)
+* gdal raster nodata-to-alpha: hold the temporary dataset by reference count
+* gdal raster reclassify: fix NO_DATA when nodata value is NaN (#15667)
+* gdal raster tile: fix sign of Y origin in STAC proj:transform
+* gdal raster tile: avoid int overflow in STAC proj:transform at high zoom
+* gdal raster tile: fix default max zoom level of the raster tiling scheme
+* gdal raster viewshed: Don't overwrite viewshed --height with Z --position
+  (#15557)
+* gdal vsi move: fix error code retrieval order
+* gdalinfo -json: report non-Earth extent again (fix 3.8.5 regression) (#15046)
+* nearblack/gdal raster clean-collar: fix behavior of -white with floodfill
+  algorithm (#15361)
+
+### Raster drivers
+
+COG driver:
+ * Create(): fix writing data in non-UInt8 data types (3.13.3 regression)
+ * CreateCopy(): fix detection of WebMercator tiles touching meridian 0 (#15189)
+
+GPKG driver:
+ * fix bands 2..n reading band 1's metadata on multi-band rasters (#15446)
+ * Fix tile matrix calc (#15442)
+
+GS7BG driver:
+ * fix CreateCopy() on non-square rasters (#15552)
+
+GTiff driver:
+ * JXL-in-TIFF: support stripped alpha channel (libjxl 0.13 compatibility)
+ * RasterIO: avoid multi-threaded read with floating point window (#15513)
+ * Avoid missing AREA_OR_POINT metadata when PAM present (#15303)
+
+HDF4 driver:
+ * multidim: fix reading dimension names on some HDF4_EOS grids with weird HDF4
+   EOS metadata (#15038)
+ * many vulnerability fixes (#15497, #15575 to #15583)
+
+HDF5 driver:
+ * Avoid segfault after failing to read VL array (#15494)
+
+Idrisi driver:
+ * fix crash on corrupted datasets (#15280)
+
+JP2KAK & JP2OpenJPEG drivers:
+ * Fix RGB color space assignment for multi-band imagery (#15106)
+
+JXL driver:
+ * don't strip opaque alpha band (#15588)
+
+MEM driver:
+ * Fix mask flags assignment for copy
+
+MiraMonRaster driver:
+ * fix crash building RAT from an <Automatic> palette (#15496)
+ * don't reject update access to .img files of other formats
+ * validates a category before using it (#15598)
+
+netCDF driver:
+ * fix parsing of netCDF CF version for CF >= 1.10 (#15054)
+ * resolve grid_mapping variables for vector layers (#15097)
+ * write WKT to "crs" variable for non-CF CRS (#15568)
+
+NITF driver:
+ * fix FILE_TRE creation where the XHDL field is wrongly written in the UDHDL
+   one (3.13 regression)
+
+PCIDSK driver:
+ * fix heap overflow on tiled channel pixel type mismatch (#15014)
+ * fix crash in GetNoDataValue() on overview bands (#15495)
+
+PostGIS Raster driver:
+ * Fix wrong GetMinimum and fix contour not working (#15161)
+
+RMF driver:
+ * fix heap buffer overflow on corrupted file (#15278)
+
+SRP driver:
+ * fix heap-buffer-overflow read in AddMetadatafromFromTHF (#15617)
+
+TileDB driver:
+ * skip variable sized attributes when intermixed in TileDB arrays (#15058)
+
+VRT driver:
+ * pixel functions: fix SSE2 min/max ignoring NaN (#15210)
+ * pixel functions: fix mean aborting when the band has no source (#15224)
+ * ComputeStatistics(): include pixels not covered by any source
+
+Zarr driver:
+ * fix registration of 'proj' and 'spatial' zarr_conventions (#15589)
+
+## OGR 3.13.4
+
+### Vector core
+
+* OGRGeometry::exportToGEOS: fix GEOS version check
+* GDALDataset::GetNextFeature(): pass user data to progress callback (#15348)
+* DefaultCreateCopy(): fix copying layers from FileGDB to MEM (#15594)
+* OGRUnionLayer: fix field defn type merging in 'union' strategy when source
+  layer name is added in first field (#15671)
+
+### Spatial reference
+
+* OGRProjCT: Fix hanging loop in WebMercator to WGS84 with infinite or huge
+  easting (#15454)
+
+### Vector utilities
+
+* gdal vector buffer: compute layer extent from output features, not input
+  layer (#15377)
+* gdal vector concat: fix use-after-free with streamed output
+* gdal vector concat: return 1 if writing output fails (#15316)
+* gdal vector convert: allow writing multiple layers to .shp.zip (#15536)
+* gdal vector concat: accept aspatial layers with --output-crs (#15669)
+* gdal vector partition: fix out-of-bounds read in first pass
+* gdal vector pipeline: fix filter ignored after edit/set-field-type/
+  make-point/check-geometry (#15381)
+* gdal vector rename-layer: fix --max-length splitting UTF-8 characters (#15313)
+* gdal vector select: fix selecting the non-first geometry column (#15020)
+* gdal vector swap-xy: don't swap extent of geometry fields excluded by
+  --active-geometry (#15349)
+* gdal vector update: keep output geometry fields not present in input (#15320)
+* gdal vector update: skip input features with a NULL key (#15307)
+* ogr2ogr: preserve DateTime timezone in Arrow path when source dataset is
+  unknown (#15343)
+* ogr2ogr: don't abort on field creation failure for layers without
+  OLCCreateField
+* ogr2ogr: fix error with null geometries in Arrow reprojection code path
+  (#15437)
+* ogr2ogr: fix copy & paste issue in GetSrcClipGeom()
+* validate_geoparquet: fix handling of Point Z (#15498)
+
+### Vector drivers
+
+Arrow/Parquet drivers:
+ * retain column width/etc. (and type when DATETIME_AS_STRING=YES) when using
+   CreateFieldFromArrowSchema() (#15484)
+
+CSV driver:
+ * add PIPE as valid value of layer creation options in metadata (#15628)
+
+GML driver:
+ * Add [ft_i] and [mi_i] to recognised GML uom symbols (#15482)
+ * fix huge parsing time/RAM use in ArcByCenterPoint with a huge endAngle
+   (#15545)
+
+GPX driver:
+ * Check for extensions at all levels in the XML (#15455)
+
+OpenFileGDB driver:
+ * fix warning message (#15200)
+ * preserve required/editable flags of geometry field when altering table
+   fields (#15263)
+ * fix spatial index filtering on Web Mercator layers with PROJ >= 9.7.1
+   (#15337)
+
+Parquet driver:
+ * copy geometry buffers before modifying on write (#15491)
+
+PG/PGDump driver:
+ * Handle backslash in StringList (#15433)
+ * avoid stripping backslashes from string list elements (#15467)
+
+Shapefile driver:
+ * fix heap read overflow on corruped .qix in GetFeatureCount() (#15593)
+
+SQLite driver:
+ * avoid warning when reading geometry column with NULL geometry (3.13.0
+   regression) (#15096)
+ * outermost COMMIT releases all savepoints (#15294)
+ * skip M coordinates when bSpatialite2D is true (#15555)
+ * Initialize m_panFieldOrdinals[nIdx] in RecomputeOrdinals() when FID column
+   is also a regular field (#15490)
+
+XLSX driver:
+ * fix to open files created by PlanMaker 2026 (#15087)
+
+## SWIG bindings
+
+* Add freearg guards (#15463)
+
+## Python bindings
+
+* Fix crashes when using child objects after Dataset close (#15299, #15300,
+  #15342, #15371)
+* fix formatting error causing docstub exception (#15519)
+* avoid memleak on gdal.VSIFOpenL() when exceptions are enabled and one is
+  emitted during the call
+
+# GDAL/OGR 3.13.3 Release Notes
+
+GDAL 3.13.3 is a bugfix release.
+
+## GDAL 3.13.3
+
+### Port
+
+* Unix file read(): file 3.13.0 regression regarding buffering (#14997, #15005)
+
+### Raster core
+
+* GDALNoDataValuesMaskBand::IReadBlock(): fix memleak in error code path
+  (ossfuzz #539042122)
+
+### Raster drivers
+
+COG driver:
+ * fix multi-threaded multi-band BuildOverviews() (#15003)
+
+DOQ2 driver:
+ * prevent potential int overflow (ossfuzz #538762606)
+
+ENVI driver:
+ * fix 3.12.2 regression where multiband BSQ Create/Open fails when band
+   offset exceeds INT_MAX (#14968)
+
+GDALG driver:
+ * fix nullptr dereference on command_line with space only (ossfuzz #542869626)
+
+GIF driver:
+ * Internal libgif: apply security updates of libgif 5.2.2-1ubuntu1.2 of
+   Ubuntu 24.04
+
+netCDF driver:
+ * Fix subdataset name parsing with multiple colon in path (#14978)
+
+S102/S104/S111 drivers:
+ * writer and validator: fix names of dataCodingFormat enumeration (#14985,
+   #14998)
+
+ZARR driver:
+ * fix nullptr deref on filter id with 'bitround' not in lower case
+   (ossfuzz #544518837)
+
+# GDAL/OGR 3.13.2 Release Notes
+
+GDAL 3.13.2 is a bugfix release.
+
+## Build
+
+* CMake: do not attempt find_package(Python) if BUILD_PYTHON_BINDINGS=OFF
+  (#14770)
+* Build of JP2Grok driver requires libjp2grok >= 20.3.5
+* CMake 4.4 compatibility: Remove cmake/modules/CheckCCompilerFlag.cmake,
+  CheckCXXCompilerFlag.cmake, CheckLinkerFlag.cmake
+* Fix build against Poppler 26.08dev
+
+## GDAL 3.13.2
+
+### Port
+
+* Azure/ADLS GetOptions() XML: document missing
+  AZURE_STORAGE_ACCESS_TOKEN and AZURE_STORAGE_SAS_TOKEN (qgis#66274)
+* /vsicurl?: restrict filenames allowed in the 'header_file' key-value pair
+* /vsicurl/: do not mess up file sizes when reading directory listing with nginx
+  'autoindex_exact_size off' setting (3.12.0 regression) (#14707)
+* IVSIS3LikeFSHandler::Sync(): use more robust locking to avoid potential
+  multithreading issues
+* VSISync(): fix missed empty files when sync'ing from/to cloud with
+  multithreaded enabled
+
+### Algorithms
+
+* pansharpen: fix RasterIO window error when extracting small slice at edge of
+  raster
+
+### Core
+
+* multidim: GDALSlicedMDArray::IAdviseRead(): fix wrong parent bounds
+  computation in case of step != 1
+* GDALDataset::BlockBasedRasterIO(): avoid int overflow on huge rasters
+  (ossfuzz#528678026)
+* ComputeRasterMinMax: Check that integers exactly match NoData value
+* GetHistogram: Check that integers exactly match NoData value
+
+### Utilities
+
+* Fix 'gdal raster pipeline read byte.tif ! materialize --format COG ! tile'
+  (#14730)
+* gdal pipeline: avoid error/creating file named '[ ... ]' when an inner read
+  pipeline is a VRT (#14732)
+* gdal raster stack/mosaic: fix to allow inner pipelines to be allowed as input
+  datasets (#14794)
+* gdal raster reproject: avoid old CLI arguments in warning messages (#14859)
+* gdal: fix 'gdal some_symlink_that_is_not_a_file'
+* gdal: make sure 'gdal read something' results in proper error message instead
+  of progress bar
+
+### Raster drivers
+
+COG driver:
+ * use SetBand() instead of direct manipulation of papoBands[] (#14711)
+ * COGCreate(): always create the temp file as BigTIFF (#14841)
+
+DIMAP2 driver:
+ * report CLOUD_COVERAGE and SNOW_COVERAGE metadata items (#14706)
+
+Envisat driver:
+ * fix heap overflow in ScanForGCPs_ASAR from unchecked NUM_DSR
+
+FAST driver:
+ * cap band count at MAX_FILES when parsing BANDS PRESENT (#14913)
+
+GTiff driver:
+ * Internal libtiff: resync with 4.7.2rc3
+
+Internal liblerc:
+ * import security related fixes from upstream
+
+JP2Grok driver:
+ * handle output to Float32 or Float64 buffer
+ * CopyTileData was using tile origin as region offset
+ * sync-decompress fallback when AdviseRead missing
+ * handle 16 bit buffers in common ReadBlock routine
+ * improve book-keeping so codec can be re-initialized when necessary
+ * upgrade to true single threaded support
+
+MRF driver:
+ * security fixes for caching mode (#14739). Replaces the
+   MRF_BYPASSCACHING environment with MRF_ENABLE_CACHING
+
+netCDF driver:
+ * properly read variables with rotated pole SRS, when rlon/rlat coordinates
+   are used (#14825)
+ * Fix bottomUp check when both attribGT and CF conventions are used
+
+NITF driver:
+ * accept IC=C4 when PRODUCT_TYPE=CADRG (#14709)
+ * fix heap-buffer-overflow read parsing user TRE in image subheader
+
+## OGR 3.13.2
+
+### Core
+
+* OGR_G_SetPoint: restore ability to grow a geometry with a
+  index >= npts
+
+### Utilities
+
+* ogrlineref: make it robust to non-linestring input, and accept
+  single-part multilinestring
+* ogr2ogr:Do not return 0 on errors in the VRT (#14826)
+* gdal CLI: fix pipelines of the type 'read osm_source.osm/pbf ! some operation
+  ! filter ! write' (#14789)
+* gdal vector limit: make it apply filters, and other test_ogrsf compliance
+  fixes
+* gdal vector clip: make it to work with curve layer geometry types (#14802)
+
+### Vector drivers
+
+FlatGeoBuf driver:
+ * CreateLayer(): make temporary file much more random to avoid
+   accidentally overwriting an existing file (#14750)
+
+MiraMonVector driver:
+ * fix memory leak (oss-fuzz#518557981)
+
+PMTiles driver:
+ * avoid error on /vsis3/us-west-2.opendata.source.coop/protomaps/openstreetmap/v4.pmtiles
+
+SQLite driver:
+ * use sqlite3_result_blob64 in ogr_inflate/ogr_deflate to avoid size_t
+   truncation
+
+SXF driver:
+ * fix out-of-bounds write from signed attribute length byte (#14916)
+
+WFS driver:
+ * silence a non-fatal error (relates to #14802)
+
+## Python bindings
+
+* when using setuptools >= 77, indicate python 3.9 as minimum version, since
+  setuptools 77 doesn't support 3.8 (#14852)
+* add compatibility with SWIG 4.5.0dev that removes comptibility layer for
+  PyInt_xxx
+
+# GDAL/OGR 3.13.1 Release Notes
+
+GDAL 3.13.1 is a bugfix release.
+
+## Build
+
+* Fix build against Poppler 26.06.00
+* JP2Grok requires Grok >= 20.3.2
+
+## GDAL 3.13.1
+
+### Port
+
+* /vsicurl/: make it year 2038 ready on 32-bit systems or Windows
+* /vsis3/: fix support for listing directory buckets that had been broken per
+  4bd8d578b50
+
+### Algorithms
+
+* Warper Lanczos: remove special case when the ratio of valid source
+  pixels/total is below 1/2 (#14560)
+* Zonal stats: avoid undefined behavior when a raster zone dataset has a NaN
+  value
+
+### Core
+
+* GeoHEIF: do not report geotransform when there is none
+* Factor code related to overview selection between RasterIO() and gdalwarp
+* GDALRasterBand::HasConflictingMaskSources(): fix potential nullptr dereference
+* CopyWords float -> signed int8/int16/int32 SSE2 code path: convert NaN to 0
+  for consistency with scalar code path
+* CopyWords float -> integer data type: optimization for NEON
+* GDALCopy4Words: slightly optimize float -> signed int8/16/32
+* CopyWords: int32 -> uint16: speed enhancement and code cleanup
+* GDALCopyWords uint32->int32 SSE4.1/NEON: fix wrong loop indices (only speed
+  impact)
+* GDALCopyWords: optimize Int32<-->UInt32 in SSE2
+* GDALCopyWords(): add int32->int16 SSE2 optimized code path
+* GDALCopyWords(): add int16->uint8 SSE2 optimized code path
+* GDALAlgorithmArg::SetFrom(const GDALArgDatasetValue &): fix inappropriate check
+
+### Utilities
+
+* apps/: use non-deprecated argument names
+* gdal external: make sure temporary files are deleted on Windows
+* gdal pipeline: fix nested pipeline inside a step whose name can be raster or
+  vector (such as clip) (#14637)
+* gdal pipeline: fix '.... ! materialize --output my.tif ! tile' (#14621)
+* gdal pipeline: address case like 'gdal pipeline read vector_dataset !
+  clip --input raster_dataset --like _PIPE_ ! write output_raster'
+* gdal pipeline: make 'materialize' step guess output format when named output
+  is specified
+* gdal pipeline replay: make it work when the pipeline uses a short argument
+  name and the substitution uses the long one
+* gdal raster calc: fix potential nullptr dereference in case of crazy creation
+  option (ossfuzz #513677126)
+* gdal raster color-map: add support for current GMT .cpt color table file
+* gdal raster pipeline .... ! tile: avoid the output filename to be printed in
+  stdout
+* gdal raster polygonize: fix empty output layer name in pipeline
+* gdal raster rgb-to-palette: fix crash with transparency / very low number
+  of colors (#14682)
+* gdal raster tile: add automatic source overview selection(#14560)
+* gdal vsi list: display last modification timestamp of single file
+* gdalwarp: in 3D->3D vshift mode, do not copy source unit type to output file
+  (#14503)
+* gdalwarp: fix wrong blank border detection, especially with geolocation arrays
+  (3.11 regression) (#14570)
+* gdalbuildvrt: in -separate mode, emit warning when nodata is out of range
+  (#14601)
+
+### Raster drivers
+
+BAG driver:
+ * fix potential heap buffer overflow in LoadMetadata()(#14600)
+
+ENVISAT driver:
+ * avoid crashes, excessive memory alloc and heap buffer overflow (#14526)
+
+GRIB driver:
+ * Avoid invalid read in g2clib comunpack (fixes #14548)
+ * mdl_LocalUnpack(): fix incomplete fix for #14455/#14457
+ * ReadGrib2Record(): avoid potential (unlikely) int overflows (#14622)
+
+HDF4 driver:
+ * HDF4-EOS: fix nullptr deref when opening inexisting array
+
+HDF5 driver:
+ * fix (potential?) integer truncation/heap buffer overflow in
+   HDF5CreateGroupObjs() (#14600)
+
+HFA driver:
+ * fix read before heap allocation in BuildEntryFromMIFObject() (#14547)
+
+JP2Grok driver:
+ * fast 16 bit pathway for decompression
+ * scale overview coords up to full resolution before calling Grok (#14516)
+ * fix tile cache strategy for overview datasets
+
+LIBERTIFF driver:
+ * fix reading a NoData value whose string representation is between 4 and 8
+   bytes on BigTIFF files (#14482)
+
+MRF driver:
+ * Fix input JPEG mismatch (heap buffer overflow write) (#14549)
+ * MRF: check max interleaved bands (#14666)
+ * allow to decode naked Lerc2 files with masks with liblerc >= 3.0 (#14676)
+
+netCDF driver:
+ * Avoid reading attributes without checking length (#14594)
+
+NITF driver:
+ * update parsing of BANDSB TRE to handle all WAVE_LENGTH_UNIT cases
+
+TileDB driver:
+ * restrict /vsis3/ identification to .tdb extension or no extension (#14508)
+
+VRT driver:
+ * VRTKernelFilteredSource: avoid undefined behavior with mode filter when a
+   input pixel has a NaN value
+ * VRT multidim: fix deadlock on closing when a VRTMDArraySourceFromArray
+   references another VRTMDArraySourceFromArray
+
+ZARR driver:
+ * fix write-heap-buffer-overflow on compound data types with several
+   dynamically allocate type (strings) (#14543)
+ * fix read heap buffer overflow on corrupted sharded array (#14545)
+
+## OGR 3.13.1
+
+### Vector core
+
+* Dataset creation: emit an explicit warning when a dsco doesn't exist but a lco
+  of same name does
+* Layer creation: emit an explicit warning when a lco doesn't exist but a dsco
+  of same name does
+* ogrgeometry: Rename SFCGAL_VERSION macro to avoid name collision
+
+### Vector utilities
+
+* gdal vector clip: make it robust to scenarios like 'gdal pipeline read
+  byte.tif ! clip --input byte.shp --like _PIPE_ ! write /vsimem/out.shp'
+* gdal vector combine: add autocompletion for --group-by
+* gdal vector partition: add autocompletion for --field
+* gdal vector reproject: set the help URL to vector repoject standalone instead
+  of vector pipeline
+* ogr2ogr/gdal vector convert: CSV output: set GEOMETRY=AS_WKT as dsco when set
+  as lco (#14483)
+* ogrlineref: avoid undefined behavior with NaN values
+
+### Vector drivers
+
+FlatGeobuf driver:
+ * fix off-by-one bounds check in readPoint that may cause heap-buffer-overflow
+   read (#14528)
+
+GeoJSON driver:
+ * writer: support recognizing 'application/geo+json', in addition to
+   'application/vnd.geo+json'
+
+GPKG driver:
+ * make RTree node ordering to be (hopefully) identical across platforms
+   (#14685)
+
+MITAB driver:
+ * fix stack-buffer-overflow read in TABINDFile::BuildKey (#14529)
+ * fix EscapeString heap-buffer-overflow write when all characters are
+   double-quotes (#14530)
+
+OSM driver:
+ * fix wrong upper bound in call to ReadOSMInfo() causing heap-buffer-overflow
+   read (#14532)
+
+Parquet driver:
+ * fix SetIgnoredFields() crash when a top-level Parquet column and a nested one
+   have same name (#14610)
+ * declare empty GDAL_DMD_CREATIONOPTIONLIST
+
+Selafin driver:
+ * fix out-of-bounds read when coordinate array is shorter than declared point
+   count (#14544)
+
+## Python bindings
+
+* recognize -oo in gdal.VectorTranslate(..., options = ['-oo', 'FOO=BAR']) and
+  other similar methods
+
+### Raster drivers
+
+# GDAL/OGR 3.13.0 "Iowa City" Release Notes
 
 GDAL 3.13.0 is a feature release
 These notes include changes since GDAL 3.12.0, but not already included in a
@@ -9,20 +1124,61 @@ GDAL 3.12.x bugfix release.
 ## In a nutshell...
 
 * New 'gdal' command line interface capabilities:
-  - gdal vector update
-  - gdal vector sort (#13351)
-  - gdal dataset check
-* Add E57 read-only raster driver to read 2D images from ASTM E2807 (E57) files
-* COG driver: implement GDALDriver::Create() for random write creation
-* S102/S104/S111 driver: add write support
+  - [gdal vector combine](https://gdal.org/en/latest/programs/gdal_vector_combine.html) (#13895)
+  - [gdal vector concave-hull](https://gdal.org/en/latest/programs/gdal_vector_concave_hull.html)
+  - [gdal vector convex-hull](https://gdal.org/en/latest/programs/gdal_vector_convex_hull.html)
+  - [gdal vector create](https://gdal.org/en/latest/programs/gdal_vector_create.html) (#14210)
+  - [gdal vector dissolve](https://gdal.org/en/latest/programs/gdal_vector_dissolve.html) (#13985)
+  - [gdal vector export-schema](https://gdal.org/en/latest/programs/gdal_vector_export_schema.html) (#14156)
+  - [gdal vector update](https://gdal.org/en/latest/programs/gdal_vector_update.html)
+  - [gdal vector rename-layer](https://gdal.org/en/latest/programs/gdal_vector_rename_layer.html) (#14132)
+  - [gdal vector sort](https://gdal.org/en/latest/programs/gdal_vector_sort.html) (#13351)
+  - [gdal dataset check](https://gdal.org/en/latest/programs/gdal_dataset_check.html)
+  - [gdal driver cog validate](https://gdal.org/en/latest/programs/gdal_driver_cog_validate.html) (uses validate_cloud_optimized_geotiff.py
+    underneath)
+  - [gdal driver gpkg validate](https://gdal.org/en/latest/programs/gdal_driver_gpkg_validate.html) (uses validate_gpkg.py underneath)
+  - gdal pipeline: add a [external](https://gdal.org/en/latest/programs/gdal_external.html) step to run an external command
 * Zarr: various improvements in Zarr V3 support (sharding), support for
   multiscales, spatial and proj extensions for EOPF Visualization products.
-* Various code linting, static code analyzer fixes, etc.
+* COG driver: implement GDALDriver::Create() for random write creation
+* Add [E57](https://gdal.org/en/latest/drivers/raster/e57.html) read-only raster driver to read 2D images from ASTM E2807 (E57) files
+* Add [SAR Compensated Phase History Data (CPHD)](https://gdal.org/en/latest/drivers/raster/cphd.html) multi-dimensional read-only
+  driver (#14310)
+* MiraMonRaster: add creation support (#13960)
+* [JP2GROK](https://gdal.org/en/latest/drivers/raster/jp2grok.html): read/write driver for JPEG-2000 using Grok JPEG 2000 toolkit
+  (the toolkit is AGPL v3 licensed)
+* S102/S104/S111 driver: add write support
+* NITF driver: add support for [CADRG writing](https://gdal.org/en/latest/drivers/raster/nitf.html#cadrg-compressed-arc-digitized-raster-graphics-write-support)
+* Add support for INTERLIS 2.4
+* Make cloud users aware of commercial cloud providers that don't sponsor the
+  project and whose cloud storage protocol may be removed in the future (#14313)
+* Revert removal of OGR Tiger and UK. NTF drivers (but still to be considered
+  as living on borrowed time)
+* Bump of shared lib major version
+
+## New installed files
+
+* Include files:
+  gdal_mem.h
+  gdal_thread_pool.h
+  ogr_refcountedptr.h
+
+## Backward compatibility issues
+
+See [MIGRATION_GUIDE.TXT](https://github.com/OSGeo/gdal/blob/release/3.13/MIGRATION_GUIDE.TXT)
 
 ## Build
 
 * do not build test_ogrsf if BUILD_TESTING=OFF
-* add compatibility with Poppler up to 26.02.00
+* add compatibility with Poppler up to 26.04.00
+* Fix -Wsign-conversion warnings in installed headers
+* when setting GDAL_SET_INSTALL_RELATIVE_RPATH, do not define global
+  CMAKE_INSTALL_RPATH but set the INSTALL_RPATH property of shared libraries
+  and binary targets (#14015)
+* CMake: MacOSX framework build fix (#13945)
+* CMake: use new SQLite3::SQLite3 target from CMake 4.3 (and alias
+  older SQLite::SQLite3 to it)
+* CMake: install missing completions
 
 ## GDAL 3.13.0
 
@@ -42,25 +1198,59 @@ GDAL 3.12.x bugfix release.
   ignore NextMarker if present
 * /vsis3/, /vsigs/, /vsioss/: switch to using ListObjectsV2, since ListObjects
   is now deprecated
+* /vsis3/: add compatibility for XML <Error> responses without <Message>
+  such as with OpenStack Swift on CloudFerro
 * /vsicurl/: make CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT a
   path-specific option
 * /vsicurl/: handle HTTP 302 response to HEAD requests
 * /vsicurl/ GetFileSizeOrHeaders(): do not propagate authentication sent to the
   original URL to a S3-like redirect
+* /vsicurl/: when initial HEAD returns Accept-ranges: bytes without
+  Content-Length, retry with a limited range GET (qgis/QGIS#65800)
 * ReadMultiRange(): add retry support for 429/5xx responses (#12933)
+* ReadMultiRange(): sort ranges by offset (#14020)
+* VSIMkdirRecursive(): make it robust to concurrent calls on the same path
+* CPLSetConfigOption(): handle a special value CPL_NULL_VALUE to override env
+  variables with NULL value
+* CPLErrorAccumulator::InstallForCurrentScope(): do not catch debug messages
+* add new helpers to read LSB ordered values from memory, as well as
+  VSIVirtualHandle::ReadLSB()/WriteLSB()
+* Add CPLLexicallyNormalize() to normalize file paths
+* Enhance CPLLaunderForFilenameSafe()
+* Error handling: avoid potential crash when a debug message goes through the
+  global error handler while a thread-local error handler is in use with
+  CPLSetCurrentErrorHandlerCatchDebug(false) (#14262)
 
 ### Algorithms
 
- * Warper: improve XSCALE/YSALE computation logic when the target shape is
-   quite different from the source shape
+* Warper: improve XSCALE/YSALE computation logic when the target shape is
+  quite different from the source shape
+* Warper: add dedicated code path for Int8 nearest neighbour resampling
+  (#14063)
+* Warping: more reliable progress interruption detection in multi-threaded case
+  (#14262)
+* GDALWarpResolveWorkingDataType(): do not default to UInt8 before looking at
+  data type bands (#14063)
+* gdalwarp: make INIT_DEST=NO_DATA without nodata a failure (#12210)
+* GDALWarpNoDataMasker(): avoid potential int32 overflow on very large work
+  buffers
+* los: remove redundant IsAboveTerrain call to halve I/O
+* GDALIsLineOfSightVisible(): treat point exactly on surface as visible
 
 ### Raster core
 
+* RasterIO resampling/VRT: do it by default in the output buffer type
+  unless new field GDALRasterIOExtraArg::bOperateInBufType in set to false
+  (#14221)
+* RasterIO resampling: fix wrong NaN handling for bilinear/cubic/cubicspline/
+  lanczos when the band nodata value is also NaN (#14353)
+* GDALRasterBand::IRasterIO(): avoid potential int overflow (ossfuzz#506741816)
 * Add GDALCloseEx(), GDALDataset::GetCloseReportsProgress(), and add progress
   callback to GDALDataset::Close()
 * Add GDALDataset::CanReopenWithCurrentDescription()
 * Add GDALDataset::[Get|Compute]InterBandCovarianceMatrix() and corresponding C
   and Python API
+* GDALOpen(): add hint when using a /vsiXXX prefix may help (#11361)
 * Add GDT_UInt8 in GDALDataType, and alias GDT_Byte on it
 * ComputeMinMax(): speed-up computation in the non-mask case for all
   non-complex types
@@ -86,53 +1276,141 @@ GDAL 3.12.x bugfix release.
   pfnCreateCopy, GDALRasterBand::AdviseRead/GetVirtualMemAuto virtual method
   take a a CSLConstList papszOptions parameter instead of char ** (driver API
   breakage) (#13746)
+* Add AVX2/SSE2 int32 => uint8/uint16 specializations to GDALCopyWords
+* GDALRasterBandFromArray: implement AdviseRead()
+* GDALRasterBandFromArray::IRasterIO(): use block cache for requests non aligned
+  on block boundaries
 * GDALAlgorithm: Improve error message when trying to write to format with no
   write support (#13750)
+* GDALAlgorithm: better handle quiet mode in pipelines
+* GDALAlgorithm: make --overwrite failures verbose
+* GDALAlgorithm: check Run() is called at most once per instance
+* Add GDALAlgorithmArg::SetMaxCharCount()
+* Add GDALAlgorithmArg::SetDuplicateValuesAllowed()
+* GDALAlgorithm::ParseCommandLineArguments(): fix for list-type of argument
+  with max count = 1 (#14358)
+* Add GDALAlgorithmArgIsAvailableInPipelineStep() C API
+* Add GDALAlgorithmGetArgDependencies(), GDALAlgorithmArgGetMutualDependencyGroup()
+  and GDALAlgorithmArgGetDirectDependencies() (#14402)
 * GDALGeoTransform: Add Init and ToString methods
-* Multidim: skip .gmac cache stat for non-local filesystems
 * Add GDALGetNumThreads()
+* Add GDALGetColorInterpretationList()
+* GDALGroup::CopyFrom(): do not try to copy an already existing target array
+* Multidim: skip .gmac cache stat for non-local filesystems
+* Multidim: make overview filename unique on GDALMDArray::AsClassicDataset()
+* Multidim: GLTOrthoRectifiedArray::IRead(): optimize filling a 1-band buffer
+  with nodata
+* Multidim GDALDatasetFromArray RasterIO: read directly from MDArray when
+  dataset is pixel interleaved
+* Remove new lines from error messages and typo fixes (#14174)
+* GDALWriteWorldFile(): increase precision to 15 decimal places
 
 ### Raster utilities
 
+* gdal: make sure stdout is properly flushed (#14477)
+* gdal --format {format}: advertise GDAL_DCAP_CURVE_GEOMETRIES,
+  GDAL_DCAP_Z_GEOMETRIES, GDAL_DCAP_MEASURED_GEOMETRIES
+* gdal mdim info: add --summary
+* gdal mdim mosaic: support dimensions without indexing variable (#14226)
+* gdal CLI: make --append create dataset if it does not yet exist (#14202)
+* gdal CLI: add missing 'dataset' aliases to 'input', and tweak 'INPUTS'
+  metavar for raster stack/mosaic and vector concat
 * gdal pipeline: make it possible to specify non-first dataset as the result of
   previous step using '_' placeholder dataset name (#13838)
+* gdal pipeline: display correct raster vs vector help message in mixed
+  pipelines (#14197)
 * gdal raster as-features: make it output --layer-name and expose option when
   used in pipeline
+* gdal raster as-features: avoid missing features with --skip-nodata (#14348)
 * gdal raster blend: add multiply, screen, overlay, hard-light, darken,
   lighten, color-dodge, color-burn operators
 * gdal raster calc: allow to specify input files as nested pipelines (#13493)
 * gdal raster calc: properly handle inputs with no geotransform
+* gdal raster calc: when writing to VRT, set relativeToVrt=1 for sources when
+  relevant (#14169)
+* gdal raster calc: declare 'input' as GADV_NAME only
 * gdal raster color-map: detect UTF-16 encoded text color map files (#13661)
 * gdal raster color-map: make it work better with pipelines (#13740)
 * gdal raster contour/polygonize: expose --output-layer for pipeline mode
+* gdal raster contour: rename --src-nodata to --input-nodata
 * gdal raster create: enable use in pipelines
+* gdal raster create: make sure the like argument is not positional (#14056)
+* gdal raster create: replicate --like tiling when possible
+* gdal raster edit: add --color-interpretation (#13841)
+* gdal raster edit: add missing --oo option in standalone mode (#14107)
+* gdal raster edit: add --scale and --offset (#14213)
+* gdal raster edit: avoid error when used within a pipeline and previous step
+  is anonymous VRT (#14331)
+* gdal raster edit: add --color-map to set a color table on a band, and
+  --unset-color-table to remove it
+* gdal raster footprint: rename --dst-crs to --output-crs
+* gdal raster footprint: rename --src-nodata to --input-nodata
+* gdal raster info: emit short form for CRS if possible, and add a
+  --crs-format=AUTO|WKT2|PROJJSON, only for --format=text
 * gdal raster index: add --profile=STAC-GeoParquet --id-method=filename/md5/
   metadata-item --id-metadata-item=<name> --base-url=<url> (#13419)
+* gdal raster index: rename --dst-crs to --output-crs
 * gdal raster pixel-info: add --promote-pixel-value-to-z, --position-dataset,
   --layer, --include-field, --output arguments
 * gdal raster pixel-info: make it possible to use it in 'gdal pipeline'
 * gdal raster reproject: add --like argument (#1375)
-* gdal raster rgb-to-palette: add --dst-nodata, --no-dither and --bit-depth
+* gdal raster reproject: rename --src-crs and --dst-crs to --input-crs and
+  --output-crs
+* gdal raster reproject: rename --src-nodata,--dst-nodata to --input-nodata,
+  --output-nodata
+* gdal raster rgb-to-palette: add --output-nodata, --no-dither and --bit-depth
   arguments
+* gdal raster scale: rename --[src/dst][min/max] to --[input/output][min/max]
+* gdal raster select: make --band accept color interpretation such as red,
+  green, blue, alpha, nir, etc
+* gdal raster select: add --exclude to exclude band(s) specified with --band,
+  similarly to vector select (#14098)
+* gdal raster stack/mosaic: rename --src-nodata,--dst-nodata to --input-nodata,
+  --output-nodata
+* gdal raster tile: rename --dst-nodata to --output-nodata
 * gdal raster update: allow it to be a step of a pipeline
+* gdal raster update: remove 'dataset' alias for 'input'
+* gdal raster viewshed: rename --dst-nodata to --output-nodata
+* gdal raster zonal stats: handle --output-layer (#14371)
+* gdal raster zonal-stats: fix alloc of buffers for cell center coords (#14371)
+* gdal raster zonal-stats: accept --include-field ALL and NONE
+* gdal raster zonal-stats: add --include-geom (#14371)
 * rasterize: calculate one size from the other and the input extent if one of
   the size values is 0 (#13424)
 * gdaldem_lib: enable Neon optimizations
 * gdaldem_lib: avoid use of double when float is enough
 * gdaldem_lib: also use hillshade optimization with AVX2
 * gdalbuildvrt: preserve band description and metadata (#3627)
+* gdalbuildvrt: deal with CADRG tiles that may or may not have a transparent
+  color entry
 * gdal dataset identify: add --detailed switch, and ability to output to any
   GDAL vector format with write capabilities
 * gdal_rasterize/gdal vector rasterize: add better progress report for COG
   output
 * gdal_grid/gdal vector grid: add better progress report for COG output
+* gdalgrid: apply ellipse rotation in quadtree path (#14038)
 * viewshed: add directional constraints (angle/pitch) (#13458)
 * viewshed: Add support for identification of potentially-visible cells
   (#13648)
+* viewshed: allow out-of-range values outside of Byte range for DEM and GROUND
+  modes
 * gdalwarp/gdal raster reproject: add a RESET_DEST_PIXELS=YES/NO warping option
   to reset the existing output dataset completely to dstnodata/0
+* gdal_translate_lib: use more neutral warning that can be used for
+  'gdal raster clip' (#13970)
+* gdal2tiles.py: make it use 'gdal raster tile' underneath
+* Remove non-built by default 'gdal2ogr' program (use 'gdal raster as-features'
+  instead)
+* gdal-bash-completion: make it msys2 compatible
 
 ### Raster drivers
+
+AIG driver:
+ * avoid potential stack buffer overflow in CCITTRLE code, and a read heap
+   buffer overflow when opening 'hdr.adf' (#14469)
+
+AVIF driver:
+ * support encoding/decoding 16-bit depth with libavif >= 1.4
 
 BMP driver:
  * allow reduced bpp on conversion
@@ -148,24 +1426,57 @@ ENVI driver:
 
 ESRIC driver:
  * Remove record count header check (#13580)
- * Ignore levels with a dimensin >= 2^31 pixel. Add IGNORE_OVERSIZED_LODS open
+ * Ignore levels with a dimension >= 2^31 pixel. Add IGNORE_OVERSIZED_LODS open
    option
 
 GIF driver:
  * update internal libgif to 5.2.3dev
 
+GRIB driver:
+ * update GRIB2 tables to wmo-im/GRIB2 v36
+ * fix heap-Buffer-Overflow WRITE on corrupted/hostile data (#14455)
+ * avoid heap-buffer-overflow in specunpack() (#14470)
+
 GTI driver:
  * allow 'stac_extensions' field (in addition to 'stac_version') to be a marker
    for STAC GeoParquet
+ * add a WARPING_MEMORY_SIZE open option
+ * on-the-fly reprojection: avoid creating a -dstalpha band when not needed
+   (#14063)
+ * add INTERLEAVE=BAND|PIXEL metadata item, and honour INTERLEAVE=BAND for
+   on-the-fly warping (#14063)
+ * add SRS_BEHAVIOR=OVERRIDE/REPROJECT option (#14304)
+ * make relative filenames in XML or .gti.gpkg relative to the main file (#14344)
+ * adjusments to overview handling (#14345, #14346)
+ * fix issue when opening GTI:some.gti.gpkg that contains relative paths
+ * make it tolerant to 'GTI:' prefix filenames in <IndexDataset>
 
 GTiff driver:
- * read potential ENVI .hdr sidecar file to set band wavelengh/FWHM/bad band
+ * read potential ENVI .hdr sidecar file to set band wavelength/FWHM/bad band
    list
  * report LAYOUT=COG in IMAGE_STRUCTURE metadata item, even in the
    absence of the GDAL 'ghost area' when the file meets the basic requirements
    of a COG
  * writer: accept Float16 with PREDICTOR=3
  * Internal libtiff: resynchronization with upstream
+
+HDF4 driver:
+ * HDF4-EOS: fix various vulnerabilities (#14356, #14428, #14430, #14431, #14440)
+
+HDF5 driver:
+ * add support for georefencing of NISAR Level 2 products
+ * add build support for parallel HDF5
+
+HTTP driver:
+ * few tweaks to recognize 'HTTP:http[s]//', and work with XLSX/DS files
+
+ISIS3 driver:
+ * correctly deal with PVL keys with '/' character in JSON representation
+   (#14443)
+
+JP2OpenJPEG driver:
+ * writer: fix duplicate type/association pairs in CDEF box for 3 grey
+   band+alpha JP2 files (#14185)
 
 JPEG driver:
  * improve performance of reading whole RGB image to band-interleaved buffer
@@ -177,10 +1488,16 @@ LIBERTIFF driver:
 MBTiles driver:
  * Add ELEVATION_TYPE creation option
 
+MEM driver:
+ * add public gdal_mem.h header exposing MEMCreate() C API
+
 MiramonRaster driver:
  * Add support for exposing the MiraMon automatic palette for categorical
    rasters
  * updates related to subdatasets, table color and RAT, unit type
+
+MRF driver:
+ * Fix against corrupted/hostile data (#14472)
 
 netCDF driver:
  * Handle port numbers in GDALGetSubdatasetInfo
@@ -188,13 +1505,39 @@ netCDF driver:
  * remove trailing space from GeoTransform attribute
  * fix writing datasets with non-axis aligned geotransform (#13885)
 
+NITF driver:
+ * add support for CADRG writing
+ * NITF reader: for paletted single bland, advertise a transparent color entry
+   only if there are missing blocks (and nothing else indicates transparent
+   pixels)
+ * remove hack regarding start of blocks for some C4/M4 CADRG products
+ * NITFWriteIGEOLO(): make it more tolerant to products overlapping antimeridian
+ * make NITF_FDT and NITF_IDATIM creation option accept special value 'NOW'
+ * Prevent missing creation option metadata if JPEG not supported
+ * fix potential stack buffer overflow in NITFLoadAttributeSection() (#14449)
+
+PCIDSK driver:
+ * improve nodata support (#14214)
+ * avoid integer overflow (ossfuzz#500171204)
+
 PDF driver:
  * add a SAVE_DPI_TO_PAM open option
+ * update to PDFium 7724
 
-PostGIS:
- * use full geometry intersection for SetSpatialFilter(), and not only bounding
-   box (#13807)
- * add a SPATIAL_FILTER_INTERSECTION=LOCAL/SERVER open option
+PDS3 driver:
+ * get scale/offset/nodata from uncompressed image section even on compressed
+   images (#14183)
+
+RPFTOC driver:
+ * Add a 'gdal driver rpftoc create' algorithm to create CADRG A.TOC index file
+ * add FORCE_RGBA=YES/NO open option
+ * fix georeferencing of polar zones
+
+SAR_CEOS driver:
+ * add compatibility for JAXA PALSAR-2 ALOS2 and PALSAR-3 ALOS4 Level 1.x
+   products
+ * add support for 64-bit file offsets
+ * defer GCP detection when needed
 
 S102 driver:
  * add write (CreateCopy()) support for S102 v3.0
@@ -227,25 +1570,44 @@ S111 driver:
 
 TileDB driver:
  * Fetch and set band names from TileDB schema attributes (#13787)
+ * ensure read access right for OpenGroup() and OpenMDArray()
+ * do not try to identify /vsis3/.../file.tif files
 
 VRT driver:
  * Add 'area' derived pixel function (#13797)
  * add 'quantile' derived pixel function (#13468)
  * Add 'round' derived pixel function (#13795)
  * Add `block` option to vrt:// connection protocol (#13786)
+ * fix heap-buffer-overflow on misconfigured VRTProcessedDataset (#14462)
+
+WMS driver:
+ * WMSDriverSubdatasetInfo::parseFileName(): fix crash if LAYERS= is not fully
+   capitalized (ossfuzz#505232394)
 
 Zarr driver:
  * V3: add support for reading, updating and creation of consolidated_metadata
  * V3: add read/write support for sharding_indexed and crc32c codecs
+ * V3: add read/write support for vlen-utf8 string type
  * V3: read support for 'multiscales' convention and map it to GDAL overviews
  * V3: read support for 'spatial' and 'proj' conventions
  * V3: write support for 'spatial' and 'proj' conventions if
    GEOREFERENCING_CONVENTION creation option set to SPATIAL_PROJ
  * V3: handle numpy.datetime64/timedelta64 extension types (#13913)
+ * V3: GDALMDArray::BuildOverviews() with >2D support and dataset bridge
+ * V3: implement multi-threaded writing if writing on block boundaries and
+   GDAL_NUM_THREADS set
+ * V3: pre-populate chunk cache for unaligned sharded reads via AdviseRead
+   (#14019)
+ * V3: skip .zmetadata probe for Zarr v3 datasets
  * V2: add more extensive support for CRS retrieval of EOPF Zarr Sample Service
    datasets
  * V2: add support for fixedscaledoffset filter with astype=f4
+ * V2: add read-only (=no-op) support for 'bitround' filter
  * probe zarr.json v3 before v2 files in OpenRootGroup()
+ * auto-parallel chunk decompression in IRead
+ * enable IAdviseRead for all bands in multi-band reads
+ * classic API: implement GDALDataset::IRasterIO(), and for raster band, make it
+   block cache friendly
 
 ## OGR 3.13.0
 
@@ -258,40 +1620,105 @@ Zarr driver:
   std::unique_ptr
 * Make OGR_G_SetPointXXXX and OGR_G_AddPointXXXXX functions return a OGRErr
   (#13772)
+* OGRGeometry: check GEOS return codes for exception
+* OGRGeometry::MakeValid: add vertices to collapsed geoms so they can be read
+  by GEOS (#13965)
+* Add OGRGeometry::ConcaveHullByPolygons() and map it to C and SWIG
+* OGRGeometryFactory::transformWithOptions(): make sure polygons are closed in
+  polar reprojection code
+* OGRLayer::CreateFieldFromArrow/WriteArrowBatch: support Arrow string view
+  type (#13942)
+* C API: Add OGR_L_GetAttributeFilter (#14005)
+* ExportToKML(): fail on invalid latitudes (#14134)
+* SQLite SQL dialect: assume that if NULL content is found in first row of a
+  'geom'/'geometry' column, it is a geometry column (#14113)
+* Add GDAL_DCAP_MULTIPLE_VECTOR_LAYERS_IN_DIRECTORY and set it for shapefile,
+  mapinfo, CSV, FlatGeoBuf and MiramonVector
+* Add OGRFeatureDefnRefCountedPtr and OGRSpatialReferenceRefCountedPtr classes
+* OGRSpatialReference::GetAuthorityName()/GetAuthorityCode(): add default
+  nullptr value for pszTarget argument
+* Add optional std::string* parameter to OGRGeometry::IsValid() to set the
+  invalidity reason
+* Add OGR_G_GetInvalidityReason() and map it to SWIG
 
 ### Vector utilities
 
+* gdal vector algorithms: make sure to propagate dataset level info: field
+  domain, relationships and metadata
 * gdal vector buffer: automatically set output geometry field type to
   MultiPolygon (#13512)
+* gdal vector concat: rename --src-crs and --dst-crs to --input-crs and
+  --output-crs
 * gdal vector check-geometry: set output layer type to MultiPoint (#13844)
 * gdal vector check-geometry: support --include-field ALL
+* gdal vector clip: error out if clip geometry becomes invalid on reprojection
+* gdal vector clip: make it preserve aspatial layers in passthroug mode, rather
+  than wiping out their features (#14438)
+* gdal vector edit: add --output-layer in pipeline mode too (#14389)
 * gdal vector filter: add --update-extent (#13519)
+* gdal vector info: emit short form for CRS if possible, and add a
+  --crs-format=AUTO|WKT2|PROJJSON, only for --format=text
+* gdal vector info: propagate source driver when --layer is specified
 * Remove 'gdal vector geom XXXX' deprecated in GDAL 3.12 in favor of direct
   'gdal vector XXXX'
+* gdal vector index: rename --dst-crs to --output-crs
 * gdal vector info: fix so it can be used in a pipeline
 * gdal vector info: remove deprecated --update option
 * gdal vector info: implement --fid (#13763)
+* gdal vector make-point: rename --dst-crs to --output-crs
+* gdal vector materialize: fix issues with SQLite format (#14444)
 * gdal vector partition: also accept geometry fields, to partition on geometry
   type
 * gdal vector partition: automatically generate the '_metadata' index of
-  Parquet partitionned datasets
+  Parquet partitioned datasets
+* gdal vector pipeline: add --no-create-empty-layers argument (#13921)
+* gdal vector pipeline: fix missing ref taking on source dataset in
+  GDALVectorDecoratedDataset (#14388)
+* gdal vector pipeline read --layer: make sure ExecuteSQL() forwards to the
+  source dataset
+* gdal vector pipeline: make read derive from GDALVectorDecoratedDataset so it
+  can get field domains and relationships
 * gdal vector rasterize: improve error message when invalid options paired with
   --update (#13771)
+* gdal vector rasterize: make --tap depends on --resolution (#14458)
+* gdal vector reproject: rename --src-crs and --dst-crs to --input-crs and
+  --output-crs
+* gdal vector reproject/clean-coverage/simplify-coverage: make it passthrough
+  for non-spatial layers (#14446)
+* gdal vector set-field-type: rename --src-field-type to --input-field-type
 * gdal vector select: expose --output-layer for pipeline mode
+* gdal vector select: check that output-layer is only specified if a single
+  input layer is matched
 * gdal vector sql: fix --overwrite-layer (#13516)
 * gdal vector check-coverage/clean-coverage/simplify-coverage/sort: add
   progress report
 * gdal vector partition: make --field optional (#13758)
 * ogrinfo: make -json -features -fid X work
 * ogr2ogr: adjust tests for -wrapdateline w.r.t derived geographic CRS
+* ogr2ogr: error out by default when CreateField() fails, unless -skip is
+  specified (#14041)
+* ogr2ogr/gdal vector convert: warn about no support for curve/Z/M geometries
+  by the output driver, unless --quiet is enabled (#13931)
+* ogrmerge: fix error messages (#14013)
+* ogrmerge.py: make it work with input filenames with leading spaces
 
 ### Vector drivers
+
+GPKG/SQL/SQL SQLite:
+ * out when trying to execute multiple statements (#14016)
+ * more user-friendly error message (#14203)
+
+ADBC driver:
+ * add compatibility with DuckDB 1.5
 
 Arrow/Parquet:
  * reader: sadd a LISTS_AS_STRING_JSON=YES/NO open option (#13448)
  * writer: fix writing of timezone in case of mixed zones
  * Arrow/Parquet/generic arrow: support Timestamp With Offset extension field
  * New layer creation option TIMESTAMP_WITH_OFFSET
+
+ESRIJSON driver:
+ * add a HTTP_METHOD=AUTO/GET/POST open option
 
 GeoJSON driver:
  * minify output (no whitespace) for Feature objects
@@ -302,11 +1729,22 @@ GeoJSONSeq driver:
 GeoParquet driver:
  * add a COVERING_BBOX_NAME layer creation option (#13370)
 
+GML driver:
+ * geometry export: fix exporting a CompoundCRS with a known code
+
 GPKG driver:
  * use Spatialite EnableGpkgMode() instead of EnableAmphibiousGpkgMode() to
    avoid having to use AsGPB()
  * reader: workaround Spatialite bug on output of CastToXYZ() on empty
    geometries in EnableGpkgMode() mode (#13557)
+ * Add tip to warning messages for Z and M geometry types (#14042)
+ * make sure to flush layer creation during AddRelationship()
+ * AddRelationship(): make sure that when creating the mapping table, it is
+   also immediately available as a OGR layer
+
+HDF5 driver:
+ * multidim: fix retrieval of SRS on products with HDF5EOS metadata and
+   DIMENSION_LIST (like some VIIRS products) (#14287)
 
 HEIF driver:
  * Adds support for writing to HEIF images when there is a single band.
@@ -314,6 +1752,14 @@ HEIF driver:
 
 ILI2 driver:
  * Add support for INTERLIS 2.4
+
+ISO8211 library:
+  * Numerous linting
+  * build 8211view, 8211dump and 8211createfromxml utilities by default (but
+    not installed)
+
+MEM driver:
+ * support creating/updating/deleting relationships
 
 MITAB driver:
  * Expose coordsys bounds via BOUNDS metadata item
@@ -326,25 +1772,285 @@ MVT driver:
 OAPIF driver:
  * update using Part-3 queryables
 
+OpenFileGDB driver:
+  * organizePolygons(): deal with ring self-intersection and inner curve rings
+    (#14277)
+  * when exploring layers in GDB_Items, report deleted rows with a warning
+    instead of a failure (#14424)
+
 Parquet driver:
  * Add 'gdal driver parquet create-metadata-file' to create the '_metadata'
-   index of partitionned datasets
+   index of partitioned datasets
+ * fix reading the implicit crs of GeoParquet 1.1 files declaring the
+   geoarrow.wkb extension, when using libarrow >= 21 (#14320)
+ * add support for LargeList type
+
+PCIDSK driver:
+ * add two pci datums to ogr_srs_pci.cpp
+
+PostGIS:
+ * use full geometry intersection for SetSpatialFilter(), and not only bounding
+   box (#13807)
+ * add a SPATIAL_FILTER_INTERSECTION=LOCAL/SERVER open option
+ * avoid error when setting a NULL geometry field on a result layer without
+   geometry field
+
+S57 driver:
+ * remove unused DDFRecordIndex::FindRecordByObjl() method
 
 Shapefile driver:
  * read .shp.xml to set field names >= 10 chars, and field aliases (#13472)
+ * emit warning when record number in .shx doesn't match one in .dbf (#14316)
 
 VFK driver:
  * expse MultiPolygons in the BUD block (#11696)
+
+## CSharp bindings
+
+* Add additional support for UTF-8 strings (#14075)
+* Update C# Samples (#14187)
 
 ## Python binings
 
 * Remove C types from Python docstrings
 * Remove sample script ogr_dispatch.py, replaced by "gdal vector partition"
 * Remove sample script ogrupdate.py, superseded per "gdal vector update"
+* Make Dataset/Band.AdviseRead() accept keywords, and make
+  Dataset.AdviseRead() query all bands by default
+* Make gdal.config_option[s] error out on GDAL_CACHEMAX if
+  thread_local=True, and otherwise use gdal.SetCacheMax() (#14004)
+* Make gdal.alg.xxxx(...) accept aliases and hidden aliases of argument names
+* Handle numpy types in Feature.SetField
 
 ## Java bindings
 
 * Expose VSICurlClearCache and VSICurlPartialClearCache
+
+## SWIG bindings
+
+* add missing ODsCAddRelationship, ODsCDeleteRelationship,
+  ODsCUpdateRelationship constants
+
+# GDAL/OGR 3.12.4 Release Notes
+
+GDAL 3.12.4 is a bugfix release.
+
+## Build
+
+* Fix build with  -DGDAL_ENABLE_ALGORITHMS=OFF
+* Fix build against Poppler 26.04.00
+* FindSQLite3: Add missing cmake includes (CheckCXXSourceCompiles)
+
+## Resource files
+
+* Fix JSON Schema validation errors in gdalinfo and ogrinfo schemas (#14411)
+
+## GDAL 3.12.4
+
+### Port
+
+* CPLDefaultErrorHandler(): avoid potential use-after-free
+* Error handling: avoid potential crash when a debug message goes through the
+  global error handler while a thread-local error handler is in use with
+  CPLSetCurrentErrorHandlerCatchDebug(false) (#14262)
+* /vsicurl/: when initial HEAD returns Accept-ranges: bytes without
+  Content-Length, retry with a limited range GET (qgis/QGIS#65800)
+
+### Algorithms
+
+* Warper: more reliable progress interruption detection in multi-threaded case
+* Warper: avoid potential dead-lock, when warping is done from a worker thread
+  of the GDAL global thread pool (#14262)
+
+### Core
+
+* Resampling: fix wrong NaN handling for bilinear/cubic/cubicspline/lanczos
+  when the band nodata value is also NaN (#14353)
+
+### Utilities
+
+* gdal pipeline: display correct raster vs vector help message in mixed
+  pipelines (#14197)
+* gdal pipeline: make nested pipelines work when several input datasets are
+  possible (such as vector concat) (#14415)
+* gdal raster edit: avoid error when used within a pipeline and previous step
+  is anonymous VRT (#14331)
+* gdal raster as-features: avoid missing features with --skip-nodata (#14348)
+
+### Raster drivers
+
+GTI driver:
+ * make relative filenames in XML or .gti.gpkg relative to the main file (#14344)
+ * fix 'panBandMap[0] = 0, this band does not exist on dataset' error when doing
+   downsampled requests on dataset with mask band + overviews (#14409)
+
+HDF4 driver:
+ * fix various fix heap-buffer-overflow/nullptr-deref crashes on
+   corrupted/hostile dataset.
+
+HDF5 driver:
+ * workaround libhdf5 2.1 headers redefining _POSIX_C_SOURCE
+
+JP2OpenJPEG driver:
+ *writer: fix duplicate type/association pairs in CDEF box for 3 grey band+alpha
+  JP2 files (#14185)
+
+MiramonRaster driver:
+ * Fixing first section VERSION (#14166)
+
+VRT driver:
+ * VRTDerivedRasterBand: make it create correctly implicit overviews (#14165)
+
+## OGR 3.12.4
+
+### Core
+
+* Arrow interface: CompactValidityBuffer(): fix compliance with ArrowArray spec
+  when null_count == 0 (#14155)
+* OGRGeometryFactory::transformWithOptions(): make sure polygons are closed in
+  polar reprojection code (GEOS 3.15 compatibility)
+
+### Utilities
+
+* Fix crash with 'gdal vector pipeline read my.shp --layer my ! sql --sql ... ! ...'
+* gdal vector pipeline read --layer: make sure ExecuteSQL() forwards to the
+  source dataset
+
+### Vector drivers
+
+MiraMonVector driver:
+ * CreateLayer(): launder layer name for filename compatibility
+
+Parquet driver:
+ * add support for LargeList type
+
+PCIDSK driver:
+ * add 2 PCI datums
+
+WFS driver:
+ * WFS-T: fix formatting of xs:dateTime, xs:date and xs:boolean fields
+
+## Python bindings
+
+* Python error handling: some hardening
+
+# GDAL/OGR 3.12.3 Release Notes
+
+GDAL 3.12.3 is a bugfix release.
+
+## Build
+
+* PDF: add compatibility with Poppler 26.02.0 (#13857)
+* HDF5: Adding proper support for parallel HDF5
+
+## GDAL 3.12.3
+
+### Port
+
+* Add CPLLexicallyNormalize() to normalize file paths, to fix oss-fuzz#473110068
+
+### Algorithms
+
+* Homography GCP transformer: fix bad scaling factor on overviews (3.11.0
+  regression) (qgis/QGIS#65011)
+* GDALCreateAndReprojectImage(): fix memleak in error code path (#14001)
+* GDALWarpResolveWorkingDataType(): do not default to UInt8 before looking at
+  data type bands (#14063)
+* Warper: add dedicated code path for Int8 nearest neighbour resampling (#14063)
+* viewshed: allow out-of-range values outside of Byte range for DEM and GROUND
+  modes
+
+### Core
+
+* RMS overview resampling: fix error in normalization formula
+
+### Utilities
+
+* gdal raster calc: properly handle inputs with no geotransform
+* gdal raster contour/polygonize: expose --output-layer for pipeline mode
+* gdal raster edit: add missing --oo option in standalone mode (#14107)
+* gdalinfo: support again -wkt_format WKT1_ESRI (#13906)
+* gdaltindex: use GDALWarp for reprojected extents
+* gdal pipeline: fix nullptr deref on 'read -h' pipeline in non-command line
+  mode (oss-fuzz#485952614)
+* gdal dataset copy/rename: make it work with vector datasets, and directories
+  (#14097)
+* gdal2tiles: fix wrong extent computation on source raster with non-square pixels
+
+### Raster drivers
+
+GIF driver:
+ * avoid potential left shift of >=32 positions (oss-fuzz#481899239)
+ * avoid potential crash on corrupted datasets (oss-fuzz#481841770)
+
+Georaster driver:
+ * Preserve the double quote in the database connection string.
+
+GTI driver:
+ * avoid warning about 'Tile index is out of sync with actual extent' (#13944)
+ * add a WARPING_MEMORY_SIZE open option (#14063)
+ * on-the-fly reprojection: avoid creating a -dstalpha band when not needed
+   (#14063)
+
+GTIFF driver:
+ * accept Float16 with PREDICTOR=3
+ * dataset creation: do not trigger output directory listing if
+   GDAL_DISABLE_READDIR_ON_OPEN=TRUE (3.12.0 regression, #13930)
+ * avoid potential use-after-free related to querying IMAGE_STRUCTURE
+   metadata domain (oss-fuzz#478560270)
+
+LIBERTIFF driver:
+ * validate value of PlanarConfiguration to avoid later issues such as in the
+   LERC codec (oss-fuzz#484435855)
+
+netCDF driver:
+ * use stored GeoTransform attribute only if consistent with dimensio
+   variables (#13823)
+ * avoid warning when a GeoTransform attribute with gt.yscale > 0 is found
+   (qgis/QGIS#64873)
+ * Handle port numbers in GDALGetSubdatasetInfo
+
+PDS4 driver:
+ * avoid integer division by zero on corrupted file (oss-fuzz#483762324)
+
+RPFTOC driver:
+ * fix georeferencing of polar zones
+
+VRT driver:
+ * VRTDerivedRasterBand::IRasterIO(): fix output buffer zero initialization when
+   nLineSpace != nBufXSize * nPixelSpace (#13862)
+ * VRTDerivedRasterBand::IRasterIO(): refine check to decide for splitting or
+   not based on the actual number of contributing sources
+
+Zarr V2 driver:
+ * multithreaded decoding: avoid potential memory leak / race / user after free
+  (oss-fuzz#489132118 and oss-fuzz#490674996)
+
+## OGR 3.12.3
+
+### Core
+
+* OGRSQL: honor spatial filter defined through ExecuteSQL() when result set is
+  an aggregation record
+
+### Utilities
+
+* gdal vector select: expose --output-layer for pipeline mode
+* ogrmerge: fix error messages (#14013)
+* ogrmerge.py: make it work with input filenames with leading spaces (#14121)
+
+### Vector drivers
+
+ADBC driver:
+ * add compatibility with DuckDB 1.5
+
+GML driver:
+ * fix memory leak on invalid files with invalid geometry cross-linking
+   (oss-fuzz#487160964)
+
+GPKG driver:
+ * fix GetFeatureCount() result on spatial filter just after insertion under
+   transaction, in some circumstance (#13919)
 
 # GDAL/OGR 3.12.2 Release Notes
 
@@ -493,7 +2199,7 @@ OSM driver:
  * fix reading complex multipolygons (3.11.5 regression) (#13610)
 
 Parquet driver:
- * fix so that Hive partitionned datasets are filtered properly
+ * fix so that Hive partitioned datasets are filtered properly
  * avoid conflicts with geoarrow.pyarrow Python module when opening GeoArrow
    encoded files that have no GeoParquet metadata
 
@@ -626,7 +2332,7 @@ GML driver:
  * reader: fix reading 3D geometries with a 3D srsName but without
    srsDimension='3'
  * reader: set geometry column name when there are several geometry elements,
-   but the last one (whih is the one we read) is always the same
+   but the last one (which is the one we read) is always the same
 
 GPKG driver:
  * writer: avoid (non fatal) error message when creating a layer with a derived
@@ -648,7 +2354,7 @@ Shapefile driver:
 * Increment FeatureDefn refcount on Feature.GetDefnRef
 * Python bindings: avoid warning with Python 3.14 when VSIFile constructor
   throws an exception
-* Python bindings: add compatilibity with Python 3.13+ free-standing/no-gil
+* Python bindings: add compatibility with Python 3.13+ free-standing/no-gil
   builds
 * Python bindings: add 'progress' keyword argument to gdal.alg.xxxx() methods
 * Python bindings: avoid gdal.alg.X public symbols to have non relevant
@@ -1873,7 +3579,7 @@ GDAL 3.11.1 is a bugfix release.
 * gdal-bash-completion: add compatibility for zsh
 * gdalinfo JSON output: return integer nodata value of integer bands as integer
 * gdalinfo JSON output: attach 'rat' object to 'band',
-* gdalinfo JSON outpu: do not emit wgs84Extent/extent on non-georeferenced image
+* gdalinfo JSON output: do not emit wgs84Extent/extent on non-georeferenced image
 * add missing elements in gdalinfo_output.schema.json (#12637, #12638)
 
 ### Raster drivers
@@ -2186,7 +3892,7 @@ See [MIGRATION_GUIDE.TXT](https://github.com/OSGeo/gdal/blob/release/3.11/MIGRAT
 * Block cache: Allow memory units in GDAL_CACHEMAX
 * Use sse2neon.h to provide Intel SSE optimizations to ARM Neon CPUs in gcore,
   PNG, GTI, overview, warp code paths
-* Raster API: error out on GDT_Unknown/GDT_TypeCount in a nmber of places (#11257)
+* Raster API: error out on GDT_Unknown/GDT_TypeCount in a number of places (#11257)
 * create class gdal::VectorX to do easy vector operations
 * gdaldrivermanager.cpp: Do not look for plugins in GetRealDriver when
   GDAL_NO_AUTOLOAD set (#11332)
@@ -2832,7 +4538,7 @@ GDAL 3.10.1 is a bugfix release.
   but has a non-empty NextMarker
 * /vsis3/ / AWS: implement support for AWS Single-Sign On (AWS IAM Identity
   Center) (#11203)
-* /vsicurl/: fix to allow to read Parquet partitionned datasets from public
+* /vsicurl/: fix to allow to read Parquet partitioned datasets from public
   Azure container using /vsicurl/ (#11309)
 * CPLGetPath()/CPLGetDirname(): make them work with /vsicurl? and URL encoded
   (#11467)
@@ -6409,7 +8115,7 @@ netCDF driver:
  * fix crash on invalid layer (ossfuzz 58469)
 
 OpenFileGDB driver:
- * allows to modify a record with a GlobalID field without regenerating it
+ * allows modifying a record with a GlobalID field without regenerating it
  * correctly read POINT EMPTY (#7986)
 
 Parquet driver:
@@ -7099,7 +8805,7 @@ GDAL 3.6.3 is a bugfix release.
 * CPLGetPhysicalRAM(): take into account MemTotal limit from /proc/meminfo
 * /vsicurl/: fix CPL_VSIL_CURL_USE_HEAD=NO mode (#7150)
 * Avoid use of deprecated ZSTD_getDecompressedSize() function with libzstd 1.3+
-* cpl_vsil_crypt.cpp: fix build isse on Windows (#7304)
+* cpl_vsil_crypt.cpp: fix build issue on Windows (#7304)
 
 ### Algorithms
 
@@ -7381,7 +9087,7 @@ cf https://github.com/qgis/QGIS/issues/51188 and
 https://github.com/OSGeo/gdal/pull/6911. GDAL 3.6.1 fixes that issue. Setting
 OGR_GPKG_ALLOW_THREADED_RTREE=NO environment variable (at generation time)
 also works around the issue with GDAL 3.6.0. Users who have generated corrupted
-GeoPackage files with 3.6.0 can regnerate them with 3.6.1 with, for example,
+GeoPackage files with 3.6.0 can regenerate them with 3.6.1 with, for example,
 "ogr2ogr out_ok.gpkg in_corrupted.gpkg" (assuming a GeoPackage file with vector
 content only)
 
@@ -7596,7 +9302,7 @@ Those notes include changes since GDAL 3.5.0, but not already included in a GDAL
 * Add read/write raster [JPEGXL driver](https://gdal.org/drivers/raster/jpegxl.html) for standalone JPEG-XL files. Requires libjxl
 * Add KTX2 and BASISU read/write raster drivers for texture formats. Require (forked) basisu library
 * Vector layer API: table relationship discovery & creation, Upsert() operation
-* GeoTIFF: add multi-threaded read capabilities (reqiures NUM_THREADS open option or GDAL_NUM_THREADS configuration option to be set)
+* GeoTIFF: add multi-threaded read capabilities (requires NUM_THREADS open option or GDAL_NUM_THREADS configuration option to be set)
 * Multiple performance improvements in GPKG driver
 * ogr_layer_algebra.py: promoted to official script (#1581)
 * Code linting and security fixes
@@ -7733,7 +9439,7 @@ New features:
  * gdal_translate: add a -ovr <level|AUTO|AUTO-n|NONE> flag (#1923)
  * gdal2tiles.py: add WEBP support with --tiledriver option
  * gdalmdiminfo & gdalmdimtranslate: add -if (input format) flag (#6295)
- * gdal_grid: add 'radius' parameter to invdist, nearest, averge and metrics algorithm, to set radius1 and radius2 at the same time
+ * gdal_grid: add 'radius' parameter to invdist, nearest, average and metrics algorithm, to set radius1 and radius2 at the same time
  * gdal_grid: add per-quadrant search capabilities for invdistnn, average, and metrics algorithms
  * ogr_layer_algebra.py: promoted to official script (#1581)
 
@@ -7744,7 +9450,7 @@ Enhancements:
  * gdal_viewshed: use -cc 1.0 as default for non-Earth CRS (#6278)
  * nearblack: skip erosion when pixel at edge is valid
  * gdal_grid: produce north-up images
- * gdal_grid: add validation of algorithm parameters and warn when a unknown parameter is specified
+ * gdal_grid: add validation of algorithm parameters and warn when an unknown parameter is specified
  * gdal_grid: add a nSizeOfStructure leading structure member in GDALGridXXXXOptions structure, as a way to detect ABI issues when adding new parameters
 
 Bugfixes:
@@ -7758,7 +9464,7 @@ Bugfixes:
 
 ### gdal_utils package
 
-* standardized return codes (#5561). Return 2 when utilities called without argumen
+* standardized return codes (#5561). Return 2 when utilities called without argument
 
 ### Raster drivers
 
@@ -7790,7 +9496,7 @@ GPKG driver:
  * writer: write fully set tiles as soon as possible to decrease pressure on block cache
 
 GTiff driver:
- * add multi-threaded read capabilities (reqiures NUM_THREADS open option or GDAL_NUM_THREADS configuration option to be set)
+ * add multi-threaded read capabilities (requires NUM_THREADS open option or GDAL_NUM_THREADS configuration option to be set)
  * JXL codec: support more than 4 bands in INTERLEAVE=PIXEL mode (#5704)
  * JXL codec: preserve Alpha color interpretation when the Alpha band does not immediately follow color bands (e.g. R,G,B,undefined,Alpha), and fix decoding of such files
  * add a WEBP_LOSSLESS_OVERVIEW=YES/NO configuration option (#6439)
@@ -8024,7 +9730,7 @@ OpenFileGDB driver:
  * Report relationships
 
 Parquet driver:
- * add basic support for reading partitionned datasets
+ * add basic support for reading partitioned datasets
  * add CREATOR option
  * do not write statistics for WKB geometry columns
  * make sure 'geo' metadata is embedded in ARROW:schema so that partitioned reading works fine
@@ -8199,7 +9905,7 @@ GDAL 3.6.3 is a bugfix release.
 * CPLGetPhysicalRAM(): take into account MemTotal limit from /proc/meminfo
 * /vsicurl/: fix CPL_VSIL_CURL_USE_HEAD=NO mode (#7150)
 * Avoid use of deprecated ZSTD_getDecompressedSize() function with libzstd 1.3+
-* cpl_vsil_crypt.cpp: fix build isse on Windows (#7304)
+* cpl_vsil_crypt.cpp: fix build issue on Windows (#7304)
 
 ### Algorithms
 
@@ -8481,7 +10187,7 @@ cf https://github.com/qgis/QGIS/issues/51188 and
 https://github.com/OSGeo/gdal/pull/6911. GDAL 3.6.1 fixes that issue. Setting
 OGR_GPKG_ALLOW_THREADED_RTREE=NO environment variable (at generation time)
 also works around the issue with GDAL 3.6.0. Users who have generated corrupted
-GeoPackage files with 3.6.0 can regnerate them with 3.6.1 with, for example,
+GeoPackage files with 3.6.0 can regenerate them with 3.6.1 with, for example,
 "ogr2ogr out_ok.gpkg in_corrupted.gpkg" (assuming a GeoPackage file with vector
 content only)
 
@@ -11846,7 +13552,7 @@ CPL_UNSTABLE_API macro (#1925)
 * importFromWkt(): emit a CPLError() in case of import failure (#1623)
 * Add OSRGetAxesCount() to C API and SWIG bindings
 * Add OSRPromoteTo3D() and map it to SWIG (PROJ >= 7) (#1852)
-* importFromESRI(): acept COMPD_CS (#1881)
+* importFromESRI(): accept COMPD_CS (#1881)
 * add an internal cache for importFromEPSG() and importFromWkt(). Helps performance for MapServer PROJ6 migration
 * Add support for Vertical Perspective projection (#1856)
 * Add a OSRGetPROJSearchPaths() function and a SWIG osr.GetPROJVersionMicro()
@@ -12300,7 +14006,7 @@ XYZ driver:
 
 Core:
  * Add OGR_G_MakeValid() (requires GEOS 3.8)
- * change prototye of OGRFeature::SetField( int iField, int nBytes, GByte *pabyData ) to ( ... , const void* pabyData), and same for OGR_F_SetFieldBinary().
+ * change prototype of OGRFeature::SetField( int iField, int nBytes, GByte *pabyData ) to ( ... , const void* pabyData), and same for OGR_F_SetFieldBinary().
  * Polyhedral surface: fix importFromWKT to properly fix Z/M flag
  * OGRBuildPolygonFromLines: avoid generating effectively duplicate points
  * OGRBuildPolygonFromEdges(): improve performance. https://bugs.chromium.org/p/oss-fuzz/issues/detail?id=13798

@@ -12,7 +12,7 @@
 ###############################################################################
 
 import math
-import sys
+import struct
 
 import gdaltest
 import ogrtest
@@ -611,8 +611,9 @@ def test_gdalalg_raster_zonal_stats_output_format_detection(
     assert out_ds.GetDriver().GetName() == "CSV"
 
 
+@pytest.mark.parametrize("include_field", [None, "ALL", "NONE", ["PRFEDEA", "EAS_ID"]])
 def test_gdalalg_raster_zonal_stats_polygon_zones_include_fields(
-    zonal, strategy, polyrast
+    zonal, strategy, polyrast, include_field
 ):
 
     zonal["input"] = polyrast
@@ -623,22 +624,64 @@ def test_gdalalg_raster_zonal_stats_polygon_zones_include_fields(
     zonal["include-field"] = "does_not_exist"
     zonal["zones"] = "../ogr/data/poly.shp"
 
-    with pytest.raises(Exception, match="Field .* not found"):
-        zonal.Run()
+    if include_field is None:
+        with pytest.raises(Exception, match="Field .* not found"):
+            zonal.Run()
+    else:
+        zonal["include-field"] = include_field
 
-    zonal["include-field"] = ["PRFEDEA", "EAS_ID"]
+        if include_field == "ALL":
+            expected_fields = ["AREA", "EAS_ID", "PRFEDEA", "sum"]
+        elif include_field == "NONE":
+            expected_fields = ["sum"]
+        else:
+            expected_fields = ["PRFEDEA", "EAS_ID", "sum"]
+
+        assert zonal.Run()
+
+        out_ds = zonal.Output()
+
+        f = out_ds.GetLayer(0).GetNextFeature()
+
+        assert field_names(f) == expected_fields
+
+        if "PRFEDEA" in expected_fields:
+            assert f["PRFEDEA"] == "35043411"
+        if "EAS_ID" in expected_fields:
+            assert f["EAS_ID"] == 168
+        if "AREA" in expected_fields:
+            assert f["AREA"] == 215229.266
+        assert f["sum"] == 369.0
+
+
+def test_gdalalg_raster_zonal_stats_polygon_zones_include_geom(
+    zonal, strategy, polyrast
+):
+
+    zonal["input"] = polyrast
+    zonal["output"] = ""
+    zonal["output-format"] = "MEM"
+    zonal["strategy"] = strategy
+    zonal["stat"] = "sum"
+    zonal["include-geom"] = True
+    zonal["zones"] = "../ogr/data/poly.shp"
 
     assert zonal.Run()
 
     out_ds = zonal.Output()
+    out_lyr = out_ds.GetLayer(0)
 
-    f = out_ds.GetLayer(0).GetNextFeature()
+    src_ds = gdal.Open("../ogr/data/poly.shp")
+    src_lyr = src_ds.GetLayer(0)
 
-    assert field_names(f) == ["PRFEDEA", "EAS_ID", "sum"]
+    assert out_lyr.GetSpatialRef().IsSame(src_lyr.GetSpatialRef())
 
-    assert f["PRFEDEA"] == "35043411"
-    assert f["EAS_ID"] == 168
-    assert f["sum"] == 369.0
+    for src_feat, dst_feat in zip(src_lyr, out_lyr):
+        src_geom = src_feat.GetGeometryRef()
+        dst_geom = dst_feat.GetGeometryRef()
+
+        assert src_geom.GetSpatialReference().IsSame(dst_geom.GetSpatialReference())
+        ogrtest.check_feature_geometry(dst_feat, src_geom)
 
 
 def test_gdalalg_raster_zonal_stats_raster_zones_include_fields(zonal):
@@ -651,6 +694,19 @@ def test_gdalalg_raster_zonal_stats_raster_zones_include_fields(zonal):
     zonal["include-field"] = "id"
 
     with pytest.raises(Exception, match="Cannot include fields"):
+        zonal.Run()
+
+
+def test_gdalalg_raster_zonal_stats_raster_zones_include_geom(zonal):
+
+    zonal["input"] = "../gcore/data/byte.tif"
+    zonal["zones"] = "../gcore/data/byte.tif"
+    zonal["output"] = ""
+    zonal["output-format"] = "MEM"
+    zonal["stat"] = "sum"
+    zonal["include-geom"] = True
+
+    with pytest.raises(Exception, match="Cannot include geometry"):
         zonal.Run()
 
 
@@ -705,7 +761,7 @@ def test_gdalalg_raster_zonal_stats_polygon_zones_invalid_chunk_size(zonal):
         zonal["chunk-size"] = "512"
 
 
-@pytest.mark.skipif(sys.maxsize <= 1 << 32, reason="only works on 64 bit")
+@pytest.mark.require_64bit()
 def test_gdalalg_raster_zonal_stats_polygon_zones_large_chunk_size(zonal):
 
     zonal["input"] = "../gcore/data/byte.tif"
@@ -1103,7 +1159,7 @@ def test_gdalalg_raster_zonal_stats_pipeline_usage(zonal, tmp_vsimem, polyrast):
         ]
     )
 
-    with gdal.OpenEx(out_fname) as dst:
+    with gdal.Open(out_fname) as dst:
         assert dst.GetLayer(0).GetFeatureCount() == 10
 
 
@@ -1136,7 +1192,7 @@ def test_gdalalg_raster_zonal_stats_pipeline_piped_is_zones(
         ]
     )
 
-    with gdal.OpenEx(out_fname) as dst:
+    with gdal.Open(out_fname) as dst:
         assert dst.GetLayer(0).GetFeatureCount() == 10
 
 
@@ -1229,3 +1285,155 @@ def test_gdalalg_raster_zonal_stats_polygon_huge_extent_huge_raster(zonal):
     assert len(results) == 1
 
     assert results[0]["count"] == 2147483647.0
+
+
+def test_gdalalg_raster_zonal_stats_raster_zones_output_layer(zonal):
+
+    src_fname = "../gcore/data/byte.tif"
+    zones_ds = gdaltest.wkt_ds(["POLYGON EMPTY"])
+
+    zonal["input"] = src_fname
+    zonal["zones"] = zones_ds
+    zonal["stat"] = "count"
+    zonal["output-format"] = "MEM"
+    zonal["output-layer"] = "myresult"
+
+    assert zonal.Run()
+
+    out_ds = zonal.Output()
+
+    assert out_ds.GetLayer(0).GetName() == "myresult"
+
+
+@pytest.mark.parametrize("pixels", ["default", "all-touched"], indirect=True)
+def test_gdalalg_raster_zonal_stats_center_xy_alloc(zonal, strategy, pixels):
+
+    # See https://github.com/OSGeo/gdal/issues/14371#issuecomment-4256674808
+
+    nx, ny = 10, 10
+
+    src_ds = gdal.GetDriverByName("MEM").Create("", nx, ny, 1)
+    src_ds.SetGeoTransform((0, 1, 0, ny, 0, -1))
+
+    zones_ds = gdaltest.wkt_ds(
+        [
+            "POLYGON ((0 0, 1 0, 1 10, 0 10, 0 1))",
+            "POLYGON ((0 0, 10 0, 10 1, 0 1, 0 0))",
+        ]
+    )
+
+    zonal["input"] = src_ds
+    zonal["zones"] = zones_ds
+    zonal["output"] = ""
+    zonal["output-format"] = "MEM"
+    zonal["strategy"] = strategy
+    zonal["pixels"] = pixels
+    zonal["stat"] = ["count", "center_x", "center_y"]
+
+    assert zonal.Run()  # no crash
+
+
+def test_gdalalg_raster_zonal_stats_zones_nodata(zonal):
+
+    src_ds = gdal.Open("../gcore/data/byte.tif")
+
+    zones_ds = gdal.GetDriverByName("MEM").Create(
+        "", src_ds.RasterXSize, src_ds.RasterYSize, 1, gdal.GDT_Float32
+    )
+    zones_ds.SetGeoTransform(src_ds.GetGeoTransform())
+    zones_ds.SetSpatialRef(src_ds.GetSpatialRef())
+    zones_ds.WriteRaster(0, 0, 1, 1, struct.pack("f", float("nan")))
+    zones_ds.WriteRaster(0, 1, 1, 1, struct.pack("f", float("nan")))
+
+    zonal["input"] = src_ds
+    zonal["zones"] = zones_ds
+    zonal["stat"] = "count"
+    zonal["output-format"] = "MEM"
+    zonal["output-layer"] = "myresult"
+
+    assert zonal.Run()
+
+    out_ds = zonal.Output()
+    lyr = out_ds.GetLayer(0)
+    assert lyr.GetFeatureCount() == 2
+
+    f = lyr.GetNextFeature()
+    assert math.isnan(f["value"])
+    assert f["count"] == 2
+
+    f = lyr.GetNextFeature()
+    assert f["value"] == 0
+    assert f["count"] == 398
+
+
+@pytest.mark.parametrize("include_values", (True, False))
+def test_gdalalg_raster_zonal_stats_median(zonal, pixels, include_values):
+
+    src_ds = gdal.Open("../gcore/data/byte.tif")
+
+    zones_ds = gdal.GetDriverByName("MEM").Create(
+        "", src_ds.RasterXSize, src_ds.RasterYSize, 1, gdal.GDT_Byte
+    )
+    zones_ds.SetGeoTransform(src_ds.GetGeoTransform())
+    zones_ds.SetSpatialRef(src_ds.GetSpatialRef())
+
+    # zone 1 : 3 pixels
+    zones_ds.WriteRaster(1, 1, 3, 1, struct.pack("BBB", 1, 1, 1))
+
+    # zone 2: 4 pixels
+    zones_ds.WriteRaster(1, 15, 4, 1, struct.pack("BBBB", 2, 2, 2, 2))
+
+    # zone 3: 1 pixel
+    zones_ds.WriteRaster(0, 0, 1, 1, struct.pack("B", 3))
+
+    # zone 4: 2 pixels
+    zones_ds.WriteRaster(1, 2, 2, 1, struct.pack("BB", 4, 4))
+
+    zonal["input"] = src_ds
+    zonal["zones"] = zones_ds
+    zonal["stat"] = ["median"] + (["values"] if include_values else [])
+    zonal["pixels"] = pixels
+    zonal["output-format"] = "MEM"
+    zonal["output-layer"] = "myresult"
+
+    if pixels == "fractional":
+        with pytest.raises(Exception, match="Median cannot be calculated"):
+            zonal.Run()
+        return
+
+    assert zonal.Run()
+
+    out_ds = zonal.Output()
+    lyr = out_ds.GetLayer(0)
+    assert lyr.GetFeatureCount() == 5
+
+    f = lyr.GetNextFeature()
+    assert f["value"] == 0
+
+    # odd number of values
+    f = lyr.GetNextFeature()
+    assert f["value"] == 1
+    if include_values:
+        assert f["values"] == [132, 107, 123]
+    assert f["median"] == 123
+
+    # even number of values
+    f = lyr.GetNextFeature()
+    assert f["value"] == 2
+    if include_values:
+        assert f["values"] == [148, 156, 123, 107]
+    assert f["median"] == 0.5 * (123 + 148)
+
+    # single value
+    f = lyr.GetNextFeature()
+    assert f["value"] == 3
+    if include_values:
+        assert f["values"] == [107]
+    assert f["median"] == 107
+
+    # two values
+    f = lyr.GetNextFeature()
+    assert f["value"] == 4
+    if include_values:
+        assert f["values"] == [132, 140]
+    assert f["median"] == 0.5 * (132 + 140)

@@ -417,7 +417,7 @@ bool VSIDIRAz::IssueListDir()
     const CPLStringList aosHTTPOptions(
         CPLHTTPGetOptionsFromEnv(osFilename.c_str()));
 
-    struct curl_slist *headers = VSICurlSetOptions(
+    struct curl_slist *headers = poFS->SetOptions(
         hCurlHandle, poHandleHelper->GetURL().c_str(), aosHTTPOptions.List());
 
     headers = poHandleHelper->GetCurlHeaders("GET", headers);
@@ -803,12 +803,12 @@ int VSIAzureFSHandler::Stat(const char *pszFilename, VSIStatBufL *pStatBuf,
             pStatBuf->st_mode = S_IFDIR;
 
             FileProp cachedFileProp;
-            GetCachedFileProp(GetURLFromFilename(osFilename.c_str()).c_str(),
+            GetCachedFileProp(GetURLFromFilename(osFilename).c_str(),
                               cachedFileProp);
             cachedFileProp.eExists = EXIST_YES;
             cachedFileProp.bIsDirectory = true;
             cachedFileProp.bHasComputedFileSize = true;
-            SetCachedFileProp(GetURLFromFilename(osFilename.c_str()).c_str(),
+            SetCachedFileProp(GetURLFromFilename(osFilename).c_str(),
                               cachedFileProp);
         }
         CSLDestroy(papszRet);
@@ -818,7 +818,7 @@ int VSIAzureFSHandler::Stat(const char *pszFilename, VSIStatBufL *pStatBuf,
     if (osFilename.size() > GetFSPrefix().size() &&
         osFilename.find('/', GetFSPrefix().size()) == std::string::npos)
     {
-        osFilename += "/";
+        osFilename += '/';
     }
 
     // Special case for container
@@ -905,8 +905,8 @@ char **VSIAzureFSHandler::GetFileMetadata(const char *pszFilename,
             poHandleHelper->AddQueryParameter("comp", "tags");
 
         struct curl_slist *headers =
-            VSICurlSetOptions(hCurlHandle, poHandleHelper->GetURL().c_str(),
-                              aosHTTPOptions.List());
+            SetOptions(hCurlHandle, poHandleHelper->GetURL().c_str(),
+                       aosHTTPOptions.List());
 
         headers = poHandleHelper->GetCurlHeaders("GET", headers);
         unchecked_curl_easy_setopt(hCurlHandle, CURLOPT_HTTPHEADER, headers);
@@ -1448,8 +1448,8 @@ void VSIAzureFSHandler::InvalidateRecursive(const std::string &osDirnameIn)
     std::string osDirname(osDirnameIn);
     while (osDirname.size() > GetFSPrefix().size())
     {
-        InvalidateDirContent(osDirname.c_str());
-        InvalidateCachedData(GetURLFromFilename(osDirname.c_str()).c_str());
+        InvalidateDirContent(osDirname);
+        InvalidateCachedData(GetURLFromFilename(osDirname).c_str());
         osDirname = CPLGetDirnameSafe(osDirname.c_str());
     }
 }
@@ -1702,7 +1702,7 @@ int VSIAzureFSHandler::MkdirInternal(const char *pszDirname, long /* nMode */,
 
     std::string osDirname(pszDirname);
     if (!osDirname.empty() && osDirname.back() != '/')
-        osDirname += "/";
+        osDirname += '/';
 
     if (bDoStatCheck)
     {
@@ -1726,9 +1726,8 @@ int VSIAzureFSHandler::MkdirInternal(const char *pszDirname, long /* nMode */,
         return CreateContainer(osDirnameWithoutEndSlash);
     }
 
-    InvalidateCachedData(GetURLFromFilename(osDirname.c_str()).c_str());
-    InvalidateCachedData(
-        GetURLFromFilename(osDirnameWithoutEndSlash.c_str()).c_str());
+    InvalidateCachedData(GetURLFromFilename(osDirname).c_str());
+    InvalidateCachedData(GetURLFromFilename(osDirnameWithoutEndSlash).c_str());
     InvalidateDirContent(CPLGetDirnameSafe(osDirnameWithoutEndSlash.c_str()));
 
     VSILFILE *fp = VSIFOpenL((osDirname + GDAL_MARKER_FOR_DIR).c_str(), "wb");
@@ -1824,7 +1823,7 @@ int VSIAzureFSHandler::CreateContainer(const std::string &osDirname)
         else
         {
             InvalidateCachedData(poS3HandleHelper->GetURLNoKVP().c_str());
-            InvalidateDirContent(GetFSPrefix().c_str());
+            InvalidateDirContent(GetFSPrefix());
         }
 
         curl_easy_cleanup(hCurlHandle);
@@ -1847,7 +1846,7 @@ int VSIAzureFSHandler::Rmdir(const char *pszDirname)
 
     std::string osDirname(pszDirname);
     if (!osDirname.empty() && osDirname.back() != '/')
-        osDirname += "/";
+        osDirname += '/';
 
     VSIStatBufL sStat;
     if (VSIStatL(osDirname.c_str(), &sStat) != 0)
@@ -1887,9 +1886,8 @@ int VSIAzureFSHandler::Rmdir(const char *pszDirname)
         return DeleteContainer(osDirnameWithoutEndSlash);
     }
 
-    InvalidateCachedData(GetURLFromFilename(osDirname.c_str()).c_str());
-    InvalidateCachedData(
-        GetURLFromFilename(osDirnameWithoutEndSlash.c_str()).c_str());
+    InvalidateCachedData(GetURLFromFilename(osDirname).c_str());
+    InvalidateCachedData(GetURLFromFilename(osDirnameWithoutEndSlash).c_str());
     InvalidateRecursive(CPLGetDirnameSafe(osDirnameWithoutEndSlash.c_str()));
     if (osDirnameWithoutEndSlash.find('/', GetFSPrefix().size()) ==
         std::string::npos)
@@ -1984,7 +1982,7 @@ int VSIAzureFSHandler::DeleteContainer(const std::string &osDirname)
         else
         {
             InvalidateCachedData(poS3HandleHelper->GetURLNoKVP().c_str());
-            InvalidateDirContent(GetFSPrefix().c_str());
+            InvalidateDirContent(GetFSPrefix());
         }
 
         curl_easy_cleanup(hCurlHandle);
@@ -2430,22 +2428,7 @@ char **VSIAzureFSHandler::GetFileList(const char *pszDirname, int nMaxFiles,
 
 const char *VSIAzureFSHandler::GetOptions()
 {
-    static std::string osOptions(
-        std::string("<Options>") +
-        "  <Option name='AZURE_STORAGE_CONNECTION_STRING' type='string' "
-        "description='Connection string that contains account name and "
-        "secret key'/>"
-        "  <Option name='AZURE_STORAGE_ACCOUNT' type='string' "
-        "description='Storage account. To use with AZURE_STORAGE_ACCESS_KEY'/>"
-        "  <Option name='AZURE_STORAGE_ACCESS_KEY' type='string' "
-        "description='Secret key'/>"
-        "  <Option name='AZURE_NO_SIGN_REQUEST' type='boolean' "
-        "description='Whether to disable signing of requests' default='NO'/>"
-        "  <Option name='VSIAZ_CHUNK_SIZE' type='int' "
-        "description='Size in MB for chunks of files that are uploaded' "
-        "default='4' min='1' max='4'/>" +
-        VSICurlFilesystemHandlerBase::GetOptionsStatic() + "</Options>");
-    return osOptions.c_str();
+    return VSIAzureBlobHandleHelper::GetOptions();
 }
 
 /************************************************************************/

@@ -2,7 +2,7 @@
 ###############################################################################
 #
 # Project:  GDAL/OGR Test Suite
-# Purpose:  Test basic read support for a all datatypes from a BMP file.
+# Purpose:  Test basic read support for all datatypes from a BMP file.
 # Author:   Andrey Kiselev, dron@remotesensing.org
 #
 ###############################################################################
@@ -24,6 +24,8 @@
 # Free Software Foundation, Inc., 59 Temple Place - Suite 330,
 # Boston, MA 02111-1307, USA.
 ###############################################################################
+
+import os
 
 import gdaltest
 import pytest
@@ -66,8 +68,10 @@ def test_bmp_online_1():
         "http://download.osgeo.org/gdal/data/bmp/8bit_pal_rle.bmp", "8bit_pal_rle.bmp"
     )
 
+    tmp_dir = gdaltest.get_cache_dir()
+
     tst = gdaltest.GDALTest(
-        "BMP", "tmp/cache/8bit_pal_rle.bmp", 1, 17270, filename_absolute=1
+        "BMP", "{}/8bit_pal_rle.bmp".format(tmp_dir), 1, 17270, filename_absolute=1
     )
 
     tst.testOpen()
@@ -79,9 +83,63 @@ def test_bmp_online_2():
         "http://download.osgeo.org/gdal/data/bmp/24bit.bmp", "24bit.bmp"
     )
 
-    tst = gdaltest.GDALTest("BMP", "tmp/cache/24bit.bmp", 1, 7158, filename_absolute=1)
+    tmp_dir = gdaltest.get_cache_dir()
+
+    tst = gdaltest.GDALTest(
+        "BMP", "{}/24bit.bmp".format(tmp_dir), 1, 7158, filename_absolute=1
+    )
     tst.testOpen()
 
-    tst = gdaltest.GDALTest("BMP", "tmp/cache/24bit.bmp", 3, 27670, filename_absolute=1)
+    tst = gdaltest.GDALTest(
+        "BMP", "{}/24bit.bmp".format(tmp_dir), 3, 27670, filename_absolute=1
+    )
 
     tst.testOpen()
+
+
+###############################################################################
+# Test extracting georeferencing from a .TAB file
+
+
+@pytest.mark.require_driver("MapInfo File")
+def test_bmp_read_from_tab(tmp_path):
+
+    ds = gdal.GetDriverByName("BMP").Create(tmp_path / "bmp_read_from_tab.bmp", 1, 1)
+    ds = None
+
+    f = open(tmp_path / "bmp_read_from_tab.tab", "wt")
+    f.write("""!table
+!version 300
+!charset WindowsLatin1
+
+Definition Table
+  File "bmp_read_from_tab.bmp"
+  Type "RASTER"
+  (400000,1200000) (0,4000) Label "Pt 1",
+  (500000,1200000) (4000,4000) Label "Pt 2",
+  (500000,1300000) (4000,0) Label "Pt 3",
+  (400000,1300000) (0,0) Label "Pt 4"
+  CoordSys Earth Projection 8, 79, "m", -2, 49, 0.9996012717, 400000, -100000
+  Units "m"
+""")
+    f.close()
+
+    ds = gdal.Open(tmp_path / "bmp_read_from_tab.bmp")
+    gt = ds.GetGeoTransform()
+    wkt = ds.GetProjectionRef()
+    ds = None
+
+    gdal.GetDriverByName("BMP").Delete(tmp_path / "bmp_read_from_tab.bmp")
+
+    assert not os.path.exists(tmp_path / "bmp_read_from_tab.tab")
+
+    assert gt == (
+        400000.0,
+        25.0,
+        0.0,
+        1300000.0,
+        0.0,
+        -25.0,
+    ), "did not get expected geotransform"
+
+    assert "_1936" in wkt, "did not get expected SRS"

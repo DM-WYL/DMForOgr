@@ -127,7 +127,7 @@ class GDALEEDALayer final : public OGRLayer
 
     void ResetReading() override;
     OGRFeature *GetNextFeature() override;
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
 
     const OGRFeatureDefn *GetLayerDefn() const override
     {
@@ -555,8 +555,8 @@ OGRFeature *GDALEEDALayer::GetNextRawFeature()
                 oSRS.SetFromUserInput(
                     osSRS,
                     OGRSpatialReference::SET_FROM_USER_INPUT_LIMITATIONS_get());
-                const char *pszAuthName = oSRS.GetAuthorityName(nullptr);
-                const char *pszAuthCode = oSRS.GetAuthorityCode(nullptr);
+                const char *pszAuthName = oSRS.GetAuthorityName();
+                const char *pszAuthCode = oSRS.GetAuthorityCode();
                 if (pszAuthName && pszAuthCode)
                 {
                     poFeature->SetField(
@@ -760,9 +760,9 @@ CPLString GDALEEDALayer::BuildFilter(swq_expr_node *poNode, bool bIsAndTopLevel)
         const int nFieldIdx = poNode->papoSubExpr[0]->field_index;
         CPLString osFilter(
             m_poFeatureDefn->GetFieldDefn(nFieldIdx)->GetNameRef());
-        osFilter += " ";
+        osFilter += ' ';
         osFilter += GetOperatorText(poNode->nOperation);
-        osFilter += " ";
+        osFilter += ' ';
         if (poNode->papoSubExpr[1]->field_type == SWQ_INTEGER ||
             poNode->papoSubExpr[1]->field_type == SWQ_INTEGER64)
         {
@@ -776,9 +776,9 @@ CPLString GDALEEDALayer::BuildFilter(swq_expr_node *poNode, bool bIsAndTopLevel)
         }
         else
         {
-            osFilter += "\"";
+            osFilter += '\"';
             osFilter += poNode->papoSubExpr[1]->string_value;
-            osFilter += "\"";
+            osFilter += '\"';
         }
         return osFilter;
     }
@@ -867,9 +867,9 @@ CPLString GDALEEDALayer::BuildFilter(swq_expr_node *poNode, bool bIsAndTopLevel)
             }
             else
             {
-                osFilter += "\"";
+                osFilter += '\"';
                 osFilter += poNode->papoSubExpr[i]->string_value;
-                osFilter += "\"";
+                osFilter += '\"';
             }
         }
 
@@ -975,7 +975,7 @@ OGRErr GDALEEDALayer::IGetExtent(int /* iGeomField*/, OGREnvelope *psExtent,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int GDALEEDALayer::TestCapability(const char *pszCap) const
+bool GDALEEDALayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCStringsAsUTF8))
         return TRUE;

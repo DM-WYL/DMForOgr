@@ -55,9 +55,9 @@ static int OGRXLSXDriverIdentify(GDALOpenInfo *poOpenInfo)
         const std::string osFilename(
             reinterpret_cast<const char *>(poOpenInfo->pabyHeader) + 30,
             nFilenameLength);
-        if (STARTS_WITH(osFilename.c_str(), "xl/") ||
-            STARTS_WITH(osFilename.c_str(), "_rels/") ||
-            STARTS_WITH(osFilename.c_str(), "docProps/") ||
+        if (cpl::starts_with(osFilename, "xl/") ||
+            cpl::starts_with(osFilename, "_rels/") ||
+            cpl::starts_with(osFilename, "docProps/") ||
             osFilename == "[Content_Types].xml")
         {
             return TRUE;
@@ -104,7 +104,7 @@ static GDALDataset *OGRXLSXDriverOpen(GDALOpenInfo *poOpenInfo)
     {
         osPrefixedFilename = "/vsizip/{";
         osPrefixedFilename += pszFilename;
-        osPrefixedFilename += "}";
+        osPrefixedFilename += '}';
     }
     else
     {
@@ -118,13 +118,17 @@ static GDALDataset *OGRXLSXDriverOpen(GDALOpenInfo *poOpenInfo)
     if (fpContent == nullptr)
         return nullptr;
 
-    char szBuffer[2048];
-    int nRead = (int)VSIFReadL(szBuffer, 1, sizeof(szBuffer) - 1, fpContent);
-    szBuffer[nRead] = 0;
+    std::string osBuffer;
+    // Content_Types.xml produced by PlanMaker 2026 is 2160 bytes large
+    // cf https://github.com/OSGeo/gdal/issues/15087
+    osBuffer.resize(10 * 1024);
+    const size_t nRead =
+        VSIFReadL(osBuffer.data(), 1, osBuffer.size(), fpContent);
+    osBuffer.resize(nRead);
 
     VSIFCloseL(fpContent);
 
-    if (strstr(szBuffer, XLSX_MIMETYPE) == nullptr)
+    if (!cpl::contains(osBuffer, XLSX_MIMETYPE))
         return nullptr;
 
     osTmpFilename =
@@ -176,7 +180,7 @@ static GDALDataset *OGRXLSXDriverCreate(const char *pszName, int /* nXSize */,
                                         CSLConstList papszOptions)
 
 {
-    if (!EQUAL(CPLGetExtensionSafe(pszName).c_str(), "XLSX"))
+    if (!cpl::equals_ci(CPLGetExtensionSafe(pszName), "XLSX"))
     {
         CPLError(CE_Failure, CPLE_AppDefined, "File extension should be XLSX");
         return nullptr;

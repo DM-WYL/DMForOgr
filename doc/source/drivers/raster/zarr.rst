@@ -15,8 +15,8 @@ Zarr is a format for the storage of chunked, compressed, N-dimensional arrays.
 This format is supported for read and write access, and using the traditional
 2D raster API or the multidimensional API
 
-The driver supports the Zarr V2 an V3 specifications. It also supports Kerchunk reference
-files since GDAL 3.11.
+The driver supports the Zarr V2 and V3 specifications. It also supports Kerchunk reference
+files since GDAL 3.11. See also :ref:`raster.icechunk`.
 
 Local and cloud storage (see :ref:`virtual_file_systems`) are supported in read and write.
 
@@ -53,7 +53,7 @@ a directory that contains a :file:`zarr.json` file (root of the dataset).
 For datasets on file systems where file listing is not reliable, as often with
 /vsicurl/, it is also possible to prefix the directory name with ``ZARR:``,
 and it is necessary to surround the /vsicurl/-prefixed URL with double quotes.
-e.g `ZARR:"/vsicurl/https://example.org/foo.zarr"`. Note that when passing such
+e.g., `ZARR:"/vsicurl/https://example.org/foo.zarr"`. Note that when passing such
 string in a command line shell, extra quoting might be necessary to preserve the
 double-quoting.
 
@@ -197,20 +197,24 @@ A full-feature build will show:
         COMPRESSORS=blosc,zlib,gzip,lzma,zstd,lz4
         BLOSC_COMPRESSORS=blosclz,lz4,lz4hc,snappy,zlib,zstd
 
+For Zarr V3, the ``numcodecs.zlib`` compressor and ``numcodecs.shuffle`` filter,
+as written by ``zarr-python``, are also supported (GDAL >= 3.14).
+
+
 For specific uses, it is also possible to register at run-time extra compressors
 and decompressors with :cpp:func:`CPLRegisterCompressor` and :cpp:func:`CPLRegisterDecompressor`.
 
 XArray _ARRAY_DIMENSIONS
 ------------------------
 
-The driver support the ``_ARRAY_DIMENSIONS`` special attribute used by
+The driver supports the ``_ARRAY_DIMENSIONS`` special attribute used by
 `XArray <http://xarray.pydata.org/en/stable/generated/xarray.open_zarr.html>`__
 to store the dimension names of an array.
 
 NCZarr extensions
 -----------------
 
-The driver support the
+The driver supports the
 `NCZarr v2 <https://www.unidata.ucar.edu/software/netcdf/documentation/NUG/nczarr_head.html>`__
 extensions of storing the dimension names of an array (read-only)
 
@@ -219,6 +223,8 @@ Georeferencing encoding (CRS and geotransformation matrix)
 
 The Zarr specification has no provision for spatial reference system encoding.
 Several conventions
+
+.. _raster_zarr.gdal.convention:
 
 GDAL convention
 +++++++++++++++
@@ -370,7 +376,7 @@ SPATIAL_PROJ convention
 .. versionadded:: 3.13
 
 Since GDAL 3.13, the Zarr `spatial <https://github.com/zarr-conventions/spatial>`__
-and `geo-proj <https://github.com/zarr-conventions/geo-proj>`__ conventions
+and `proj <https://github.com/zarr-conventions/proj>`__ conventions
 are supported in reading, and in writing when the ``GEOREFERENCING_CONVENTION``
 creation option is set to ``SPATIAL_PROJ``. X and Y coordinate arrays are
 written only if the geotransformation matrix has no rotation terms.
@@ -401,19 +407,19 @@ Example:
             "spatial:dimensions": ["Y", "X"],
             "zarr_conventions": [
                 {
-                    "schema_url": "https://raw.githubusercontent.com/zarr-experimental/geo-proj/refs/tags/v1/schema.json",
-                    "spec_url": "https://github.com/zarr-experimental/geo-proj/blob/v1/README.md",
+                    "schema_url": "https://raw.githubusercontent.com/zarr-conventions/proj/refs/tags/v0.1/schema.json",
+                    "spec_url": "https://github.com/zarr-conventions/proj/blob/v0.1/README.md",
                     "uuid": "f17cb550-5864-4468-aeb7-f3180cfb622f",
-                    "name": "proj:",
-                    "description": "Coordinate reference system information for geospatial data",
+                    "name": "proj",
+                    "description": "Coordinate reference system information for geospatial data"
                 },
                 {
-                    "schema_url": "https://raw.githubusercontent.com/zarr-conventions/spatial/refs/tags/v1/schema.json",
-                    "spec_url": "https://github.com/zarr-conventions/spatial/blob/v1/README.md",
+                    "schema_url": "https://raw.githubusercontent.com/zarr-conventions/spatial/refs/tags/v0.1/schema.json",
+                    "spec_url": "https://github.com/zarr-conventions/spatial/blob/v0.1/README.md",
                     "uuid": "689b58e2-cf7b-45e0-9fff-9cfc0883d6b4",
-                    "name": "spatial:",
-                    "description": "Spatial coordinate information",
-                },
+                    "name": "spatial",
+                    "description": "Spatial coordinate information"
+                }
             ]
         }
     }
@@ -615,7 +621,7 @@ with ``ARRAY:`` using :program:`gdalmdimtranslate`):
       Default to decimal point for ZarrV2 and slash for ZarrV3.
 
 -  .. co:: BLOSC_CNAME
-      :choices: bloclz, lz4, lz4hc, snappy, zlib, zstd
+      :choices: blosclz, lz4, lz4hc, snappy, zlib, zstd
       :default: lz4
 
       Blosc compressor name. Only used when :co:`COMPRESS=BLOSC`.
@@ -699,7 +705,7 @@ dataset-level creation options for the multidimensional API :
 
 -  .. co:: FORMAT
       :choices: ZARR_V2, ZARR_V3
-      :default: ZARR_V2
+      :default: ZARR_V3 (since GDAL 3.14, ZARR_V2 before)
 
 -  .. co:: CREATE_CONSOLIDATED_METADATA
       :choices: YES, NO
@@ -749,7 +755,46 @@ The following options are creation options of the classic raster API only:
       The default value is BAND in Create() mode. In CreateCopy() mode, the
       default value is the value of the INTERLEAVE metadata item of the
       IMAGE_STRUCTURE metadata domain of the source dataset, if set.
+      See :ref:`raster_data_model_interleave_mode` for more details.
 
+
+Add a georeferencing convention to an existing ZARR dataset
+-----------------------------------------------------------
+
+See :ref:`gdal_driver_zarr_add_georeferencing_convention`.
+
+
+.. _raster.zarr.pcodec:
+
+Building the Zarr driver with ``numcodecs.pcodec`` support
+----------------------------------------------------------
+
+.. versionadded:: 3.14
+
+Optional support for the `numcodecs.pcodec <https://numcodecs.readthedocs.io/en/stable/compression/pcodec.html>`__
+codec (lossless compression) requires the ``cpcodec`` C bindings library for the
+Rust ``pco`` crate from https://github.com/pcodec/pcodec/ to be available,
+and is controlled by the ``GDAL_USE_PCODEC`` CMake boolean variable.
+
+There are two main ways to add support for this codec:
+
+- either the ``cpcodec`` library is already installed on the system, in which
+  case the ``PCODEC_C_INCLUDE_DIR`` CMake variable must be set to point to
+  the directory where :file:`pcodec.h` is located, and ``PCODEC_C_LIBRARY``
+  must be set to the path of :file:`libpcodec.a/.so/.lib`. When both are set and
+  ``GDAL_USE_PCODEC`` has not been explicitly set, it is set to ``ON``. This mode takes
+  precedence over the one described below.
+
+- or, if you have a Rust toolchain available, the GDAL CMake build system
+  will, by default, automatically download
+  https://github.com/corrosion-rs/corrosion.git and
+  https://github.com/pcodec/pcodec.git (if ``git`` is available), and build
+  the required Rust crates.
+  Alternatively, if you wish to download those packages yourself, you can
+  set the ``CORROSION_SOURCE_DIR`` and ``PCODEC_SOURCE_DIR`` CMake variables
+  to point to the locations of the downloaded packages.
+  That mode requires explicit setting of ``GDAL_USE_PCODEC`` to ``ON``, in
+  particular for user consent to ``pcodec`` license (Apache v2).
 
 Examples
 --------
@@ -792,13 +837,14 @@ See Also:
 ---------
 
 - `Zarr format and its Python implementation <https://zarr.readthedocs.io/en/stable/>`__
-- `(In progress) Zarr V3 specification <https://zarr-specs.readthedocs.io/en/core-protocol-v3.0-dev/>`__
-
+- `Zarr V3 specification <https://zarr-specs.readthedocs.io/en/core-protocol-v3.0-dev/>`__
+- :ref:`raster.icechunk`
 
 
 .. below is an allow-list for spelling checker.
 
 .. spelling:word-list::
+    Icechunk
     Kerchunk
     Sharding
     multiscales

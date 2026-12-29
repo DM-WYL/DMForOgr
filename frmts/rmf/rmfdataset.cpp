@@ -174,7 +174,8 @@ CPLErr RMFRasterBand::IReadBlock(int nBlockXOff, int nBlockYOff, void *pImage)
         static_cast<GUInt32>(nBlockYOff) == poGDS->nYTiles - 1)
         nRawYSize = nLastTileHeight;
 
-    GUInt32 nRawBytes = nRawXSize * nRawYSize * poGDS->sHeader.nBitDepth / 8;
+    GUInt32 nRawBytes =
+        DIV_ROUND_UP(nRawXSize * nRawYSize * poGDS->sHeader.nBitDepth, 8);
 
     // Direct read optimization
     if (poGDS->nBands == 1 && poGDS->sHeader.nBitDepth >= 8 &&
@@ -214,9 +215,10 @@ CPLErr RMFRasterBand::IReadBlock(int nBlockXOff, int nBlockYOff, void *pImage)
     {
         if (poGDS->pabyCurrentTile == nullptr)
         {
-            GUInt32 nMaxTileBytes = poGDS->sHeader.nTileWidth *
-                                    poGDS->sHeader.nTileHeight *
-                                    poGDS->sHeader.nBitDepth / 8;
+            GUInt32 nMaxTileBytes = DIV_ROUND_UP(
+                poGDS->sHeader.nTileWidth * poGDS->sHeader.nTileHeight *
+                    poGDS->sHeader.nBitDepth,
+                8);
             poGDS->pabyCurrentTile = reinterpret_cast<GByte *>(
                 VSIMalloc(std::max(1U, nMaxTileBytes)));
             if (!poGDS->pabyCurrentTile)
@@ -851,11 +853,11 @@ CPLErr RMFDataset::WriteHeader()
         sHeader.dfStdP2 = adfPrjParams[1];
         sHeader.dfCenterLat = adfPrjParams[2];
         sHeader.dfCenterLong = adfPrjParams[3];
-        if (m_oSRS.GetAuthorityName(nullptr) != nullptr &&
-            m_oSRS.GetAuthorityCode(nullptr) != nullptr &&
-            EQUAL(m_oSRS.GetAuthorityName(nullptr), "EPSG"))
+        if (m_oSRS.GetAuthorityName() != nullptr &&
+            m_oSRS.GetAuthorityCode() != nullptr &&
+            EQUAL(m_oSRS.GetAuthorityName(), "EPSG"))
         {
-            sHeader.iEPSGCode = atoi(m_oSRS.GetAuthorityCode(nullptr));
+            sHeader.iEPSGCode = atoi(m_oSRS.GetAuthorityCode());
         }
 
         sExtHeader.nEllipsoid = static_cast<GInt32>(iEllips);
@@ -1823,7 +1825,8 @@ RMFDataset *RMFDataset::Open(GDALOpenInfo *poOpenInfo, RMFDataset *poParentDS,
 
     if (poDS->nBands > 1)
     {
-        poDS->SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                              GDAL_MDD_IMAGE_STRUCTURE);
     }
     /* -------------------------------------------------------------------- */
     /*  Set up projection.                                                  */
@@ -2381,7 +2384,8 @@ GDALDataset *RMFDataset::Create(const char *pszFilename, int nXSize, int nYSize,
 
     if (nBandsIn > 1)
     {
-        poDS->SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+        poDS->SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                              GDAL_MDD_IMAGE_STRUCTURE);
     }
 
     poDS->WriteHeader();
@@ -2798,7 +2802,7 @@ int RMFDataset::SetupCompression(GDALDataType eType, const char *pszFilename)
     {
         Decompress = &LZWDecompress;
         Compress = &LZWCompress;
-        SetMetadataItem("COMPRESSION", "LZW", "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_COMPRESSION, "LZW", GDAL_MDD_IMAGE_STRUCTURE);
     }
     else if (sHeader.iCompression == RMF_COMPRESSION_JPEG)
     {
@@ -2814,8 +2818,8 @@ int RMFDataset::SetupCompression(GDALDataType eType, const char *pszFilename)
         oBuf.Printf("%d", sHeader.iJpegQuality);
         Decompress = &JPEGDecompress;
         Compress = &JPEGCompress;
-        SetMetadataItem("JPEG_QUALITY", oBuf.c_str(), "IMAGE_STRUCTURE");
-        SetMetadataItem("COMPRESSION", "JPEG", "IMAGE_STRUCTURE");
+        SetMetadataItem("JPEG_QUALITY", oBuf.c_str(), GDAL_MDD_IMAGE_STRUCTURE);
+        SetMetadataItem(GDALMD_COMPRESSION, "JPEG", GDAL_MDD_IMAGE_STRUCTURE);
 #else   // HAVE_LIBJPEG
         CPLError(CE_Failure, CPLE_AppDefined,
                  "JPEG codec is needed to open <%s>.\n"
@@ -2829,7 +2833,8 @@ int RMFDataset::SetupCompression(GDALDataType eType, const char *pszFilename)
     {
         Decompress = &DEMDecompress;
         Compress = &DEMCompress;
-        SetMetadataItem("COMPRESSION", "RMF_DEM", "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_COMPRESSION, "RMF_DEM",
+                        GDAL_MDD_IMAGE_STRUCTURE);
     }
     else
     {
@@ -3255,8 +3260,8 @@ void RMFDataset::SetupNBits()
         snprintf(szNBits, sizeof(szNBits), "%d", nBitDepth);
         for (int iBand = 1; iBand <= nBands; iBand++)
         {
-            GetRasterBand(iBand)->SetMetadataItem("NBITS", szNBits,
-                                                  "IMAGE_STRUCTURE");
+            GetRasterBand(iBand)->SetMetadataItem(GDALMD_NBITS, szNBits,
+                                                  GDAL_MDD_IMAGE_STRUCTURE);
         }
     }
 }

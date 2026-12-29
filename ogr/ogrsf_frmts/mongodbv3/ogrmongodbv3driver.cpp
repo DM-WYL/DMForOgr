@@ -96,7 +96,7 @@ class OGRMongoDBv3Dataset final : public GDALDataset
                            const OGRGeomFieldDefn *poGeomFieldDefn,
                            CSLConstList papszOptions) override;
     OGRErr DeleteLayer(int iLayer) override;
-    int TestCapability(const char *pszCap) const override;
+    bool TestCapability(const char *pszCap) const override;
 
     bool Open(GDALOpenInfo *poOpenInfo);
 };
@@ -182,7 +182,7 @@ class OGRMongoDBv3Layer final : public OGRLayer
 
     OGRErr ISetSpatialFilter(int iGeomField,
                              const OGRGeometry *poGeom) override;
-    int TestCapability(const char *pszCap) const override;
+    bool TestCapability(const char *pszCap) const override;
     const OGRFeatureDefn *GetLayerDefn() const override;
     OGRErr CreateField(const OGRFieldDefn *poFieldIn, int) override;
     OGRErr CreateGeomField(const OGRGeomFieldDefn *poFieldIn, int) override;
@@ -2149,7 +2149,7 @@ OGRErr OGRMongoDBv3Layer::IUpdateFeature(OGRFeature *poFeature,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRMongoDBv3Layer::TestCapability(const char *pszCap) const
+bool OGRMongoDBv3Layer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCStringsAsUTF8))
     {
@@ -2330,7 +2330,7 @@ OGRLayer *OGRMongoDBv3Dataset::GetLayerByName(const char *pszLayerName)
             auto aosCollections = db.list_collection_names();
             for (const auto &osCollection : aosCollections)
             {
-                if (EQUAL(osCollection.c_str(), pszLayerName))
+                if (cpl::equals_ci(osCollection, pszLayerName))
                 {
                     m_apoLayers.emplace_back(new OGRMongoDBv3Layer(
                         this, osDatabase, osCollection.c_str()));
@@ -2372,7 +2372,7 @@ void OGRMongoDBv3Dataset::CreateLayers(mongocxx::database &db)
         if (osCollection != "_ogr_metadata")
         {
             m_apoLayers.emplace_back(
-                new OGRMongoDBv3Layer(this, dbName.c_str(), osCollection));
+                new OGRMongoDBv3Layer(this, dbName, osCollection));
         }
     }
 }
@@ -2675,7 +2675,7 @@ OGRErr OGRMongoDBv3Dataset::DeleteLayer(int iLayer)
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRMongoDBv3Dataset::TestCapability(const char *pszCap) const
+bool OGRMongoDBv3Dataset::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, ODsCCreateLayer) || EQUAL(pszCap, ODsCDeleteLayer) ||
@@ -2698,7 +2698,7 @@ class OGRMongoDBv3SingleFeatureLayer final : public OGRLayer
   public:
     explicit OGRMongoDBv3SingleFeatureLayer(const char *pszVal);
 
-    ~OGRMongoDBv3SingleFeatureLayer()
+    ~OGRMongoDBv3SingleFeatureLayer() override
     {
         m_poFeatureDefn->Release();
     }
@@ -2715,7 +2715,7 @@ class OGRMongoDBv3SingleFeatureLayer final : public OGRLayer
         return m_poFeatureDefn;
     }
 
-    int TestCapability(const char *) const override
+    bool TestCapability(const char *) const override
     {
         return FALSE;
     }

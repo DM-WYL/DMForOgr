@@ -495,7 +495,7 @@ def test_ogr_sql_sqlite_left_join():
         feat.DumpReadable()
         pytest.fail()
     geom = feat.GetGeometryRef()
-    p = geom.GetGeometryRef(0).GetPoint_2D(0)
+    p = geom.GetGeometryRef(0).GetGeometryRef(0).GetPoint_2D(0)
     if p != (480701.0625, 4764738.0):
         feat.DumpReadable()
         pytest.fail()
@@ -827,7 +827,7 @@ def test_ogr_sql_sqlite_13():
     feat = None
     ds.ReleaseResultSet(sql_lyr)
 
-    assert geom_wkt == "POLYGON ((0 1,2 1,2 3,0 3,0 1))"
+    assert geom_wkt == "POLYGON ((0 1,0 3,2 3,2 1,0 1))"
 
     # Test ogr_layer_FeatureCount()
     sql_lyr = ds.ExecuteSQL(
@@ -1366,7 +1366,7 @@ def with_webserver():
     ],
 )
 @pytest.mark.require_driver("CSV")
-def test_ogr_sql_geocode(with_webserver, service, template):
+def test_ogr_sql_geocode(tmp_path, with_webserver, service, template):
 
     options = {
         "OGR_GEOCODE_APPLICATION": "GDAL/OGR autotest suite",
@@ -1381,7 +1381,10 @@ def test_ogr_sql_geocode(with_webserver, service, template):
     elif service == "BING":
         options["OGR_GEOCODE_KEY"] = "fakekey"
 
-    for cache_filename in ["tmp/ogr_geocode_cache.sqlite", "tmp/ogr_geocode_cache.csv"]:
+    for cache_filename in [
+        str(tmp_path / "ogr_geocode_cache.sqlite"),
+        str(tmp_path / "ogr_geocode_cache.csv"),
+    ]:
 
         gdal.Unlink(cache_filename)
 
@@ -1503,7 +1506,7 @@ def test_ogr_sql_geocode(with_webserver, service, template):
     ],
 )
 @pytest.mark.require_driver("CSV")
-def test_ogr_sql_reverse_geocode(with_webserver, service, template):
+def test_ogr_sql_reverse_geocode(tmp_path, with_webserver, service, template):
 
     options = {
         "OGR_GEOCODE_APPLICATION": "GDAL/OGR autotest suite",
@@ -1518,7 +1521,10 @@ def test_ogr_sql_reverse_geocode(with_webserver, service, template):
     elif service == "BING":
         options["OGR_GEOCODE_KEY"] = "fakekey"
 
-    for cache_filename in ["tmp/ogr_geocode_cache.sqlite", "tmp/ogr_geocode_cache.csv"]:
+    for cache_filename in [
+        tmp_path / "ogr_geocode_cache.sqlite",
+        tmp_path / "ogr_geocode_cache.csv",
+    ]:
 
         gdal.Unlink(cache_filename)
 
@@ -2467,3 +2473,115 @@ def test_ogr_sql_sqlite_execute_sql_error_on_spatial_filter_shp_layer(tmp_vsimem
         Exception, match="Cannot set spatial filter: no geometry field present in layer"
     ):
         ds.ExecuteSQL("SELECT 1 FROM test", spatialFilter=geom, dialect="SQLITE")
+
+
+###############################################################################
+# Check that we detect multiple statements and error out
+
+
+@gdaltest.enable_exceptions()
+@pytest.mark.parametrize(
+    "sql,error_expected",
+    [
+        ("SELECT 1", False),
+        ("SELECT 1 ", False),
+        ("SELECT 1\t", False),
+        ("SELECT 1\n", False),
+        ("SELECT 1\r", False),
+        ("SELECT 1 -- ok SELECT 2", False),
+        ("SELECT 1 -- ok\n-- disabled", False),
+        ("SELECT 1 /* ok SELECT 2 */ ", False),
+        ("SELECT 1 /* ok\nSELECT 2 */", False),
+        # Error cases
+        ("SELECT 1;SELECT 2", True),
+        ("SELECT 1;\nSELECT 2", True),
+        ("SELECT 1; -- \nSELECT 2", True),
+    ],
+)
+def test_ogr_sql_sqlite_detect_multiple_statements(sql, error_expected):
+    ds = ogr.Open("data/poly.shp")
+    if error_expected:
+        with pytest.raises(Exception, match="Multiple statements are not supported"):
+            with ds.ExecuteSQL(sql, dialect="SQLite"):
+                pass
+    else:
+        with ds.ExecuteSQL(sql, dialect="SQLite"):
+            pass
+
+
+###############################################################################
+# Test https://github.com/OSGeo/gdal/issues/14113
+
+
+def test_ogr_sql_sqlite_null_geometry_in_first_row():
+
+    if ogrtest.has_spatialite is False:
+        pytest.skip("Spatialite not available")
+
+    if gdaltest.is_travis_branch("ubuntu_2004"):
+        pytest.skip("fails on that platform")
+
+    with ogr.Open("data/poly.shp") as ds:
+        with ds.ExecuteSQL(
+            "SELECT geom FROM (SELECT ST_Buffer(geometry, -100) AS geom FROM poly) ORDER BY geom IS NULL DESC",
+            dialect="SQLite",
+        ) as sql_lyr:
+            assert sql_lyr.GetGeometryColumn() == "geom"
+
+            for i in range(2):
+                f = sql_lyr.GetNextFeature()
+                assert f.GetGeometryRef() is None
+
+            f = sql_lyr.GetNextFeature()
+            assert f.GetGeometryRef() is not None
+
+
+###############################################################################
+# Test https://github.com/OSGeo/gdal/issues/15122
+
+
+@pytest.mark.require_driver("SQLite")
+def test_ogr_sql_sqlite_gh_15122(tmp_vsimem):
+
+    if ogrtest.has_spatialite is False:
+        pytest.skip("Spatialite not available")
+
+    with gdal.alg.vector.pipeline(
+        pipeline=f'concat data/sql_sqlite/test_gh_15122/polys.shp data/sql_sqlite/test_gh_15122/points.shp --mode stack ! sql --sql "SELECT * FROM polys WHERE EXISTS (SELECT 1 FROM points WHERE ST_Intersects(polys.geometry, points.geometry))" --dialect sqlite ! write {tmp_vsimem}/polys_filtered.shp'
+    ):
+        pass
+
+    with gdal.Open(tmp_vsimem / "polys_filtered.shp") as ds:
+        lyr = ds.GetLayer(0)
+        assert lyr.GetFeatureCount() == 2
+
+
+###############################################################################
+# Test https://github.com/OSGeo/gdal/issues/15561
+
+
+@pytest.mark.require_driver("SQLite")
+def test_ogr_sql_sqlite_gh_15561(tmp_vsimem):
+
+    if ogrtest.has_spatialite is False:
+        pytest.skip("Spatialite not available")
+
+    ds = gdal.GetDriverByName("MEM").CreateVector("")
+    lyr = ds.CreateLayer("test")
+    f = ogr.Feature(lyr.GetLayerDefn())
+    # Null geometry in first record to prevent automatic detection of
+    # result geometry column
+    lyr.SetFeature(f)
+    f = ogr.Feature(lyr.GetLayerDefn())
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (0 1)"))
+    lyr.SetFeature(f)
+
+    with ds.ExecuteSQL(
+        "SELECT ST_Difference(geometry, BuildMBR(10000,10000,100000,100000)) AS wkt FROM test",
+        dialect="SQLite",
+    ) as sql_lyr:
+        assert sql_lyr.GetLayerDefn().GetFieldDefn(0).GetType() == ogr.OFTString
+        f = sql_lyr.GetNextFeature()
+        assert f["wkt"] is None
+        f = sql_lyr.GetNextFeature()
+        assert f["wkt"] == "POINT (0 1)"

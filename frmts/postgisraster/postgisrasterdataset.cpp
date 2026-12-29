@@ -1265,10 +1265,10 @@ GBool PostGISRasterDataset::LoadSources(int nXOff, int nYOff, int nXSize,
             if (bFetchTile)
             {
                 if (!osIDsToFetch.empty())
-                    osIDsToFetch += ",";
-                osIDsToFetch += "'";
+                    osIDsToFetch += ',';
+                osIDsToFetch += '\'';
                 osIDsToFetch += pszPKID;
-                osIDsToFetch += "'";
+                osIDsToFetch += '\'';
             }
         }
 
@@ -1283,7 +1283,7 @@ GBool PostGISRasterDataset::LoadSources(int nXOff, int nYOff, int nXSize,
             osWHERE += osPrimaryKeyNameI;
             osWHERE += " IN (";
             osWHERE += osIDsToFetch;
-            osWHERE += ")";
+            osWHERE += ')';
         }
         else if (!osSpatialFilter.empty())
         {
@@ -1293,9 +1293,9 @@ GBool PostGISRasterDataset::LoadSources(int nXOff, int nYOff, int nXSize,
         {
             if (!osWHERE.empty())
                 osWHERE += " AND ";
-            osWHERE += "(";
+            osWHERE += '(';
             osWHERE += pszWhere;
-            osWHERE += ")";
+            osWHERE += ')';
         }
 
         bool bCanUseClientSide = true;
@@ -1876,9 +1876,9 @@ void PostGISRasterDataset::BuildBands(BandMetadata *poBandMetaData,
         if (poBandMetaData[iBand].nBitsDepth < 8)
         {
             b->SetMetadataItem(
-                "NBITS",
+                GDALMD_NBITS,
                 CPLString().Printf("%d", poBandMetaData[iBand].nBitsDepth),
-                "IMAGE_STRUCTURE");
+                GDAL_MDD_IMAGE_STRUCTURE);
         }
 
 #ifdef DEBUG_VERBOSE
@@ -2962,7 +2962,7 @@ GetConnectionInfo(const char *pszFilename, char **ppszConnectionString,
     for (i = 0; i < CSLCount(papszParams); i++)
     {
         osConnectionString += papszParams[i];
-        osConnectionString += " ";
+        osConnectionString += ' ';
     }
 
     /**********************************************************
@@ -2974,11 +2974,11 @@ GetConnectionInfo(const char *pszFilename, char **ppszConnectionString,
         getenv("PGAPPNAME") == nullptr)
     {
         osConnectionString += "application_name=";
-        osConnectionString += "'";
+        osConnectionString += '\'';
         osConnectionString += "GDAL ";
         osConnectionString += GDALVersionInfo("RELEASE_NAME");
-        osConnectionString += "'";
-        osConnectionString += " ";
+        osConnectionString += '\'';
+        osConnectionString += ' ';
     }
 
     *ppszConnectionString = CPLStrdup(osConnectionString);
@@ -3305,7 +3305,7 @@ GDALDataset *PostGISRasterDataset::Open(GDALOpenInfo *poOpenInfo)
 char **PostGISRasterDataset::GetMetadataDomainList()
 {
     return BuildMetadataDomainList(GDALDataset::GetMetadataDomainList(), TRUE,
-                                   "SUBDATASETS", nullptr);
+                                   GDAL_MDD_SUBDATASETS, nullptr);
 }
 
 /*****************************************
@@ -3315,7 +3315,7 @@ char **PostGISRasterDataset::GetMetadataDomainList()
  *****************************************/
 CSLConstList PostGISRasterDataset::GetMetadata(const char *pszDomain)
 {
-    if (pszDomain != nullptr && STARTS_WITH_CI(pszDomain, "SUBDATASETS"))
+    if (pszDomain != nullptr && STARTS_WITH_CI(pszDomain, GDAL_MDD_SUBDATASETS))
         return papszSubdatasets;
     else
         return GDALDataset::GetMetadata(pszDomain);

@@ -124,7 +124,7 @@ class OGRWFSWrappedResultLayer final : public OGRLayer
         return poLayer->GetFeatureCount(bForce);
     }
 
-    int TestCapability(const char *pszCap) const override
+    bool TestCapability(const char *pszCap) const override
     {
         return poLayer->TestCapability(pszCap);
     }
@@ -184,7 +184,7 @@ OGRWFSDataSource::~OGRWFSDataSource()
     CPLFree(papoLayers);
 
     if (!osLayerMetadataTmpFileName.empty())
-        VSIUnlink(osLayerMetadataTmpFileName);
+        CPL_IGNORE_RET_VAL(VSIUnlink(osLayerMetadataTmpFileName));
     delete poLayerMetadataDS;
     delete poLayerGetCapabilitiesDS;
 
@@ -1385,7 +1385,7 @@ int OGRWFSDataSource::Open(const char *pszFilename, int bUpdateIn,
 
                 const auto IsValidCRSName = [](const char *pszStr)
                 {
-                    // EPSG:404000 is a GeoServer joke to indicate a unknown SRS
+                    // EPSG:404000 is a GeoServer joke to indicate an unknown SRS
                     // https://osgeo-org.atlassian.net/browse/GEOS-8993
                     return !EQUAL(pszStr, "EPSG:404000") &&
                            !EQUAL(pszStr, "urn:ogc:def:crs:EPSG::404000");
@@ -1401,9 +1401,7 @@ int OGRWFSDataSource::Open(const char *pszFilename, int bUpdateIn,
                     if (pszDefaultSRS)
                     {
                         auto poSRS =
-                            std::unique_ptr<OGRSpatialReference,
-                                            OGRSpatialReferenceReleaser>(
-                                new OGRSpatialReference());
+                            OGRSpatialReferenceRefCountedPtr::makeInstance();
                         if (poSRS->SetFromUserInput(
                                 pszDefaultSRS,
                                 OGRSpatialReference::
@@ -1426,10 +1424,8 @@ int OGRWFSDataSource::Open(const char *pszFilename, int bUpdateIn,
                                 CPLGetXMLValue(psIter, "", nullptr);
                             if (pszSRS && IsValidCRSName(pszSRS))
                             {
-                                auto poSRS = std::unique_ptr<
-                                    OGRSpatialReference,
-                                    OGRSpatialReferenceReleaser>(
-                                    new OGRSpatialReference());
+                                auto poSRS = OGRSpatialReferenceRefCountedPtr::
+                                    makeInstance();
                                 if (poSRS->SetFromUserInput(
                                         EQUAL(pszSRS, "CRS:84") ? "OGC:CRS84"
                                                                 : pszSRS,
@@ -1543,7 +1539,7 @@ int OGRWFSDataSource::Open(const char *pszFilename, int bUpdateIn,
                     if (pszLC != nullptr && pszUC != nullptr)
                     {
                         CPLString osConcat(pszLC);
-                        osConcat += " ";
+                        osConcat += ' ';
                         osConcat += pszUC;
                         char **papszTokens = CSLTokenizeStringComplex(
                             osConcat, " ,", FALSE, FALSE);
@@ -1584,21 +1580,21 @@ int OGRWFSDataSource::Open(const char *pszFilename, int bUpdateIn,
                 osLayerMetadataCSV += pszCSVEscaped;
                 CPLFree(pszCSVEscaped);
 
-                osLayerMetadataCSV += ",";
+                osLayerMetadataCSV += ',';
                 if (pszTitle)
                 {
                     pszCSVEscaped = CPLEscapeString(pszTitle, -1, CPLES_CSV);
                     osLayerMetadataCSV += pszCSVEscaped;
                     CPLFree(pszCSVEscaped);
                 }
-                osLayerMetadataCSV += ",";
+                osLayerMetadataCSV += ',';
                 if (pszAbstract)
                 {
                     pszCSVEscaped = CPLEscapeString(pszAbstract, -1, CPLES_CSV);
                     osLayerMetadataCSV += pszCSVEscaped;
                     CPLFree(pszCSVEscaped);
                 }
-                osLayerMetadataCSV += "\n";
+                osLayerMetadataCSV += '\n';
 
                 OGRWFSLayer *poLayer =
                     new OGRWFSLayer(this, poSRS, bAxisOrderAlreadyInverted,
@@ -1797,7 +1793,7 @@ void OGRWFSDataSource::LoadMultipleLayerDefn(const char *pszLayerName,
 
 #if USE_GET_FOR_DESCRIBE_FEATURE_TYPE == 1
                 if (nLayersToFetch > 0)
-                    osLayerToFetch += ",";
+                    osLayerToFetch += ',';
                 osLayerToFetch += papoLayers[i]->GetName();
 #else
                 osTypeNameToPost += "  <TypeName>";
@@ -1833,9 +1829,9 @@ void OGRWFSDataSource::LoadMultipleLayerDefn(const char *pszLayerName,
         /* This has been now corrected */
         CPLString osValue("xmlns(");
         osValue += pszNS;
-        osValue += "=";
+        osValue += '=';
         osValue += pszNSVal;
-        osValue += ")";
+        osValue += ')';
         osURL = CPLURLAddKVP(osURL, "NAMESPACE", WFS_EscapeURL(osValue));
     }
 
@@ -1868,10 +1864,10 @@ void OGRWFSDataSource::LoadMultipleLayerDefn(const char *pszLayerName,
     const char *pszRequiredOutputFormat = poRefLayer->GetRequiredOutputFormat();
     if (pszRequiredOutputFormat)
     {
-        osPost += "\n";
+        osPost += '\n';
         osPost += "                 outputFormat=\"";
         osPost += pszRequiredOutputFormat;
-        osPost += "\"";
+        osPost += '\"';
     }
     osPost += ">\n";
     osPost += osTypeNameToPost;
@@ -1895,29 +1891,40 @@ void OGRWFSDataSource::LoadMultipleLayerDefn(const char *pszLayerName,
         return;
     }
 
-    if (strstr(reinterpret_cast<const char *>(psResult->pabyData),
-               "<ServiceExceptionReport") != nullptr)
+    const char *pszResponse =
+        reinterpret_cast<const char *>(psResult->pabyData);
+    if (STARTS_WITH(pszResponse, "<html"))
     {
-        if (IsOldDeegree(reinterpret_cast<const char *>(psResult->pabyData)))
+        // WFS:https://www.statistik.at/gs-open/GEODATA/ows returns a HTML error
+        // (with code 200) when requesting all feature types...
+        CPLDebug("WFS", "Response to multi-layer DescribeFeatureType: %s",
+                 pszResponse);
+        CPLHTTPDestroyResult(psResult);
+        bLoadMultipleLayerDefn = false;
+        return;
+    }
+
+    if (strstr(pszResponse, "<ServiceExceptionReport") != nullptr)
+    {
+        if (IsOldDeegree(pszResponse))
         {
             /* just silently forgive */
         }
         else
         {
             CPLError(CE_Failure, CPLE_AppDefined,
-                     "Error returned by server : %s", psResult->pabyData);
+                     "Error returned by server : %s", pszResponse);
         }
         CPLHTTPDestroyResult(psResult);
         bLoadMultipleLayerDefn = false;
         return;
     }
 
-    CPLXMLNode *psXML =
-        CPLParseXMLString(reinterpret_cast<const char *>(psResult->pabyData));
+    CPLXMLNode *psXML = CPLParseXMLString(pszResponse);
     if (psXML == nullptr)
     {
         CPLError(CE_Failure, CPLE_AppDefined, "Invalid XML content : %s",
-                 psResult->pabyData);
+                 pszResponse);
         CPLHTTPDestroyResult(psResult);
         bLoadMultipleLayerDefn = false;
         return;
@@ -1959,7 +1966,7 @@ void OGRWFSDataSource::LoadMultipleLayerDefn(const char *pszLayerName,
                 strchr(poClass->GetName(), ':') == nullptr)
             {
                 CPLString osWithPrefix(pszNS);
-                osWithPrefix += ":";
+                osWithPrefix += ':';
                 osWithPrefix += poClass->GetName();
                 poLayer =
                     dynamic_cast<OGRWFSLayer *>(GetLayerByName(osWithPrefix));
@@ -2099,7 +2106,7 @@ void OGRWFSDataSource::LoadMultipleLayerDefn(const char *pszLayerName,
         bLoadMultipleLayerDefn = false;
     }
 
-    VSIUnlink(osTmpFileName);
+    CPL_IGNORE_RET_VAL(VSIUnlink(osTmpFileName));
 
     CPLDestroyXMLNode(psXML);
 }

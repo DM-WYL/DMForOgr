@@ -56,7 +56,7 @@ ZarrV3CodecTranspose::GetConfiguration(const std::vector<int> &anOrder)
 /************************************************************************/
 
 bool ZarrV3CodecTranspose::InitFromConfiguration(
-    const CPLJSONObject &configuration,
+    const std::string & /* osArrayName */, const CPLJSONObject &configuration,
     const ZarrArrayMetadata &oInputArrayMetadata,
     ZarrArrayMetadata &oOutputArrayMetadata, bool /* bEmitWarnings */)
 {
@@ -64,25 +64,8 @@ bool ZarrV3CodecTranspose::InitFromConfiguration(
     m_oInputArrayMetadata = oInputArrayMetadata;
     oOutputArrayMetadata = oInputArrayMetadata;
 
-    if (!configuration.IsValid() &&
-        configuration.GetType() != CPLJSONObject::Type::Object)
-    {
-        CPLError(CE_Failure, CPLE_AppDefined,
-                 "Codec transpose: configuration missing or not an object");
+    if (!CheckConfigurationIsValid(configuration, {"order"}))
         return false;
-    }
-
-    for (const auto &oChild : configuration.GetChildren())
-    {
-        if (oChild.GetName() != "order")
-        {
-            CPLError(CE_Failure, CPLE_AppDefined,
-                     "Codec transpose: configuration contains a unhandled "
-                     "member: %s",
-                     oChild.GetName().c_str());
-            return false;
-        }
-    }
 
     const auto oOrder = configuration.GetObj("order");
     const int nDims = static_cast<int>(oInputArrayMetadata.anBlockSizes.size());
@@ -180,8 +163,8 @@ std::unique_ptr<ZarrV3Codec> ZarrV3CodecTranspose::Clone() const
 {
     auto psClone = std::make_unique<ZarrV3CodecTranspose>();
     ZarrArrayMetadata oOutputArrayMetadata;
-    psClone->InitFromConfiguration(m_oConfiguration, m_oInputArrayMetadata,
-                                   oOutputArrayMetadata,
+    psClone->InitFromConfiguration(std::string(), m_oConfiguration,
+                                   m_oInputArrayMetadata, oOutputArrayMetadata,
                                    /* bEmitWarnings = */ false);
     return psClone;
 }

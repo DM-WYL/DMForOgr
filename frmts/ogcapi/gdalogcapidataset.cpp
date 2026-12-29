@@ -303,7 +303,7 @@ class OGCAPITiledLayer final
                              const OGRGeometry *poGeom) override;
 
     OGRFeature *GetFeature(GIntBig nFID) override;
-    int TestCapability(const char *) const override;
+    bool TestCapability(const char *) const override;
 };
 
 /************************************************************************/
@@ -439,10 +439,10 @@ bool OGCAPIDataset::Download(const CPLString &osURL, const char *pszPostContent,
         CSLAddString(papszOptions, CPLSPrintf("PERSISTENT=OGCAPI:%p", this));
     CPLString osURLWithQueryParameters(osURL);
     if (!m_osUserQueryParams.empty() &&
-        osURL.find('?' + m_osUserQueryParams) == std::string::npos &&
-        osURL.find('&' + m_osUserQueryParams) == std::string::npos)
+        !cpl::contains(osURL, '?' + m_osUserQueryParams) &&
+        !cpl::contains(osURL, '&' + m_osUserQueryParams))
     {
-        if (osURL.find('?') == std::string::npos)
+        if (!cpl::contains(osURL, '?'))
         {
             osURLWithQueryParameters += '?';
         }
@@ -612,7 +612,7 @@ OGCAPIDataset::OpenTile(const CPLString &osURLPattern, int nMatrix, int nColumn,
             GDALDataset::Open((osPrefix + ":" + osTempFile).c_str(),
                               nOpenTileFlags, nullptr, papszOpenTileOptions);
 
-    VSIUnlink(osTempFile);
+    CPL_IGNORE_RET_VAL(VSIUnlink(osTempFile));
 
     return std::unique_ptr<GDALDataset>(result);
 }
@@ -1029,14 +1029,14 @@ bool OGCAPIDataset::InitFromURL(GDALOpenInfo *poOpenInfo)
         // CPLDebug("OGCAPI", "%s: %s", osTitle.c_str(),
         // osLayerDataType.c_str());
         if (!osLayerDataType.empty() &&
-            (EQUAL(osLayerDataType.c_str(), "Raster") ||
-             EQUAL(osLayerDataType.c_str(), "Coverage")) &&
+            (cpl::equals_ci(osLayerDataType, "Raster") ||
+             cpl::equals_ci(osLayerDataType, "Coverage")) &&
             (poOpenInfo->nOpenFlags & GDAL_OF_RASTER) == 0)
         {
             continue;
         }
         if (!osLayerDataType.empty() &&
-            EQUAL(osLayerDataType.c_str(), "Vector") &&
+            cpl::equals_ci(osLayerDataType, "Vector") &&
             (poOpenInfo->nOpenFlags & GDAL_OF_VECTOR) == 0)
         {
             continue;
@@ -1068,7 +1068,7 @@ bool OGCAPIDataset::InitFromURL(GDALOpenInfo *poOpenInfo)
             CPLSPrintf("SUBDATASET_%d_DESC", nIdx),
             CPLSPrintf("Collection %s", osTitle.c_str()));
     }
-    SetMetadata(aosSubdatasets.List(), "SUBDATASETS");
+    SetMetadata(aosSubdatasets.List(), GDAL_MDD_SUBDATASETS);
 
     return true;
 }
@@ -1256,7 +1256,7 @@ bool OGCAPIDataset::InitWithMapAPI(GDALOpenInfo *poOpenInfo,
     {
         SetBand(i, new OGCAPIMapWrapperBand(this, i));
     }
-    SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+    SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL", GDAL_MDD_IMAGE_STRUCTURE);
 
     return true;
 }
@@ -1417,8 +1417,8 @@ bool OGCAPIDataset::InitWithCoverageAPI(GDALOpenInfo *poOpenInfo,
 
         // Strip of time component, as found in
         // OGCAPI:https://maps.ecere.com/ogcapi/collections/blueMarble
-        if (STARTS_WITH(srsName.c_str(),
-                        "http://www.opengis.net/def/crs-compound?1=") &&
+        if (cpl::starts_with(srsName,
+                             "http://www.opengis.net/def/crs-compound?1=") &&
             srsName.find("&2=http://www.opengis.net/def/crs/OGC/0/") !=
                 std::string::npos)
         {
@@ -1461,8 +1461,8 @@ bool OGCAPIDataset::InitWithCoverageAPI(GDALOpenInfo *poOpenInfo,
     m_oSRS.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
 
     CPLString osCoverageURLModified(osCoverageURL);
-    if (osCoverageURLModified.find('&') == std::string::npos &&
-        osCoverageURLModified.find('?') == std::string::npos)
+    if (!cpl::contains(osCoverageURLModified, '&') &&
+        !cpl::contains(osCoverageURLModified, '?'))
     {
         osCoverageURLModified += '?';
     }
@@ -1530,7 +1530,7 @@ bool OGCAPIDataset::InitWithCoverageAPI(GDALOpenInfo *poOpenInfo,
     {
         SetBand(i, new OGCAPIMapWrapperBand(this, i));
     }
-    SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+    SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL", GDAL_MDD_IMAGE_STRUCTURE);
 
     return true;
 }
@@ -1737,7 +1737,7 @@ bool OGCAPIDataset::InitWithTilesAPI(GDALOpenInfo *poOpenInfo,
         {
             osTilesetURL = std::move(osCandidateTilesetURL);
         }
-        else if (oTileMatrixSetURI.find("WorldCRS84Quad") != std::string::npos)
+        else if (cpl::contains(oTileMatrixSetURI, "WorldCRS84Quad"))
         {
             osTilesetURL = std::move(osCandidateTilesetURL);
         }
@@ -1872,15 +1872,13 @@ bool OGCAPIDataset::InitWithTilesAPI(GDALOpenInfo *poOpenInfo,
 
     for (const char *pszNeedle : {"{tileMatrix}", "{tileRow}", "{tileCol}"})
     {
-        if (!osRasterURL.empty() &&
-            osRasterURL.find(pszNeedle) == std::string::npos)
+        if (!osRasterURL.empty() && !cpl::contains(osRasterURL, pszNeedle))
         {
             CPLError(CE_Failure, CPLE_AppDefined, "%s missing in tile URL %s",
                      pszNeedle, osRasterURL.c_str());
             return false;
         }
-        if (!osVectorURL.empty() &&
-            osVectorURL.find(pszNeedle) == std::string::npos)
+        if (!osVectorURL.empty() && !cpl::contains(osVectorURL, pszNeedle))
         {
             CPLError(CE_Failure, CPLE_AppDefined, "%s missing in tile URL %s",
                      pszNeedle, osVectorURL.c_str());
@@ -2017,7 +2015,7 @@ bool OGCAPIDataset::InitWithTilesAPI(GDALOpenInfo *poOpenInfo,
 
         for (const auto &tileMatrix : tms->tileMatrixList())
         {
-            if (pszTileMatrix && !EQUAL(tileMatrix.mId.c_str(), pszTileMatrix))
+            if (pszTileMatrix && !cpl::equals_ci(tileMatrix.mId, pszTileMatrix))
             {
                 continue;
             }
@@ -2046,7 +2044,7 @@ bool OGCAPIDataset::InitWithTilesAPI(GDALOpenInfo *poOpenInfo,
             }
 
             CPLString osURL(osRasterURL);
-            osURL.replaceAll("{tileMatrix}", tileMatrix.mId.c_str());
+            osURL.replaceAll("{tileMatrix}", tileMatrix.mId);
             osURL.replaceAll("{tileRow}", "${y}");
             osURL.replaceAll("{tileCol}", "${x}");
 
@@ -2244,7 +2242,8 @@ bool OGCAPIDataset::InitWithTilesAPI(GDALOpenInfo *poOpenInfo,
             {
                 SetBand(i, new OGCAPITilesWrapperBand(this, i));
             }
-            SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+            SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL",
+                            GDAL_MDD_IMAGE_STRUCTURE);
 
             bFoundSomething = true;
         }
@@ -2412,7 +2411,7 @@ OGCAPITiledLayer::OGCAPITiledLayer(
         poClonedSRS->Dereference();
     }
     m_poFeatureDefn->Reference();
-    m_osTileURL.replaceAll("{tileMatrix}", tileMatrix.mId.c_str());
+    m_osTileURL.replaceAll("{tileMatrix}", tileMatrix.mId);
 }
 
 /************************************************************************/
@@ -2815,7 +2814,7 @@ OGRErr OGCAPITiledLayer::ISetSpatialFilter(int iGeomField,
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGCAPITiledLayer::TestCapability(const char *pszCap) const
+bool OGCAPITiledLayer::TestCapability(const char *pszCap) const
 {
     if (EQUAL(pszCap, OLCRandomRead))
         return true;

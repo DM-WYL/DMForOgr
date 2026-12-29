@@ -1,5 +1,7 @@
 .. _gdal_vector_check_coverage:
 
+.. program:: gdal_vector_check_coverage
+
 ================================================================================
 ``gdal vector check-coverage``
 ================================================================================
@@ -101,6 +103,11 @@ Standard Options
     .. include:: gdal_options/update.rst
 
     .. include:: gdal_options/upsert.rst
+
+.. Return status code
+.. ------------------
+
+.. include:: return_code.rst
 
 Examples
 --------

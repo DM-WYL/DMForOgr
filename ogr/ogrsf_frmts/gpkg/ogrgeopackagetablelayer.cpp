@@ -14,6 +14,7 @@
 #include "ogr_geopackage.h"
 #include "ogrgeopackageutility.h"
 #include "ogrlayerarrow.h"
+#include "ogrlibjsonutils.h"
 #include "ogrsqliteutility.h"
 #include "cpl_md5.h"
 #include "cpl_multiproc.h"  // CPLSleep()
@@ -163,7 +164,7 @@ OGRErr OGRGeoPackageTableLayer::BuildColumns()
                 soColumns += ", ";
             soColumns += "m.\"";
             soColumns += SQLEscapeName(poFieldDefn->GetNameRef());
-            soColumns += "\"";
+            soColumns += '\"';
             m_iGeomCol = iCurCol;
             iCurCol++;
         }
@@ -183,7 +184,7 @@ OGRErr OGRGeoPackageTableLayer::BuildColumns()
                 soColumns += ", ";
             soColumns += "m.\"";
             soColumns += SQLEscapeName(poFieldDefn->GetNameRef());
-            soColumns += "\"";
+            soColumns += '\"';
             m_anFieldOrdinals[i] = iCurCol;
             iCurCol++;
         }
@@ -316,6 +317,8 @@ OGRErr OGRGeoPackageTableLayer::FeatureBindParameters(
         const OGRFieldDefn *poFieldDefn =
             poFeatureDefn->GetFieldDefnUnsafe(iField);
         int err = SQLITE_OK;
+        bool bBound = false;
+        char *pszValToFree = nullptr;
 
         if (!poFeature->IsFieldNullUnsafe(iField))
         {
@@ -352,184 +355,229 @@ OGRErr OGRGeoPackageTableLayer::FeatureBindParameters(
                                             szBlob, SQLITE_STATIC);
                     break;
                 }
-                default:
+
+                case OFTDate:
                 {
-                    const char *pszVal = "";
-                    CPL_IGNORE_RET_VAL(pszVal);  // Make CSA happy
+                    int nValLengthBytes = -1;
+                    const auto psFieldRaw = poFeature->GetRawFieldRef(iField);
+                    char *pszValEdit =
+                        &m_osInsertionBuffer[nInsertionBufferPos];
+                    const char *pszVal = pszValEdit;
+                    if (psFieldRaw->Date.Year < 0 ||
+                        psFieldRaw->Date.Year >= 10000)
+                    {
+                        CPLError(
+                            CE_Failure, CPLE_AppDefined,
+                            "OGRGetISO8601DateTime(): year %d unsupported ",
+                            psFieldRaw->Date.Year);
+                        nValLengthBytes = 0;
+                    }
+                    else
+                    {
+                        int nYear = psFieldRaw->Date.Year;
+                        pszValEdit[3] = (nYear % 10) + '0';
+                        nYear /= 10;
+                        pszValEdit[2] = (nYear % 10) + '0';
+                        nYear /= 10;
+                        pszValEdit[1] = (nYear % 10) + '0';
+                        nYear /= 10;
+                        pszValEdit[0] = static_cast<char>(nYear /*% 10*/ + '0');
+                        pszValEdit[4] = '-';
+                        pszValEdit[5] =
+                            ((psFieldRaw->Date.Month / 10) % 10) + '0';
+                        pszValEdit[6] = (psFieldRaw->Date.Month % 10) + '0';
+                        pszValEdit[7] = '-';
+                        pszValEdit[8] =
+                            ((psFieldRaw->Date.Day / 10) % 10) + '0';
+                        pszValEdit[9] = (psFieldRaw->Date.Day % 10) + '0';
+                        nValLengthBytes = 10;
+                        nInsertionBufferPos += 10;
+                    }
+                    err = sqlite3_bind_text(poStmt, nColCount++, pszVal,
+                                            nValLengthBytes, SQLITE_STATIC);
+                    break;
+                }
+
+                case OFTDateTime:
+                {
+                    int nValLengthBytes = -1;
+                    const auto psFieldRaw = poFeature->GetRawFieldRef(iField);
+                    char *pszValEdit =
+                        &m_osInsertionBuffer[nInsertionBufferPos];
+                    const char *pszVal = pszValEdit;
+                    if (m_poDS->m_bDateTimeWithTZ ||
+                        psFieldRaw->Date.TZFlag == 100)
+                    {
+                        nValLengthBytes = OGRGetISO8601DateTime(
+                            psFieldRaw, m_sDateTimeFormat, pszValEdit);
+                    }
+                    else
+                    {
+                        OGRField sField(*psFieldRaw);
+                        if (sField.Date.TZFlag == 0 || sField.Date.TZFlag == 1)
+                        {
+                            sField.Date.TZFlag = 100;
+                        }
+                        else
+                        {
+                            struct tm brokendowntime;
+                            brokendowntime.tm_year = sField.Date.Year - 1900;
+                            brokendowntime.tm_mon = sField.Date.Month - 1;
+                            brokendowntime.tm_mday = sField.Date.Day;
+                            brokendowntime.tm_hour = sField.Date.Hour;
+                            brokendowntime.tm_min = sField.Date.Minute;
+                            brokendowntime.tm_sec = 0;
+                            GIntBig nDT = CPLYMDHMSToUnixTime(&brokendowntime);
+                            const int TZOffset =
+                                std::abs(sField.Date.TZFlag - 100) * 15;
+                            nDT -= TZOffset * 60;
+                            CPLUnixTimeToYMDHMS(nDT, &brokendowntime);
+                            sField.Date.Year = static_cast<GInt16>(
+                                brokendowntime.tm_year + 1900);
+                            sField.Date.Month =
+                                static_cast<GByte>(brokendowntime.tm_mon + 1);
+                            sField.Date.Day =
+                                static_cast<GByte>(brokendowntime.tm_mday);
+                            sField.Date.Hour =
+                                static_cast<GByte>(brokendowntime.tm_hour);
+                            sField.Date.Minute =
+                                static_cast<GByte>(brokendowntime.tm_min);
+                            sField.Date.TZFlag = 100;
+                        }
+
+                        nValLengthBytes = OGRGetISO8601DateTime(
+                            &sField, m_sDateTimeFormat, pszValEdit);
+                    }
+                    nInsertionBufferPos += nValLengthBytes;
+                    err = sqlite3_bind_text(poStmt, nColCount++, pszVal,
+                                            nValLengthBytes, SQLITE_STATIC);
+                    break;
+                }
+
+                case OFTString:
+                {
                     int nValLengthBytes = -1;
                     sqlite3_destructor_type destructorType = SQLITE_TRANSIENT;
-                    if (eType == OFTDate)
+                    const char *pszVal =
+                        poFeature->GetFieldAsStringUnsafe(iField);
+                    if (poFieldDefn->GetWidth() > 0)
                     {
-                        destructorType = SQLITE_STATIC;
-                        const auto psFieldRaw =
-                            poFeature->GetRawFieldRef(iField);
-                        char *pszValEdit =
-                            &m_osInsertionBuffer[nInsertionBufferPos];
-                        pszVal = pszValEdit;
-                        if (psFieldRaw->Date.Year < 0 ||
-                            psFieldRaw->Date.Year >= 10000)
+                        if (!CPLIsUTF8(pszVal, -1))
+                        {
+                            CPLError(CE_Warning, CPLE_AppDefined,
+                                     "Value of field '%s' is not a valid "
+                                     "UTF-8 string.%s",
+                                     poFeatureDefn->GetFieldDefn(iField)
+                                         ->GetNameRef(),
+                                     m_bTruncateFields
+                                         ? " Value will be laundered."
+                                         : "");
+                            if (m_bTruncateFields)
+                            {
+                                pszValToFree = CPLForceToASCII(pszVal, -1, '_');
+                                pszVal = pszValToFree;
+                                destructorType = CPLFree;
+                            }
+                        }
+
+                        if (CPLStrlenUTF8Ex(pszVal) >
+                            static_cast<size_t>(poFieldDefn->GetWidth()))
                         {
                             CPLError(
-                                CE_Failure, CPLE_AppDefined,
-                                "OGRGetISO8601DateTime(): year %d unsupported ",
-                                psFieldRaw->Date.Year);
-                            nValLengthBytes = 0;
-                        }
-                        else
-                        {
-                            int nYear = psFieldRaw->Date.Year;
-                            pszValEdit[3] = (nYear % 10) + '0';
-                            nYear /= 10;
-                            pszValEdit[2] = (nYear % 10) + '0';
-                            nYear /= 10;
-                            pszValEdit[1] = (nYear % 10) + '0';
-                            nYear /= 10;
-                            pszValEdit[0] =
-                                static_cast<char>(nYear /*% 10*/ + '0');
-                            pszValEdit[4] = '-';
-                            pszValEdit[5] =
-                                ((psFieldRaw->Date.Month / 10) % 10) + '0';
-                            pszValEdit[6] = (psFieldRaw->Date.Month % 10) + '0';
-                            pszValEdit[7] = '-';
-                            pszValEdit[8] =
-                                ((psFieldRaw->Date.Day / 10) % 10) + '0';
-                            pszValEdit[9] = (psFieldRaw->Date.Day % 10) + '0';
-                            nValLengthBytes = 10;
-                            nInsertionBufferPos += 10;
-                        }
-                    }
-                    else if (eType == OFTDateTime)
-                    {
-                        destructorType = SQLITE_STATIC;
-                        const auto psFieldRaw =
-                            poFeature->GetRawFieldRef(iField);
-                        char *pszValEdit =
-                            &m_osInsertionBuffer[nInsertionBufferPos];
-                        pszVal = pszValEdit;
-                        if (m_poDS->m_bDateTimeWithTZ ||
-                            psFieldRaw->Date.TZFlag == 100)
-                        {
-                            nValLengthBytes = OGRGetISO8601DateTime(
-                                psFieldRaw, m_sDateTimeFormat, pszValEdit);
-                        }
-                        else
-                        {
-                            OGRField sField(*psFieldRaw);
-                            if (sField.Date.TZFlag == 0 ||
-                                sField.Date.TZFlag == 1)
+                                CE_Warning, CPLE_AppDefined,
+                                "Value of field '%s' has %" PRIu64
+                                " characters, "
+                                "whereas maximum allowed is %d.%s",
+                                poFeatureDefn->GetFieldDefn(iField)
+                                    ->GetNameRef(),
+                                static_cast<uint64_t>(CPLStrlenUTF8Ex(pszVal)),
+                                poFieldDefn->GetWidth(),
+                                m_bTruncateFields ? " Value will be truncated."
+                                                  : "");
+                            if (m_bTruncateFields)
                             {
-                                sField.Date.TZFlag = 100;
-                            }
-                            else
-                            {
-                                struct tm brokendowntime;
-                                brokendowntime.tm_year =
-                                    sField.Date.Year - 1900;
-                                brokendowntime.tm_mon = sField.Date.Month - 1;
-                                brokendowntime.tm_mday = sField.Date.Day;
-                                brokendowntime.tm_hour = sField.Date.Hour;
-                                brokendowntime.tm_min = sField.Date.Minute;
-                                brokendowntime.tm_sec = 0;
-                                GIntBig nDT =
-                                    CPLYMDHMSToUnixTime(&brokendowntime);
-                                const int TZOffset =
-                                    std::abs(sField.Date.TZFlag - 100) * 15;
-                                nDT -= TZOffset * 60;
-                                CPLUnixTimeToYMDHMS(nDT, &brokendowntime);
-                                sField.Date.Year = static_cast<GInt16>(
-                                    brokendowntime.tm_year + 1900);
-                                sField.Date.Month = static_cast<GByte>(
-                                    brokendowntime.tm_mon + 1);
-                                sField.Date.Day =
-                                    static_cast<GByte>(brokendowntime.tm_mday);
-                                sField.Date.Hour =
-                                    static_cast<GByte>(brokendowntime.tm_hour);
-                                sField.Date.Minute =
-                                    static_cast<GByte>(brokendowntime.tm_min);
-                                sField.Date.TZFlag = 100;
-                            }
-
-                            nValLengthBytes = OGRGetISO8601DateTime(
-                                &sField, m_sDateTimeFormat, pszValEdit);
-                        }
-                        nInsertionBufferPos += nValLengthBytes;
-                    }
-                    else if (eType == OFTString)
-                    {
-                        pszVal = poFeature->GetFieldAsStringUnsafe(iField);
-                        if (poFieldDefn->GetWidth() > 0)
-                        {
-                            if (!CPLIsUTF8(pszVal, -1))
-                            {
-                                CPLError(CE_Warning, CPLE_AppDefined,
-                                         "Value of field '%s' is not a valid "
-                                         "UTF-8 string.%s",
-                                         poFeatureDefn->GetFieldDefn(iField)
-                                             ->GetNameRef(),
-                                         m_bTruncateFields
-                                             ? " Value will be laundered."
-                                             : "");
-                                if (m_bTruncateFields)
+                                size_t countUTF8Chars = 0;
+                                nValLengthBytes = 0;
+                                while (pszVal[nValLengthBytes])
                                 {
-                                    pszVal = CPLForceToASCII(pszVal, -1, '_');
-                                    destructorType = CPLFree;
-                                }
-                            }
-
-                            if (CPLStrlenUTF8Ex(pszVal) >
-                                static_cast<size_t>(poFieldDefn->GetWidth()))
-                            {
-                                CPLError(CE_Warning, CPLE_AppDefined,
-                                         "Value of field '%s' has %" PRIu64
-                                         " characters, "
-                                         "whereas maximum allowed is %d.%s",
-                                         poFeatureDefn->GetFieldDefn(iField)
-                                             ->GetNameRef(),
-                                         static_cast<uint64_t>(
-                                             CPLStrlenUTF8Ex(pszVal)),
-                                         poFieldDefn->GetWidth(),
-                                         m_bTruncateFields
-                                             ? " Value will be truncated."
-                                             : "");
-                                if (m_bTruncateFields)
-                                {
-                                    size_t countUTF8Chars = 0;
-                                    nValLengthBytes = 0;
-                                    while (pszVal[nValLengthBytes])
+                                    if ((pszVal[nValLengthBytes] & 0xc0) !=
+                                        0x80)
                                     {
-                                        if ((pszVal[nValLengthBytes] & 0xc0) !=
-                                            0x80)
+                                        // Stop at the start of the
+                                        // character just beyond the maximum
+                                        // accepted
+                                        if (countUTF8Chars ==
+                                            static_cast<size_t>(
+                                                poFieldDefn->GetWidth()))
                                         {
-                                            // Stop at the start of the
-                                            // character just beyond the maximum
-                                            // accepted
-                                            if (countUTF8Chars ==
-                                                static_cast<size_t>(
-                                                    poFieldDefn->GetWidth()))
-                                            {
-                                                break;
-                                            }
-                                            countUTF8Chars++;
+                                            break;
                                         }
-                                        nValLengthBytes++;
+                                        countUTF8Chars++;
                                     }
+                                    nValLengthBytes++;
                                 }
                             }
-                        }
-                        else
-                        {
-                            destructorType = SQLITE_STATIC;
                         }
                     }
                     else
                     {
-                        pszVal = poFeature->GetFieldAsString(iField);
+                        destructorType = SQLITE_STATIC;
                     }
 
-                    err = sqlite3_bind_text(poStmt, nColCount++, pszVal,
-                                            nValLengthBytes, destructorType);
+                    // If the field subtype is JSON and the current value cannot
+                    // be parsed as a valid JSON, encode it as a JSON string.
+                    if (poFieldDefn->GetSubType() == OFSTJSON)
+                    {
+                        json_object *poObjProp = nullptr;
+                        std::string osValue(pszVal);
+                        if (!OGRJSonParse(
+                                osValue.c_str(), &poObjProp, false,
+                                static_cast<int>(osValue.length() + 1)))
+                        {
+                            CPLErrorOnce(
+                                CE_Warning, CPLE_AppDefined,
+                                "Field %s is declared as JSON but the "
+                                "value is not a valid JSON. Storing as "
+                                "string.",
+                                poFieldDefn->GetNameRef());
+                            // Escape and quote
+                            osValue = CPLJSONObject(pszVal).Format(
+                                CPLJSONObject::PrettyFormat::Plain);
+                        }
+                        else
+                        {
+                            osValue = json_object_to_json_string(poObjProp);
+                        }
+                        err = sqlite3_bind_text(
+                            poStmt, nColCount++, osValue.c_str(),
+                            static_cast<int>(osValue.size()), SQLITE_TRANSIENT);
+                        bBound = true;
+                        json_object_put(poObjProp);
+                        CPLFree(pszValToFree);
+                        pszValToFree = nullptr;
+                        CPL_IGNORE_RET_VAL(pszValToFree);
+                        destructorType = SQLITE_TRANSIENT;
+                        pszVal = "";
+                        nValLengthBytes = 0;
+                    }
+
+                    if (!bBound)
+                    {
+                        err =
+                            sqlite3_bind_text(poStmt, nColCount++, pszVal,
+                                              nValLengthBytes, destructorType);
+                    }
                     break;
                 }
+
+                case OFTIntegerList:
+                case OFTRealList:
+                case OFTStringList:
+                case OFTWideString:
+                case OFTWideStringList:
+                case OFTTime:
+                case OFTInteger64List:
+                    break;
             }
         }
         else
@@ -639,7 +687,7 @@ CPLString OGRGeoPackageTableLayer::FeatureGenerateInsertSQL(
     {
         osSQLColumn.Printf("\"%s\"", SQLEscapeName(GetFIDColumn()).c_str());
         osSQLFront += osSQLColumn;
-        osSQLBack += "?";
+        osSQLBack += '?';
         bNeedComma = true;
     }
 
@@ -656,7 +704,7 @@ CPLString OGRGeoPackageTableLayer::FeatureGenerateInsertSQL(
             SQLEscapeName(poFeatureDefn->GetGeomFieldDefn(0)->GetNameRef())
                 .c_str());
         osSQLFront += osSQLColumn;
-        osSQLBack += "?";
+        osSQLBack += '?';
         bNeedComma = true;
     }
 
@@ -684,10 +732,10 @@ CPLString OGRGeoPackageTableLayer::FeatureGenerateInsertSQL(
             SQLEscapeName(poFeatureDefn->GetFieldDefn(i)->GetNameRef())
                 .c_str());
         osSQLFront += osSQLColumn;
-        osSQLBack += "?";
+        osSQLBack += '?';
     }
 
-    osSQLBack += ")";
+    osSQLBack += ')';
 
     if (!bNeedComma)
         return CPLSPrintf("INSERT INTO \"%s\" DEFAULT VALUES",
@@ -715,7 +763,8 @@ CPLString OGRGeoPackageTableLayer::FeatureGenerateInsertSQL(
         }
         for (int i = 0; i < poFeatureDefn->GetFieldCount(); i++)
         {
-            if (i == m_iFIDAsRegularColumnIndex)
+            const auto *poFieldDefn = poFeatureDefn->GetFieldDefn(i);
+            if (i == m_iFIDAsRegularColumnIndex || poFieldDefn->IsGenerated())
                 continue;
             if (!bBindUnsetFields && !poFeature->IsFieldSet(i))
                 continue;
@@ -729,17 +778,16 @@ CPLString OGRGeoPackageTableLayer::FeatureGenerateInsertSQL(
                 osSQLBack += ", ";
             }
 
-            osSQLBack += CPLSPrintf(
-                "\"%s\" = excluded.\"%s\"",
-                SQLEscapeName(poFeatureDefn->GetFieldDefn(i)->GetNameRef())
-                    .c_str(),
-                SQLEscapeName(poFeatureDefn->GetFieldDefn(i)->GetNameRef())
-                    .c_str());
+            const std::string osEscapedColName =
+                SQLEscapeName(poFieldDefn->GetNameRef());
+            osSQLBack +=
+                CPLSPrintf("\"%s\" = excluded.\"%s\"", osEscapedColName.c_str(),
+                           osEscapedColName.c_str());
         }
 #if SQLITE_VERSION_NUMBER >= 3035000L
         osSQLBack += " RETURNING \"";
         osSQLBack += SQLEscapeName(GetFIDColumn()).c_str();
-        osSQLBack += "\"";
+        osSQLBack += '\"';
 #endif
     }
 
@@ -1051,7 +1099,8 @@ OGRErr OGRGeoPackageTableLayer::ReadTableDefinition()
                     m_iSrs = oResultGeomCols->GetValueAsInteger(3, iRow);
                     m_nZFlag = oResultGeomCols->GetValueAsInteger(4, iRow);
                     m_nMFlag = oResultGeomCols->GetValueAsInteger(5, iRow);
-                    if (!(EQUAL(osGeomColsType, "GEOMETRY") && m_nZFlag == 2))
+                    if (!(cpl::equals_ci(osGeomColsType, "GEOMETRY") &&
+                          m_nZFlag == 2))
                     {
                         bHasZ = CPL_TO_BOOL(m_nZFlag);
                         bHasM = CPL_TO_BOOL(m_nMFlag);
@@ -1169,7 +1218,7 @@ OGRErr OGRGeoPackageTableLayer::ReadTableDefinition()
         {
             // For a view, if the geometry column is computed, we don't
             // get a type, so trust the one from gpkg_geometry_columns
-            if (EQUAL(osGeomColumnName, pszName))
+            if (cpl::equals_ci(osGeomColumnName, pszName))
             {
                 osType = osGeomColsType;
             }
@@ -1178,7 +1227,7 @@ OGRErr OGRGeoPackageTableLayer::ReadTableDefinition()
         /* Not a standard field type... */
         if (!osType.empty() && !EQUAL(pszName, "OGC_FID") &&
             ((nType > OFTMaxType && !osGeomColsType.empty()) ||
-             EQUAL(osGeomColumnName, pszName)))
+             cpl::equals_ci(osGeomColumnName, pszName)))
         {
             /* Maybe it is a geometry type? */
             OGRwkbGeometryType oGeomType;
@@ -1295,7 +1344,7 @@ OGRErr OGRGeoPackageTableLayer::ReadTableDefinition()
                             CPLEscapeString(pszDefault, -1, CPLES_SQL);
                         osDefault += pszTmp;
                         CPLFree(pszTmp);
-                        osDefault += "'";
+                        osDefault += '\'';
                         oField.SetDefault(osDefault);
                     }
                     else if (nType == OFTDateTime &&
@@ -1323,9 +1372,10 @@ OGRErr OGRGeoPackageTableLayer::ReadTableDefinition()
                     {
                         CPLString osDefault("(");
                         osDefault += pszDefault;
-                        osDefault += ")";
-                        if (EQUAL(osDefault,
-                                  "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"))
+                        osDefault += ')';
+                        if (cpl::equals_ci(
+                                osDefault,
+                                "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"))
                             oField.SetDefault("CURRENT_TIMESTAMP");
                         else
                             oField.SetDefault(osDefault);
@@ -1614,7 +1664,7 @@ void OGRGeoPackageTableLayer::InitView()
                         sqlite3_column_table_name(hStmt, iCol);
                     const char *pszOriginName =
                         sqlite3_column_origin_name(hStmt, iCol);
-                    if (EQUAL(osColName, "OGC_FID") &&
+                    if (cpl::equals_ci(osColName, "OGC_FID") &&
                         (pszOriginName == nullptr ||
                          osColName != pszOriginName))
                     {
@@ -1998,13 +2048,12 @@ OGRGeoPackageTableLayer::CreateGeomField(const OGRGeomFieldDefn *poGeomFieldIn,
     }
 
     OGRGeomFieldDefn oGeomField(poGeomFieldIn);
-    auto poSRSOri = poGeomFieldIn->GetSpatialRef();
+    const auto poSRSOri = poGeomFieldIn->GetSpatialRef();
     if (poSRSOri)
     {
-        auto poSRS = poSRSOri->Clone();
+        auto poSRS = OGRSpatialReferenceRefCountedPtr::makeClone(poSRSOri);
         poSRS->SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
-        oGeomField.SetSpatialRef(poSRS);
-        poSRS->Release();
+        oGeomField.SetSpatialRef(poSRS.get());
     }
     if (EQUAL(oGeomField.GetNameRef(), ""))
     {
@@ -2177,7 +2226,8 @@ void OGRGeoPackageTableLayer::CheckGeometryType(const OGRFeature *poFeature)
                          "the -nlt option can be used to override the layer "
                          "geometry type. "
                          "This warning will no longer be emitted for this "
-                         "combination of layer and feature geometry type.",
+                         "combination of layer and feature geometry type for "
+                         "the remainder of the current process.",
                          OGRToOGCGeomType(eGeomType), GetName(),
                          OGRToOGCGeomType(eFlattenLayerGeomType));
                 m_eSetBadGeomTypeWarned.insert(eGeomType);
@@ -2689,6 +2739,14 @@ OGRErr OGRGeoPackageTableLayer::CreateOrUpsertFeature(OGRFeature *poFeature,
     return OGRERR_NONE;
 }
 
+void OGRGeoPackageTableLayer::FinishRollbackTransaction(
+    const std::string &osSavepointName)
+{
+    OGRGeoPackageLayer::FinishRollbackTransaction(osSavepointName);
+    // Invalidate feature count
+    m_nTotalFeatureCount = -1;
+}
+
 OGRErr OGRGeoPackageTableLayer::ICreateFeature(OGRFeature *poFeature)
 {
     return CreateOrUpsertFeature(poFeature, /* bUpsert=*/false);
@@ -2764,7 +2822,7 @@ void OGRGeoPackageTableLayer::StartAsyncRTree()
     m_osAsyncDBAttachName = "temp_rtree_";
     m_osAsyncDBAttachName += CPLMD5String(m_pszTableName);
 
-    VSIUnlink(m_osAsyncDBName.c_str());
+    CPL_IGNORE_RET_VAL(VSIUnlink(m_osAsyncDBName.c_str()));
     CPLDebug("GPKG", "Creating background RTree DB %s",
              m_osAsyncDBName.c_str());
     if (sqlite3_open_v2(m_osAsyncDBName.c_str(), &m_hAsyncDBHandle,
@@ -2830,7 +2888,7 @@ void OGRGeoPackageTableLayer::StartAsyncRTree()
             m_bErrorDuringRTreeThread = true;
             sqlite3_close(m_hAsyncDBHandle);
             m_hAsyncDBHandle = nullptr;
-            VSIUnlink(m_osAsyncDBName.c_str());
+            VSIUnlinkOrEmit(m_osAsyncDBName.c_str(), CE_Warning);
         }
     }
     else
@@ -2853,7 +2911,7 @@ void OGRGeoPackageTableLayer::RemoveAsyncRTreeTempDB()
             CPLSPrintf("DETACH DATABASE \"%s\"",
                        SQLEscapeName(m_osAsyncDBAttachName.c_str()).c_str()));
         m_osAsyncDBAttachName.clear();
-        VSIUnlink(m_osAsyncDBName.c_str());
+        VSIUnlinkOrEmit(m_osAsyncDBName.c_str(), CE_Warning);
         m_osAsyncDBName.clear();
     }
 }
@@ -3092,7 +3150,7 @@ void OGRGeoPackageTableLayer::AsyncRTreeThreadFunction()
             sqlite3_close(m_hAsyncDBHandle);
             m_hAsyncDBHandle = nullptr;
 
-            VSIUnlink(m_osAsyncDBName.c_str());
+            VSIUnlinkOrEmit(m_osAsyncDBName.c_str(), CE_Warning);
 
             m_oQueueRTreeEntries.clear();
         }
@@ -3534,6 +3592,12 @@ OGRErr OGRGeoPackageTableLayer::SetNextByIndex(GIntBig nIndex)
     }
     if (m_soColumns.empty())
         BuildColumns();
+    if (m_poFilterGeom)
+    {
+        if (ResetStatement() != OGRERR_NONE)
+            return OGRERR_FAILURE;
+        return OGRLayer::SetNextByIndex(nIndex);
+    }
     return ResetStatementInternal(nIndex);
 }
 
@@ -3859,7 +3923,7 @@ bool OGRGeoPackageTableLayer::StartDeferredSpatialIndexUpdate()
     const char *pszC = m_poFeatureDefn->GetGeomFieldDefn(0)->GetNameRef();
     m_osRTreeName = "rtree_";
     m_osRTreeName += pszT;
-    m_osRTreeName += "_";
+    m_osRTreeName += '_';
     m_osRTreeName += pszC;
 
     char *pszSQL = sqlite3_mprintf(
@@ -3920,7 +3984,7 @@ bool OGRGeoPackageTableLayer::FlushPendingSpatialIndexUpdate()
 
     m_osRTreeName = "rtree_";
     m_osRTreeName += pszT;
-    m_osRTreeName += "_";
+    m_osRTreeName += '_';
     m_osRTreeName += pszC;
 
     char *pszSQL = sqlite3_mprintf("INSERT INTO \"%w\" VALUES (?,?,?,?,?)",
@@ -4404,7 +4468,7 @@ void OGRGeoPackageTableLayer::RecomputeExtent()
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRGeoPackageTableLayer::TestCapability(const char *pszCap) const
+bool OGRGeoPackageTableLayer::TestCapability(const char *pszCap) const
 {
     if (!m_bFeatureDefnCompleted)
         GetLayerDefn();
@@ -4448,7 +4512,7 @@ int OGRGeoPackageTableLayer::TestCapability(const char *pszCap) const
     {
         // Fast may not be that true on large layers, but better than the
         // default implementation for sure...
-        return TRUE;
+        return m_poFilterGeom == nullptr;
     }
     else if (EQUAL(pszCap, OLCFastGetExtent))
     {
@@ -4532,7 +4596,7 @@ bool OGRGeoPackageTableLayer::CreateSpatialIndex(const char *pszTableName)
 
     m_osRTreeName = "rtree_";
     m_osRTreeName += pszT;
-    m_osRTreeName += "_";
+    m_osRTreeName += '_';
     m_osRTreeName += pszC;
     m_osFIDForRTree = m_pszFidColumn;
 
@@ -4701,7 +4765,7 @@ void OGRGeoPackageTableLayer::WorkaroundUpdate1TriggerIssue()
 
     CPLString osRTreeName = "rtree_";
     osRTreeName += pszT;
-    osRTreeName += "_";
+    osRTreeName += '_';
     osRTreeName += pszC;
 
     // Check if update6 and update7 triggers are there
@@ -4796,7 +4860,7 @@ void OGRGeoPackageTableLayer::RevertWorkaroundUpdate1TriggerIssue()
 
     CPLString osRTreeName = "rtree_";
     osRTreeName += pszT;
-    osRTreeName += "_";
+    osRTreeName += '_';
     osRTreeName += pszC;
 
     char *pszSQL;
@@ -4833,7 +4897,7 @@ CPLString OGRGeoPackageTableLayer::ReturnSQLCreateSpatialIndexTriggers(
 
     CPLString osRTreeName = "rtree_";
     osRTreeName += pszT;
-    osRTreeName += "_";
+    osRTreeName += '_';
     osRTreeName += pszC;
 
     /* Conditions: Insertion of non-empty geometry
@@ -4873,7 +4937,7 @@ CPLString OGRGeoPackageTableLayer::ReturnSQLCreateSpatialIndexTriggers(
             "END",
             osRTreeName.c_str(), pszC, pszT, pszI, pszI, pszC, pszC, pszC, pszC,
             osRTreeName.c_str(), pszC, pszC, pszC, pszC, pszI);
-        osSQL += ";";
+        osSQL += ';';
         osSQL += pszSQL;
         sqlite3_free(pszSQL);
 
@@ -4895,7 +4959,7 @@ CPLString OGRGeoPackageTableLayer::ReturnSQLCreateSpatialIndexTriggers(
             "END",
             osRTreeName.c_str(), pszC, pszT, pszI, pszI, pszC, pszC, pszC, pszC,
             osRTreeName.c_str(), pszI, pszC, pszC, pszC, pszC);
-        osSQL += ";";
+        osSQL += ';';
         osSQL += pszSQL;
         sqlite3_free(pszSQL);
     }
@@ -4917,7 +4981,7 @@ CPLString OGRGeoPackageTableLayer::ReturnSQLCreateSpatialIndexTriggers(
             "END",
             osRTreeName.c_str(), pszC, pszT, pszI, pszI, pszC, pszC,
             osRTreeName.c_str(), pszI, pszC, pszC, pszC, pszC);
-        osSQL += ";";
+        osSQL += ';';
         osSQL += pszSQL;
         sqlite3_free(pszSQL);
     }
@@ -4934,7 +4998,7 @@ CPLString OGRGeoPackageTableLayer::ReturnSQLCreateSpatialIndexTriggers(
         "END",
         osRTreeName.c_str(), pszC, pszT, pszI, pszI, pszC, pszC,
         osRTreeName.c_str(), pszI);
-    osSQL += ";";
+    osSQL += ';';
     osSQL += pszSQL;
     sqlite3_free(pszSQL);
 
@@ -4962,7 +5026,7 @@ CPLString OGRGeoPackageTableLayer::ReturnSQLCreateSpatialIndexTriggers(
                             : "update3",
                         pszT, pszI, pszI, pszC, pszC, osRTreeName.c_str(), pszI,
                         osRTreeName.c_str(), pszI, pszC, pszC, pszC, pszC);
-    osSQL += ";";
+    osSQL += ';';
     osSQL += pszSQL;
     sqlite3_free(pszSQL);
 
@@ -4979,7 +5043,7 @@ CPLString OGRGeoPackageTableLayer::ReturnSQLCreateSpatialIndexTriggers(
         "END",
         osRTreeName.c_str(), pszT, pszI, pszI, pszC, pszC, osRTreeName.c_str(),
         pszI, pszI);
-    osSQL += ";";
+    osSQL += ';';
     osSQL += pszSQL;
     sqlite3_free(pszSQL);
 
@@ -4992,7 +5056,7 @@ CPLString OGRGeoPackageTableLayer::ReturnSQLCreateSpatialIndexTriggers(
         "DELETE FROM \"%w\" WHERE id = OLD.\"%w\"; "
         "END",
         osRTreeName.c_str(), pszT, pszC, osRTreeName.c_str(), pszI);
-    osSQL += ";";
+    osSQL += ';';
     osSQL += pszSQL;
     sqlite3_free(pszSQL);
 
@@ -5472,7 +5536,7 @@ OGRErr OGRGeoPackageTableLayer::Rename(const char *pszDstTableName)
     {
         osRTreeNameNew = "rtree_";
         osRTreeNameNew += pszDstTableName;
-        osRTreeNameNew += "_";
+        osRTreeNameNew += '_';
         osRTreeNameNew += m_poFeatureDefn->GetGeomFieldDefn(0)->GetNameRef();
 
         osSQL += ReturnSQLDropSpatialIndexTriggers();
@@ -5626,7 +5690,7 @@ CPLString OGRGeoPackageTableLayer::GetSpatialWhere(int m_iGeomColIn,
                 // If we do have a spatial index, and our filter contains the
                 // bounding box of the RTree, then just filter on non-null
                 // non-empty geometries.
-                double minx, miny, maxx, maxy;
+                double minx = 0, miny = 0, maxx = 0, maxy = 0;
                 if (GetExtentFromRTree(m_poDS->GetDB(), m_osRTreeName, minx,
                                        miny, maxx, maxy) &&
                     sEnvelope.MinX <= minx && sEnvelope.MinY <= miny &&
@@ -5681,7 +5745,7 @@ void OGRGeoPackageTableLayer::BuildWhere()
         {
             m_soFilter += " AND (";
             m_soFilter += osQuery;
-            m_soFilter += ")";
+            m_soFilter += ')';
         }
     }
     CPLDebug("GPKG", "Filter: %s", m_soFilter.c_str());
@@ -5740,8 +5804,7 @@ void OGRGeoPackageTableLayer::SetCreationParameters(
         m_nZFlag = wkbHasZ(eGType) ? 1 : 0;
         m_nMFlag = wkbHasM(eGType) ? 1 : 0;
 
-        std::unique_ptr<OGRSpatialReference, OGRSpatialReferenceReleaser>
-            poGotSRS;
+        OGRSpatialReferenceRefCountedPtr poGotSRS;
         OGRGeomFieldDefn oGeomFieldDefn(pszGeomColumnName, eGType);
 
         oGeomFieldDefn.SetSpatialRef(poSRS);
@@ -5765,7 +5828,8 @@ void OGRGeoPackageTableLayer::SetCreationParameters(
                 else
                 {
                     bool bOK = false;
-                    OGRSpatialReference *poSRSTmp = new OGRSpatialReference();
+                    auto poSRSTmp =
+                        OGRSpatialReferenceRefCountedPtr::makeInstance();
                     if (m_iSrs < 32767)
                     {
                         CPLErrorHandlerPusher oErrorHandler(
@@ -5776,8 +5840,8 @@ void OGRGeoPackageTableLayer::SetCreationParameters(
                             bOK = true;
                             poSRSTmp->SetAxisMappingStrategy(
                                 OAMS_TRADITIONAL_GIS_ORDER);
-                            m_iSrs = m_poDS->GetSrsId(poSRSTmp);
-                            oGeomFieldDefn.SetSpatialRef(poSRSTmp);
+                            m_iSrs = m_poDS->GetSrsId(poSRSTmp.get());
+                            oGeomFieldDefn.SetSpatialRef(poSRSTmp.get());
                         }
                     }
                     if (!bOK)
@@ -5787,7 +5851,6 @@ void OGRGeoPackageTableLayer::SetCreationParameters(
                             "No entry in gpkg_spatial_ref_sys matching SRID=%s",
                             pszSRID);
                     }
-                    poSRSTmp->Release();
                 }
             }
         }
@@ -6036,7 +6099,7 @@ OGRErr OGRGeoPackageTableLayer::RunDeferredCreationIfNecessary()
 
     osCommand += GetColumnsOfCreateTable(apoFields);
 
-    osCommand += ")";
+    osCommand += ')';
 
 #ifdef DEBUG
     CPLDebug("GPKG", "exec(%s)", osCommand.c_str());
@@ -6811,7 +6874,8 @@ OGRErr OGRGeoPackageTableLayer::AlterFieldDefn(int iFieldToAlter,
         poFieldDefnToAlter->IsNullable() != poNewFieldDefn->IsNullable())
     {
         nActualFlags |= ALTER_NULLABLE_FLAG;
-        bUseRewriteSchemaMethod = false;
+        if (!poNewFieldDefn->IsNullable())
+            bUseRewriteSchemaMethod = false;
         oTmpFieldDefn.SetNullable(poNewFieldDefn->IsNullable());
     }
     if ((nFlagsIn & ALTER_DEFAULT_FLAG) != 0 &&
@@ -6829,7 +6893,8 @@ OGRErr OGRGeoPackageTableLayer::AlterFieldDefn(int iFieldToAlter,
         poFieldDefnToAlter->IsUnique() != poNewFieldDefn->IsUnique())
     {
         nActualFlags |= ALTER_UNIQUE_FLAG;
-        bUseRewriteSchemaMethod = false;
+        if (poNewFieldDefn->IsUnique())
+            bUseRewriteSchemaMethod = false;
         oTmpFieldDefn.SetUnique(poNewFieldDefn->IsUnique());
     }
     if ((nFlagsIn & ALTER_DOMAIN_FLAG) != 0 &&
@@ -6880,7 +6945,13 @@ OGRErr OGRGeoPackageTableLayer::AlterFieldDefn(int iFieldToAlter,
     /* -------------------------------------------------------------------- */
     m_poDS->ResetReadingAllLayers();
 
+#if SQLITE_VERSION_NUMBER >= 3053000L
+    const bool bUseRenameColumn =
+        (nActualFlags == ALTER_NAME_FLAG ||
+         nActualFlags == (ALTER_NAME_FLAG | ALTER_NULLABLE_FLAG));
+#else
     const bool bUseRenameColumn = (nActualFlags == ALTER_NAME_FLAG);
+#endif
     if (bUseRenameColumn)
         bUseRewriteSchemaMethod = false;
 
@@ -6921,6 +6992,26 @@ OGRErr OGRGeoPackageTableLayer::AlterFieldDefn(int iFieldToAlter,
         }
     }
 
+    bool bUseRecreateTableMethod =
+        !bUseRenameColumn && !bUseRewriteSchemaMethod;
+
+#if SQLITE_VERSION_NUMBER >= 3053000L
+    if (eErr == OGRERR_NONE &&
+        (nActualFlags == ALTER_NULLABLE_FLAG ||
+         nActualFlags == (ALTER_NAME_FLAG | ALTER_NULLABLE_FLAG)))
+    {
+        eErr =
+            SQLCommand(m_poDS->GetDB(),
+                       CPLString().Printf(
+                           "ALTER TABLE \"%s\" ALTER COLUMN \"%s\" %s NOT NULL",
+                           SQLEscapeName(m_pszTableName).c_str(),
+                           SQLEscapeName(osOldColName).c_str(),
+                           poNewFieldDefn->IsNullable() ? "DROP" : "SET"));
+        bUseRecreateTableMethod = false;
+        bUseRewriteSchemaMethod = false;
+    }
+#endif
+
     if (bUseRenameColumn)
     {
         if (eErr == OGRERR_NONE)
@@ -6936,7 +7027,7 @@ OGRErr OGRGeoPackageTableLayer::AlterFieldDefn(int iFieldToAlter,
                     .c_str());
         }
     }
-    else if (!bUseRewriteSchemaMethod)
+    else if (bUseRecreateTableMethod)
     {
         /* --------------------------------------------------------------------
          */
@@ -6952,7 +7043,7 @@ OGRErr OGRGeoPackageTableLayer::AlterFieldDefn(int iFieldToAlter,
             eErr = RecreateTable(osColumnsForCreate, osFieldListForSelect);
         }
     }
-    else
+    else if (bUseRewriteSchemaMethod)
     {
         /* --------------------------------------------------------------------
          */
@@ -7366,7 +7457,7 @@ OGRErr OGRGeoPackageTableLayer::AlterGeomFieldDefn(
         {
             osNewRTreeName = "rtree_";
             osNewRTreeName += m_pszTableName;
-            osNewRTreeName += "_";
+            osNewRTreeName += '_';
             osNewRTreeName += poNewGeomFieldDefn->GetNameRef();
 
             // Rename spatial index tables (not strictly needed, but for
@@ -7387,7 +7478,7 @@ OGRErr OGRGeoPackageTableLayer::AlterGeomFieldDefn(
             // consistency)
             std::string osTriggerSQL;
             osTriggerSQL = ReturnSQLDropSpatialIndexTriggers();
-            osTriggerSQL += ";";
+            osTriggerSQL += ';';
             osTriggerSQL += ReturnSQLCreateSpatialIndexTriggers(
                 nullptr, poNewGeomFieldDefn->GetNameRef());
             eErr = SQLCommand(m_poDS->GetDB(), osTriggerSQL.c_str());
@@ -7418,12 +7509,13 @@ OGRErr OGRGeoPackageTableLayer::AlterGeomFieldDefn(
         const auto poOldSRS = poGeomFieldDefn->GetSpatialRef();
         const auto poNewSRSRef = poNewGeomFieldDefn->GetSpatialRef();
 
-        std::unique_ptr<OGRSpatialReference> poNewSRS;
+        OGRSpatialReferenceRefCountedPtr poNewSRS;
         if ((nFlagsIn & ALTER_GEOM_FIELD_DEFN_SRS_FLAG) != 0)
         {
             if (poNewSRSRef != nullptr)
             {
-                poNewSRS.reset(poNewSRSRef->Clone());
+                poNewSRS =
+                    OGRSpatialReferenceRefCountedPtr::makeClone(poNewSRSRef);
                 if ((nFlagsIn & ALTER_GEOM_FIELD_DEFN_SRS_COORD_EPOCH_FLAG) ==
                     0)
                 {
@@ -7437,7 +7529,8 @@ OGRErr OGRGeoPackageTableLayer::AlterGeomFieldDefn(
         {
             if (poOldSRS != nullptr)
             {
-                poNewSRS.reset(poOldSRS->Clone());
+                poNewSRS =
+                    OGRSpatialReferenceRefCountedPtr::makeClone(poOldSRS);
                 if (poNewSRSRef)
                     poNewSRS->SetCoordinateEpoch(
                         poNewSRSRef->GetCoordinateEpoch());
@@ -7530,10 +7623,7 @@ OGRErr OGRGeoPackageTableLayer::AlterGeomFieldDefn(
             }
 
             m_iSrs = nNewSRID;
-            OGRSpatialReference *poSRS = poNewSRS.release();
-            poGeomFieldDefn->SetSpatialRef(poSRS);
-            if (poSRS)
-                poSRS->Release();
+            poGeomFieldDefn->SetSpatialRef(poNewSRS.get());
         }
     }
 
@@ -7674,8 +7764,7 @@ static void OGR_GPKG_GeometryTypeAggregate_Step(sqlite3_context *pContext,
             if (eGeometryType == wkbGeometryCollection25D &&
                 (poContext->m_nFlags & OGR_GGT_GEOMCOLLECTIONZ_TINZ) != 0)
             {
-                auto poGeom = std::unique_ptr<OGRGeometry>(
-                    GPkgGeometryToOGR(pabyBLOB, nBLOBLen, nullptr));
+                auto poGeom = GPkgGeometryToOGR(pabyBLOB, nBLOBLen, nullptr);
                 if (poGeom)
                 {
                     const auto poGC = poGeom->toGeometryCollection();
@@ -7984,18 +8073,17 @@ begin:
             {
                 if (psFillArrowArray->poLayer->m_bUndoDiscardCoordLSBOnReading)
                 {
-                    OGRGeometry *poGeomPtr =
+                    auto poGeom =
                         GPkgGeometryToOGR(pabyBlob, nBlobSize, nullptr);
-                    if (poGeomPtr)
+                    if (poGeom)
                     {
-                        poGeomPtr->roundCoordinates(
+                        poGeom->roundCoordinates(
                             psFillArrowArray->poFeatureDefn->GetGeomFieldDefn(0)
                                 ->GetCoordinatePrecision());
-                        nWKBSize = poGeomPtr->WkbSize();
+                        nWKBSize = poGeom->WkbSize();
                         abyWkb.resize(nWKBSize);
-                        if (poGeomPtr->exportToWkb(wkbNDR, abyWkb.data(),
-                                                   wkbVariantIso) !=
-                            OGRERR_NONE)
+                        if (poGeom->exportToWkb(wkbNDR, abyWkb.data(),
+                                                wkbVariantIso) != OGRERR_NONE)
                         {
                             nWKBSize = 0;
                         }
@@ -8003,7 +8091,6 @@ begin:
                         {
                             pabyWkb = abyWkb.data();
                         }
-                        delete poGeomPtr;
                     }
                 }
                 else
@@ -8023,19 +8110,19 @@ begin:
             {
                 // Try also spatialite geometry blobs, although that is
                 // not really expected...
-                OGRGeometry *poGeomPtr = nullptr;
-                if (OGRSQLiteImportSpatiaLiteGeometry(
-                        pabyBlob, nBlobSize, &poGeomPtr) != OGRERR_NONE)
+                auto poGeom =
+                    OGRSQLiteImportSpatiaLiteGeometry(pabyBlob, nBlobSize);
+                if (!poGeom)
                 {
                     CPLError(CE_Failure, CPLE_AppDefined,
                              "Unable to read geometry");
                 }
                 else
                 {
-                    nWKBSize = poGeomPtr->WkbSize();
+                    nWKBSize = poGeom->WkbSize();
                     abyWkb.resize(nWKBSize);
-                    if (poGeomPtr->exportToWkb(wkbNDR, abyWkb.data(),
-                                               wkbVariantIso) != OGRERR_NONE)
+                    if (poGeom->exportToWkb(wkbNDR, abyWkb.data(),
+                                            wkbVariantIso) != OGRERR_NONE)
                     {
                         nWKBSize = 0;
                     }
@@ -8044,7 +8131,6 @@ begin:
                         pabyWkb = abyWkb.data();
                     }
                 }
-                delete poGeomPtr;
             }
 
             if (nWKBSize != 0)
@@ -8113,6 +8199,11 @@ begin:
 
         if (nWKBSize == 0)
         {
+            // Features with a null geometry never match a spatial filter.
+            if (psFillArrowArray->poLayerForFilterGeom)
+            {
+                return;
+            }
             if (!psHelper->SetNull(iArrowField, iFeat))
             {
                 goto error;
@@ -8318,7 +8409,13 @@ begin:
                 break;
             }
 
-            default:
+            case OFTIntegerList:
+            case OFTRealList:
+            case OFTStringList:
+            case OFTWideString:
+            case OFTWideStringList:
+            case OFTTime:
+            case OFTInteger64List:
                 break;
         }
 
@@ -8851,8 +8948,7 @@ int OGRGeoPackageTableLayer::GetNextArrowArray(struct ArrowArrayStream *stream,
             auto poOtherLayer = dynamic_cast<OGRGeoPackageTableLayer *>(
                 task->m_poDS->GetLayerByName(GetName()));
             if (poOtherLayer == nullptr ||
-                poOtherLayer->GetLayerDefn()->GetFieldCount() !=
-                    m_poFeatureDefn->GetFieldCount())
+                !poOtherLayer->GetLayerDefn()->IsSame(m_poFeatureDefn))
             {
                 break;
             }
@@ -9123,16 +9219,13 @@ static void OGR_GPKG_GeometryExtent3DAggregate_Step(sqlite3_context *pContext,
         {
             // Try also spatialite geometry blobs
             const int nBLOBLen = sqlite3_value_bytes(argv[0]);
-            OGRGeometry *poGeom = nullptr;
-            if (OGRSQLiteImportSpatiaLiteGeometry(pabyBLOB, nBLOBLen,
-                                                  &poGeom) == OGRERR_NONE &&
-                poGeom && !poGeom->IsEmpty())
+            auto poGeom = OGRSQLiteImportSpatiaLiteGeometry(pabyBLOB, nBLOBLen);
+            if (poGeom && !poGeom->IsEmpty())
             {
                 OGREnvelope3D extent3D;
                 poGeom->getEnvelope(&extent3D);
                 poContext->m_oExtent3D.Merge(extent3D);
             }
-            delete poGeom;
         }
     }
 }
@@ -9273,7 +9366,7 @@ OGRErr OGRGeoPackageTableLayer::Truncate()
             "AND tbl_name = '%q' "
             "AND name NOT IN ('trigger_insert_feature_count_%q',"
             "'trigger_delete_feature_count_%q') "
-            "AND name NOT LIKE 'rtree_%q_%%'",
+            "AND name NOT LIKE 'rtree\\_%q\\_%%' ESCAPE '\\'",
             m_pszTableName, m_pszTableName, m_pszTableName, m_pszTableName);
         OGRErr eErr = OGRERR_NONE;
         if (SQLGetInteger(m_poDS->GetDB(), pszSQL, &eErr) == 0 &&
@@ -9315,7 +9408,7 @@ OGRErr OGRGeoPackageTableLayer::Truncate()
 
         m_osRTreeName = "rtree_";
         m_osRTreeName += pszT;
-        m_osRTreeName += "_";
+        m_osRTreeName += '_';
         m_osRTreeName += pszC;
 
         {

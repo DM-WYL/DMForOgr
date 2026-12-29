@@ -466,8 +466,7 @@ bool ZarrV2Group::InitFromZGroup(const CPLJSONObject &obj)
         const auto IsValidName = [](const std::string &s)
         {
             return !s.empty() && s != "." && s != ".." &&
-                   s.find("/") == std::string::npos &&
-                   s.find("\\") == std::string::npos;
+                   !cpl::contains(s, "/") && !cpl::contains(s, "\\");
         };
 
         // Create dimensions first, as they will be potentially patched
@@ -632,7 +631,8 @@ ZarrV2Group::CreateGroup(const std::string &osName,
     if (cpl::contains(m_oSetGroupNames, osName))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
-                 "A group with same name already exists");
+                 "A group with same name (%s) already exists in group %s",
+                 osName.c_str(), GetFullName().c_str());
         return nullptr;
     }
 
@@ -899,7 +899,8 @@ std::shared_ptr<GDALMDArray> ZarrV2Group::CreateMDArray(
     if (cpl::contains(m_oSetArrayNames, osName))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
-                 "An array with same name already exists");
+                 "An array with same name (%s) already exists in group %s",
+                 osName.c_str(), GetFullName().c_str());
         return nullptr;
     }
 

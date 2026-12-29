@@ -227,6 +227,7 @@ ZarrArray::ZarrArray(
       m_bUseOptimizedCodePaths(CPLTestBool(
           CPLGetConfigOption("GDAL_ZARR_USE_OPTIMIZED_CODE_PATHS", "YES")))
 {
+    m_oCRSAttribute.Deinit();
 }
 
 /************************************************************************/
@@ -259,6 +260,9 @@ CPLJSONObject ZarrArray::SerializeSpecialAttributes()
         EQUAL(m_aosCreationOptions.FetchNameValueDef(
                   "GEOREFERENCING_CONVENTION", "GDAL"),
               "SPATIAL_PROJ");
+
+    if (m_oCRSAttribute.IsValid() && bUseSpatialProjConventions)
+        oAttrs.Add(CRS_ATTRIBUTE_NAME, m_oCRSAttribute);
 
     const auto ExportToWkt2AndPROJJSON = [this](CPLJSONObject &oContainer,
                                                 const char *pszWKT2AttrName,
@@ -296,21 +300,21 @@ CPLJSONObject ZarrArray::SerializeSpecialAttributes()
             CPLJSONObject oConventionProj;
             oConventionProj.Set(
                 "schema_url",
-                "https://raw.githubusercontent.com/zarr-experimental/geo-proj/"
-                "refs/tags/v1/schema.json");
-            oConventionProj.Set("spec_url",
-                                "https://github.com/zarr-experimental/geo-proj/"
-                                "blob/v1/README.md");
+                "https://raw.githubusercontent.com/zarr-conventions/proj/refs/"
+                "tags/v0.1/schema.json");
+            oConventionProj.Set(
+                "spec_url",
+                "https://github.com/zarr-conventions/proj/blob/v0.1/README.md");
             oConventionProj.Set("uuid", "f17cb550-5864-4468-aeb7-f3180cfb622f");
-            oConventionProj.Set("name", "proj:");  // ending colon intended
+            oConventionProj.Set("name", "proj");
             oConventionProj.Set(
                 "description",
                 "Coordinate reference system information for geospatial data");
 
             oZarrConventionsArray.Add(oConventionProj);
 
-            const char *pszAuthorityName = m_poSRS->GetAuthorityName(nullptr);
-            const char *pszAuthorityCode = m_poSRS->GetAuthorityCode(nullptr);
+            const char *pszAuthorityName = m_poSRS->GetAuthorityName();
+            const char *pszAuthorityCode = m_poSRS->GetAuthorityCode();
             if (pszAuthorityName && pszAuthorityCode)
             {
                 oAttrs.Set("proj:code", CPLSPrintf("%s:%s", pszAuthorityName,
@@ -461,14 +465,13 @@ CPLJSONObject ZarrArray::SerializeSpecialAttributes()
                 oConventionSpatial.Set(
                     "schema_url",
                     "https://raw.githubusercontent.com/zarr-conventions/"
-                    "spatial/refs/tags/v1/schema.json");
+                    "spatial/refs/tags/v0.1/schema.json");
                 oConventionSpatial.Set("spec_url",
                                        "https://github.com/zarr-conventions/"
-                                       "spatial/blob/v1/README.md");
+                                       "spatial/blob/v0.1/README.md");
                 oConventionSpatial.Set("uuid",
                                        "689b58e2-cf7b-45e0-9fff-9cfc0883d6b4");
-                oConventionSpatial.Set("name",
-                                       "spatial:");  // ending colon intended
+                oConventionSpatial.Set("name", "spatial");
                 oConventionSpatial.Set("description",
                                        "Spatial coordinate information");
 
@@ -488,8 +491,8 @@ CPLJSONObject ZarrArray::SerializeSpecialAttributes()
         CPLJSONObject oCRS;
         ExportToWkt2AndPROJJSON(oCRS, "wkt", "projjson");
 
-        const char *pszAuthorityCode = m_poSRS->GetAuthorityCode(nullptr);
-        const char *pszAuthorityName = m_poSRS->GetAuthorityName(nullptr);
+        const char *pszAuthorityCode = m_poSRS->GetAuthorityCode();
+        const char *pszAuthorityName = m_poSRS->GetAuthorityName();
         if (pszAuthorityCode && pszAuthorityName &&
             EQUAL(pszAuthorityName, "EPSG"))
         {
@@ -604,13 +607,13 @@ void ZarrArray::DeallocateDecodedBlockData()
     if (!m_abyDecodedBlockData.empty())
     {
         const size_t nDTSize = m_oType.GetSize();
-        GByte *pDst = &m_abyDecodedBlockData[0];
         const size_t nValues = m_abyDecodedBlockData.size() / nDTSize;
         for (const auto &elt : m_aoDtypeElts)
         {
             if (elt.nativeType == DtypeElt::NativeType::STRING_ASCII ||
                 elt.nativeType == DtypeElt::NativeType::STRING_UNICODE)
             {
+                GByte *pDst = &m_abyDecodedBlockData[0];
                 for (size_t i = 0; i < nValues; i++, pDst += nDTSize)
                 {
                     char *ptr;
@@ -2530,6 +2533,7 @@ bool ZarrArray::SetSpatialRef(const OGRSpatialReference *poSRS)
     {
         return GDALPamMDArray::SetSpatialRef(poSRS);
     }
+    m_oCRSAttribute.Deinit();
     m_poSRS.reset();
     if (poSRS)
         m_poSRS.reset(poSRS->Clone());
@@ -3007,9 +3011,9 @@ static void ParseProjCRS(const ZarrAttributeGroup *poAttrGroup,
 /************************************************************************/
 
 static void ParseSpatialConventions(
-    const std::shared_ptr<ZarrSharedResource> &poSharedResource,
-    const ZarrAttributeGroup *poAttrGroup, CPLJSONObject &oAttributes,
-    std::shared_ptr<OGRSpatialReference> &poSRS, bool &bAxisAssigned,
+    ZarrArray *poArray, const ZarrAttributeGroup *poAttrGroup,
+    CPLJSONObject &oAttributes, std::shared_ptr<OGRSpatialReference> &poSRS,
+    bool &bAxisAssigned,
     const std::vector<std::shared_ptr<GDALDimension>> &apoDims)
 {
     // From https://github.com/zarr-conventions/spatial
@@ -3041,14 +3045,14 @@ static void ParseSpatialConventions(
     if (iDimNameX == 0)
     {
         CPLError(CE_Warning, CPLE_AppDefined,
-                 "spatial:dimensions[%d] = %s is a unknown "
+                 "spatial:dimensions[%d] = %s is an unknown "
                  "Zarr dimension",
                  static_cast<int>(aosSpatialDimensions.size() - 1), pszNameX);
     }
     if (iDimNameY == 0)
     {
         CPLError(CE_Warning, CPLE_AppDefined,
-                 "spatial_dimensions[%d] = %s is a unknown "
+                 "spatial_dimensions[%d] = %s is an unknown "
                  "Zarr dimension",
                  static_cast<int>(aosSpatialDimensions.size() - 2), pszNameY);
     }
@@ -3136,21 +3140,16 @@ static void ParseSpatialConventions(
                         adfSpatialTransform[2] + adfSpatialTransform[0] / 2,
                         adfSpatialTransform[0], 0);
                     poDimX->SetIndexingVariable(poIndexingVarX);
-
-                    // Make the shared resource hold a strong
-                    // reference on the indexing variable,
-                    // so that it remains available to anyone
-                    // querying the dimension for it.
-                    poSharedResource->RegisterIndexingVariable(
-                        poDimX->GetFullName(), poIndexingVarX);
+                    poArray->RegisterIndexingVariable(poDimX->GetFullName(),
+                                                      poIndexingVarX);
 
                     auto poIndexingVarY = GDALMDArrayRegularlySpaced::Create(
                         std::string(), poDimY->GetName(), poDimY,
                         adfSpatialTransform[5] + adfSpatialTransform[4] / 2,
                         adfSpatialTransform[4], 0);
                     poDimY->SetIndexingVariable(poIndexingVarY);
-                    poSharedResource->RegisterIndexingVariable(
-                        poDimY->GetFullName(), poIndexingVarY);
+                    poArray->RegisterIndexingVariable(poDimY->GetFullName(),
+                                                      poIndexingVarY);
                 }
             }
         }
@@ -3404,6 +3403,7 @@ void ZarrArray::SetAttributes(const std::shared_ptr<ZarrGroupBase> &poGroup,
                             SET_FROM_USER_INPUT_LIMITATIONS_get()) ==
                     OGRERR_NONE)
                 {
+                    m_oCRSAttribute = crs;
                     oAttributes.Delete(CRS_ATTRIBUTE_NAME);
                     break;
                 }
@@ -3472,7 +3472,7 @@ void ZarrArray::SetAttributes(const std::shared_ptr<ZarrGroupBase> &poGroup,
     {
         apoAttrGroup.push_back(&(poGroup->GetAttributeGroup()));
         // Only use root group to detect conventions
-        if (poRootGroup)
+        if (poRootGroup && poRootGroup != poGroup)
             apoAttrGroup.push_back(&(poRootGroup->GetAttributeGroup()));
     }
 
@@ -3535,8 +3535,13 @@ void ZarrArray::SetAttributes(const std::shared_ptr<ZarrGroupBase> &poGroup,
     // for EOPF Sentinel Zarr Samples Service datasets
     if (!bFoundSpatialUUID && !bFoundProjUUID)
         apoAttrGroup.resize(1);
-    else if (apoAttrGroup.size() == 3)
-        apoAttrGroup.resize(2);
+    else
+    {
+        m_aosCreationOptions.SetNameValue("GEOREFERENCING_CONVENTION",
+                                          "SPATIAL_PROJ");
+        if (apoAttrGroup.size() == 3)
+            apoAttrGroup.resize(2);
+    }
 
     bool bAxisAssigned = false;
     for (const ZarrAttributeGroup *poAttrGroup : apoAttrGroup)
@@ -3549,9 +3554,9 @@ void ZarrArray::SetAttributes(const std::shared_ptr<ZarrGroupBase> &poGroup,
         if (GetDimensionCount() >= 2 && bFoundSpatialUUID)
         {
             const bool bAxisAssignedBefore = bAxisAssigned;
-            ParseSpatialConventions(m_poSharedResource, poAttrGroup,
-                                    oAttributes, poSRS, bAxisAssigned,
-                                    m_aoDims);
+
+            ParseSpatialConventions(this, poAttrGroup, oAttributes, poSRS,
+                                    bAxisAssigned, m_aoDims);
             if (bAxisAssigned && !bAxisAssignedBefore)
                 SetSRS(poSRS);
 
@@ -3770,7 +3775,7 @@ bool ZarrArray::GetRawBlockInfo(const uint64_t *panBlockCoordinates,
     const auto nFileSize = VSIFTellL(fp);
     VSIFCloseL(fp);
 
-    // For Kerchunk files, get information on the actual location
+    // For Icechunk/Kerchunk files, get information on the actual location
     const CPLStringList aosMetadata(
         VSIGetFileMetadata(osFilename.c_str(), "CHUNK_INFO", nullptr));
     if (!aosMetadata.empty())

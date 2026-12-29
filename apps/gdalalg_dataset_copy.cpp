@@ -30,6 +30,8 @@ GDALDatasetCopyRenameCommonAlgorithm::GDALDatasetCopyRenameCommonAlgorithm(
     const std::string &helpURL)
     : GDALAlgorithm(name, description, helpURL)
 {
+    AddProgressArg(/* hidden = */ true);
+
     {
         auto &arg = AddArg("source", 0, _("Source dataset name"), &m_source)
                         .SetPositional()
@@ -85,7 +87,7 @@ bool GDALDatasetCopyRenameCommonAlgorithm::RunImpl(GDALProgressFunc, void *)
         }
         else if (EQUAL(pszType, "File"))
         {
-            VSIUnlink(m_destination.c_str());
+            VSIUnlinkOrEmit(m_destination.c_str(), CE_Warning);
         }
         else if (EQUAL(pszType, "Directory"))
         {

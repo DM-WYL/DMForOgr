@@ -29,6 +29,22 @@ def test_gdalalg_raster_stack_at_filename_error(stack):
         stack.Run()
 
 
+def test_gdalalg_raster_stack_literal_bracket_filename(tmp_vsimem, stack):
+
+    fname1 = tmp_vsimem / "inputs" / "west[1].tif"
+    fname2 = tmp_vsimem / "inputs" / "east.tif"
+
+    for filename in [fname1, fname2]:
+        gdal.GetDriverByName("GTiff").Create(filename, 2, 2, 1)
+
+    stack["input"] = [fname1, fname2]
+    stack["output-format"] = "stream"
+    assert stack.Run()
+
+    ds = stack["output"].GetDataset()
+    assert ds.RasterCount == 2
+
+
 def test_gdalalg_raster_stack_resolution_common(stack):
 
     # resolution = 3
@@ -95,3 +111,12 @@ def test_gdalalg_raster_stack_pipeline():
         out_ds = alg.Output()
         assert out_ds.GetRasterBand(1).Checksum() == 3
         assert out_ds.GetRasterBand(2).Checksum() == 6
+
+
+def test_gdalalg_raster_stack_pipeline_inner_pipeline():
+
+    with gdal.alg.raster.pipeline(
+        pipeline="stack [ read ../gcore/data/byte.tif ! edit ] ! edit"
+    ) as alg:
+        ds = alg.Output()
+        assert ds.GetRasterBand(1).Checksum() == 4672

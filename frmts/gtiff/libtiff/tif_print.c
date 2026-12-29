@@ -27,6 +27,11 @@
  *
  * Directory Printing Support
  */
+/**
+ * @file tif_print.c
+ * @brief Format directory values and private escaped text for stdio output.
+ */
+
 #include "tiffiop.h"
 #include <stdio.h>
 
@@ -34,6 +39,14 @@
 
 static void _TIFFprintAsciiBounded(FILE *fd, const char *cp, size_t max_chars);
 
+/**
+ * @brief Map common photometric identifiers to display names.
+ * @ingroup libtiff_private_directory_printing
+ *
+ * Static borrowed strings indexed by photometric codes zero through ten,
+ * including a numeric reserved-code placeholder. Higher LogL/LogLuv values
+ * are handled explicitly by TIFFPrintDirectory().
+ */
 static const char *const photoNames[] = {
     "min-is-white",                      /* PHOTOMETRIC_MINISWHITE */
     "min-is-black",                      /* PHOTOMETRIC_MINISBLACK */
@@ -47,8 +60,21 @@ static const char *const photoNames[] = {
     "ICC L*a*b*", /* PHOTOMETRIC_ICCLAB */
     "ITU L*a*b*"  /* PHOTOMETRIC_ITULAB */
 };
+/**
+ * @brief Count the entries in photoNames, including the reserved placeholder.
+ * @ingroup libtiff_private_directory_printing
+ *
+ * Photometric values at or above this count are printed numerically.
+ */
 #define NPHOTONAMES (sizeof(photoNames) / sizeof(photoNames[0]))
 
+/**
+ * @brief Map orientation identifiers to display descriptions.
+ * @ingroup libtiff_private_directory_printing
+ *
+ * Static borrowed strings including a numeric zero placeholder; valid TIFF
+ * orientation values occupy indices one through eight.
+ */
 static const char *const orientNames[] = {
     "0 (0x0)",
     "row 0 top, col 0 lhs",    /* ORIENTATION_TOPLEFT */
@@ -60,18 +86,77 @@ static const char *const orientNames[] = {
     "row 0 rhs, col 0 bottom", /* ORIENTATION_RIGHTBOT */
     "row 0 lhs, col 0 bottom", /* ORIENTATION_LEFTBOT */
 };
+/**
+ * @brief Count orientation display entries, including the zero placeholder.
+ * @ingroup libtiff_private_directory_printing
+ *
+ * Orientation values at or above this count are printed numerically.
+ */
 #define NORIENTNAMES (sizeof(orientNames) / sizeof(orientNames[0]))
 
-static const struct tagname
+/**
+ * @struct tagname
+ * @brief Associate an anonymous on-disk tag with a friendly print label.
+ * @ingroup libtiff_private_directory_printing
+ *
+ * Source-local records own no storage; name points to a static literal. The
+ * overrides do not register descriptors or change tag-getter contracts.
+ */
+struct tagname
 {
+    /** @brief On-disk tag identifier to relabel. */
     uint16_t tag;
+    /** @brief Borrowed static null-terminated display name. */
     const char *name;
-} tagnames[] = {
+};
+
+/**
+ * @brief Supply display labels for anonymous GDAL metadata and nodata tags.
+ * @ingroup libtiff_private_directory_printing
+ *
+ * Only generic printing consults these static overrides, and only for
+ * anonymous descriptors; no registration or ownership change occurs.
+ */
+static const struct tagname tagnames[] = {
     {TIFFTAG_GDAL_METADATA, "GDAL Metadata"},
     {TIFFTAG_GDAL_NODATA, "GDAL NoDataValue"},
 };
+
+/**
+ * @brief Count the anonymous-tag friendly-name overrides.
+ * @ingroup libtiff_private_directory_printing
+ *
+ * Number of entries in tagnames[] searched by the generic field printer.
+ */
 #define NTAGS (sizeof(tagnames) / sizeof(tagnames[0]))
 
+/**
+ * @brief Print a custom field using its generic numeric or string
+ * representation.
+ * @ingroup libtiff_private_directory_printing
+ *
+ * Prints a label, comma-separated values, and a newline; zero count prints
+ * only the label/newline. Anonymous GDAL tags use the local friendly-name
+ * overrides. Integers/IFDs follow field_type widths (IFDs hexadecimal);
+ * rationals use float or double storage according to TIFFFieldSetGetSize().
+ * ASCII with nonzero count uses unbounded `%s`, ignoring the count as a byte
+ * limit and adding no escapes. Requires matching readable storage and a
+ * terminating ASCII string. Other unsupported types print a placeholder.
+ * Does not allocate, mutate input, retain values, or invoke callbacks.
+ * Stream failures are ignored, with no status/diagnostic or flush. Private
+ * schema representations that disagree with the selected file-type width
+ * are not normalised here.
+ *
+ * @param[in,out] fd Non-NULL writable caller-owned stdio stream; not closed
+ * or flushed by this helper.
+ * @param[in] fip Non-NULL borrowed live field descriptor with
+ * representation matching raw_data.
+ * @param[in] value_count Number of readable internal elements; zero permits
+ * raw_data NULL.
+ * @param[in] raw_data Borrowed matching element array; ASCII must terminate
+ * if count is nonzero. Numeric representation must match the selected
+ * formatting path.
+ */
 static void _TIFFPrintField(FILE *fd, const TIFFField *fip,
                             uint32_t value_count, void *raw_data)
 {
@@ -96,40 +181,79 @@ static void _TIFFPrintField(FILE *fd, const TIFFField *fip,
     for (j = 0; j < value_count; j++)
     {
         if (fip->field_type == TIFF_BYTE)
+        {
             fprintf(fd, "%" PRIu8, ((uint8_t *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_UNDEFINED)
+        {
             fprintf(fd, "0x%" PRIx8, ((uint8_t *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_SBYTE)
+        {
             fprintf(fd, "%" PRId8, ((int8_t *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_SHORT)
+        {
             fprintf(fd, "%" PRIu16, ((uint16_t *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_SSHORT)
+        {
             fprintf(fd, "%" PRId16, ((int16_t *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_LONG)
+        {
             fprintf(fd, "%" PRIu32, ((uint32_t *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_SLONG)
+        {
             fprintf(fd, "%" PRId32, ((int32_t *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_IFD)
-            fprintf(fd, "0x%" PRIx32, ((uint32_t *)raw_data)[j]);
+        {
+            /* TIFF_IFD fields with IFD8 set/get type (as merged and
+             * anonymous fields have) are stored as 64-bit values. */
+            if (TIFFFieldSetGetSize(fip) == 8)
+            {
+                fprintf(fd, "0x%" PRIx64, ((uint64_t *)raw_data)[j]);
+            }
+            else
+            {
+                fprintf(fd, "0x%" PRIx32, ((uint32_t *)raw_data)[j]);
+            }
+        }
         else if (fip->field_type == TIFF_RATIONAL ||
                  fip->field_type == TIFF_SRATIONAL)
         {
             int tv_size = TIFFFieldSetGetSize(fip);
             if (tv_size == 8)
+            {
                 fprintf(fd, "%lf", ((double *)raw_data)[j]);
+            }
             else
-                fprintf(fd, "%f", ((float *)raw_data)[j]);
+            {
+                fprintf(fd, "%f", (double)((float *)raw_data)[j]);
+            }
         }
         else if (fip->field_type == TIFF_FLOAT)
-            fprintf(fd, "%f", ((float *)raw_data)[j]);
+        {
+            fprintf(fd, "%f", (double)((float *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_LONG8)
+        {
             fprintf(fd, "%" PRIu64, ((uint64_t *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_SLONG8)
+        {
             fprintf(fd, "%" PRId64, ((int64_t *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_IFD8)
+        {
             fprintf(fd, "0x%" PRIx64, ((uint64_t *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_DOUBLE)
+        {
             fprintf(fd, "%lf", ((double *)raw_data)[j]);
+        }
         else if (fip->field_type == TIFF_ASCII)
         {
             fprintf(fd, "%s", (char *)raw_data);
@@ -142,12 +266,46 @@ static void _TIFFPrintField(FILE *fd, const TIFFField *fip,
         }
 
         if (j < value_count - 1)
+        {
             fprintf(fd, ",");
+        }
     }
 
     fprintf(fd, "\n");
 }
 
+/**
+ * @brief Try specialised formatting for selected named custom tags.
+ * @ingroup libtiff_private_directory_printing
+ *
+ * Anonymous fields return zero without output. Handles DotRange,
+ * WhitePoint, XMP, IPTC, Photoshop, ICCProfile, StoNits, and a special
+ * InkSet shape. Shape/type checks differ by tag; WhitePoint explicitly
+ * assumes two float elements even if a private descriptor would use double
+ * rationals. InkSet requires count two and SHORT but reads only the first
+ * element; usual count-one InkSet falls back to generic printing. XMP
+ * writes exactly value_count raw bytes with fputc(), including embedded
+ * NULs; binary summaries label the supplied element count as bytes without
+ * converting it. Does not allocate, change values, retain pointers, or use
+ * tif. Output is locale/stdio formatting, not escaped serialisation; stdio
+ * errors do not affect the handled result.
+ *
+ * @param[in] tif Unused compatibility context; no handle access, may be
+ * NULL.
+ * @param[in] fip Non-NULL borrowed live field descriptor with
+ * representation matching raw_data.
+ * @param[in,out] fd Non-NULL writable caller-owned stdio stream; not closed
+ * or flushed by this helper.
+ * @param[in] tag Tag identifier to select specialised formatting; normally
+ * matches fip.
+ * @param[in] value_count Readable element count; specialised predicates
+ * determine required shape.
+ * @param[in] raw_data Borrowed matching data, including two floats for
+ * WhitePoint; must be readable on any selected output path.
+ * @return One if a specialised output path was selected, zero for
+ * anonymous/unhandled/shape-mismatched tags; one does not indicate
+ * successful stream output.
+ */
 static int _TIFFPrettyPrintField(TIFF *tif, const TIFFField *fip, FILE *fd,
                                  uint32_t tag, uint32_t value_count,
                                  void *raw_data)
@@ -193,8 +351,9 @@ static int _TIFFPrettyPrintField(TIFF *tif, const TIFFField *fip, FILE *fd,
         case TIFFTAG_WHITEPOINT:
             if (value_count == 2 && fip->field_type == TIFF_RATIONAL)
             {
-                fprintf(fd, "  White Point: %g-%g\n", ((float *)raw_data)[0],
-                        ((float *)raw_data)[1]);
+                fprintf(fd, "  White Point: %g-%g\n",
+                        (double)((float *)raw_data)[0],
+                        (double)((float *)raw_data)[1]);
                 return 1;
             }
             return 0;
@@ -205,7 +364,9 @@ static int _TIFFPrettyPrintField(TIFF *tif, const TIFFField *fip, FILE *fd,
 
             fprintf(fd, "  XMLPacket (XMP Metadata):\n");
             for (i = 0; i < value_count; i++)
+            {
                 fputc(((char *)raw_data)[i], fd);
+            }
             fprintf(fd, "\n");
             return 1;
         }
@@ -248,7 +409,6 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
 {
     TIFFDirectory *td = &tif->tif_dir;
     const char *sep;
-    long l, n;
 
     fprintf(fd, "TIFF Directory at offset 0x%" PRIx64 " (%" PRIu64 ")\n",
             tif->tif_diroff, tif->tif_diroff);
@@ -267,7 +427,9 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
             sep = "/";
         }
         if (td->td_subfiletype & FILETYPE_MASK)
+        {
             fprintf(fd, "%stransparency mask", sep);
+        }
         fprintf(fd, " (%" PRIu32 " = 0x%" PRIx32 ")\n", td->td_subfiletype,
                 td->td_subfiletype);
     }
@@ -276,7 +438,9 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
         fprintf(fd, "  Image Width: %" PRIu32 " Image Length: %" PRIu32,
                 td->td_imagewidth, td->td_imagelength);
         if (TIFFFieldSet(tif, FIELD_IMAGEDEPTH))
+        {
             fprintf(fd, " Image Depth: %" PRIu32, td->td_imagedepth);
+        }
         fprintf(fd, "\n");
     }
     if (TIFFFieldSet(tif, FIELD_TILEDIMENSIONS))
@@ -284,13 +448,15 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
         fprintf(fd, "  Tile Width: %" PRIu32 " Tile Length: %" PRIu32,
                 td->td_tilewidth, td->td_tilelength);
         if (TIFFFieldSet(tif, FIELD_TILEDEPTH))
+        {
             fprintf(fd, " Tile Depth: %" PRIu32, td->td_tiledepth);
+        }
         fprintf(fd, "\n");
     }
     if (TIFFFieldSet(tif, FIELD_RESOLUTION))
     {
-        fprintf(fd, "  Resolution: %g, %g", td->td_xresolution,
-                td->td_yresolution);
+        fprintf(fd, "  Resolution: %g, %g", (double)td->td_xresolution,
+                (double)td->td_yresolution);
         if (TIFFFieldSet(tif, FIELD_RESOLUTIONUNIT))
         {
             switch (td->td_resolutionunit)
@@ -313,9 +479,14 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
         fprintf(fd, "\n");
     }
     if (TIFFFieldSet(tif, FIELD_POSITION))
-        fprintf(fd, "  Position: %g, %g\n", td->td_xposition, td->td_yposition);
+    {
+        fprintf(fd, "  Position: %g, %g\n", (double)td->td_xposition,
+                (double)td->td_yposition);
+    }
     if (TIFFFieldSet(tif, FIELD_BITSPERSAMPLE))
+    {
         fprintf(fd, "  Bits/Sample: %" PRIu16 "\n", td->td_bitspersample);
+    }
     if (TIFFFieldSet(tif, FIELD_SAMPLEFORMAT))
     {
         fprintf(fd, "  Sample Format: ");
@@ -350,16 +521,22 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
         const TIFFCodec *c = TIFFFindCODEC(td->td_compression);
         fprintf(fd, "  Compression Scheme: ");
         if (c)
+        {
             fprintf(fd, "%s\n", c->name);
+        }
         else
+        {
             fprintf(fd, "%" PRIu16 " (0x%" PRIx16 ")\n", td->td_compression,
                     td->td_compression);
+        }
     }
     if (TIFFFieldSet(tif, FIELD_PHOTOMETRIC))
     {
         fprintf(fd, "  Photometric Interpretation: ");
         if (td->td_photometric < NPHOTONAMES)
+        {
             fprintf(fd, "%s\n", photoNames[td->td_photometric]);
+        }
         else
         {
             switch (td->td_photometric)
@@ -377,7 +554,8 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
             }
         }
     }
-    if (TIFFFieldSet(tif, FIELD_EXTRASAMPLES) && td->td_extrasamples)
+    if (TIFFFieldSet(tif, FIELD_EXTRASAMPLES) && td->td_extrasamples &&
+        td->td_sampleinfo)
     {
         uint16_t i;
         fprintf(fd, "  Extra Samples: %" PRIu16 "<", td->td_extrasamples);
@@ -415,7 +593,8 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
              i > 0 && cp < td->td_inknames + td->td_inknameslen;
              cp = strchr(cp, '\0') + 1, i--)
         {
-            size_t max_chars = td->td_inknameslen - (cp - td->td_inknames);
+            size_t max_chars =
+                (size_t)(td->td_inknameslen - (cp - td->td_inknames));
             fputs(sep, fd);
             _TIFFprintAsciiBounded(fd, cp, max_chars);
             sep = ", ";
@@ -486,31 +665,47 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
         }
     }
     if (TIFFFieldSet(tif, FIELD_HALFTONEHINTS))
+    {
         fprintf(fd, "  Halftone Hints: light %" PRIu16 " dark %" PRIu16 "\n",
                 td->td_halftonehints[0], td->td_halftonehints[1]);
+    }
     if (TIFFFieldSet(tif, FIELD_ORIENTATION))
     {
         fprintf(fd, "  Orientation: ");
         if (td->td_orientation < NORIENTNAMES)
+        {
             fprintf(fd, "%s\n", orientNames[td->td_orientation]);
+        }
         else
+        {
             fprintf(fd, "%" PRIu16 " (0x%" PRIx16 ")\n", td->td_orientation,
                     td->td_orientation);
+        }
     }
     if (TIFFFieldSet(tif, FIELD_SAMPLESPERPIXEL))
-        fprintf(fd, "  Samples/Pixel: %" PRIx16 "\n", td->td_samplesperpixel);
+    {
+        fprintf(fd, "  Samples/Pixel: %" PRIu16 "\n", td->td_samplesperpixel);
+    }
     if (TIFFFieldSet(tif, FIELD_ROWSPERSTRIP))
     {
         fprintf(fd, "  Rows/Strip: ");
         if (td->td_rowsperstrip == (uint32_t)-1)
+        {
             fprintf(fd, "(infinite)\n");
+        }
         else
+        {
             fprintf(fd, "%" PRIu32 "\n", td->td_rowsperstrip);
+        }
     }
     if (TIFFFieldSet(tif, FIELD_MINSAMPLEVALUE))
+    {
         fprintf(fd, "  Min Sample Value: %" PRIu16 "\n", td->td_minsamplevalue);
+    }
     if (TIFFFieldSet(tif, FIELD_MAXSAMPLEVALUE))
+    {
         fprintf(fd, "  Max Sample Value: %" PRIu16 "\n", td->td_maxsamplevalue);
+    }
     if (TIFFFieldSet(tif, FIELD_SMINSAMPLEVALUE))
     {
         int i;
@@ -518,7 +713,9 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
             (tif->tif_flags & TIFF_PERSAMPLE) ? td->td_samplesperpixel : 1;
         fprintf(fd, "  SMin Sample Value:");
         for (i = 0; i < count; ++i)
+        {
             fprintf(fd, " %g", td->td_sminsamplevalue[i]);
+        }
         fprintf(fd, "\n");
     }
     if (TIFFFieldSet(tif, FIELD_SMAXSAMPLEVALUE))
@@ -528,7 +725,9 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
             (tif->tif_flags & TIFF_PERSAMPLE) ? td->td_samplesperpixel : 1;
         fprintf(fd, "  SMax Sample Value:");
         for (i = 0; i < count; ++i)
+        {
             fprintf(fd, " %g", td->td_smaxsamplevalue[i]);
+        }
         fprintf(fd, "\n");
     }
     if (TIFFFieldSet(tif, FIELD_PLANARCONFIG))
@@ -549,60 +748,79 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
         }
     }
     if (TIFFFieldSet(tif, FIELD_PAGENUMBER))
+    {
         fprintf(fd, "  Page Number: %" PRIu16 "-%" PRIu16 "\n",
                 td->td_pagenumber[0], td->td_pagenumber[1]);
-    if (TIFFFieldSet(tif, FIELD_COLORMAP))
+    }
+    if (TIFFFieldSet(tif, FIELD_COLORMAP) && td->td_colormap[0] &&
+        td->td_colormap[1] && td->td_colormap[2])
     {
         fprintf(fd, "  Color Map: ");
         if (flags & TIFFPRINT_COLORMAP)
         {
             fprintf(fd, "\n");
-            n = 1L << td->td_bitspersample;
-            for (l = 0; l < n; l++)
-                fprintf(fd, "   %5ld: %5" PRIu16 " %5" PRIu16 " %5" PRIu16 "\n",
+            for (uint32_t l = 0; l < td->td_colormap_count; l++)
+            {
+                fprintf(fd,
+                        "   %5" PRIu32 ": %5" PRIu16 " %5" PRIu16 " %5" PRIu16
+                        "\n",
                         l, td->td_colormap[0][l], td->td_colormap[1][l],
                         td->td_colormap[2][l]);
+            }
         }
         else
+        {
             fprintf(fd, "(present)\n");
+        }
     }
     if (TIFFFieldSet(tif, FIELD_REFBLACKWHITE))
     {
         int i;
         fprintf(fd, "  Reference Black/White:\n");
         for (i = 0; i < 3; i++)
+        {
             fprintf(fd, "    %2d: %5g %5g\n", i,
-                    td->td_refblackwhite[2 * i + 0],
-                    td->td_refblackwhite[2 * i + 1]);
+                    (double)td->td_refblackwhite[2 * i + 0],
+                    (double)td->td_refblackwhite[2 * i + 1]);
+        }
     }
-    if (TIFFFieldSet(tif, FIELD_TRANSFERFUNCTION))
+    if (TIFFFieldSet(tif, FIELD_TRANSFERFUNCTION) &&
+        td->td_transferfunction[0] &&
+        ((td->td_samplesperpixel - td->td_extrasamples > 1 &&
+          td->td_transferfunction[1] && td->td_transferfunction[2]) ||
+         td->td_samplesperpixel - td->td_extrasamples <= 1))
     {
         fprintf(fd, "  Transfer Function: ");
         if (flags & TIFFPRINT_CURVES)
         {
             fprintf(fd, "\n");
-            n = 1L << td->td_bitspersample;
-            for (l = 0; l < n; l++)
+            for (uint32_t l = 0; l < td->td_transferfunction_count; l++)
             {
                 uint16_t i;
-                fprintf(fd, "    %2ld: %5" PRIu16, l,
+                fprintf(fd, "    %2" PRIu32 ": %5" PRIu16, l,
                         td->td_transferfunction[0][l]);
                 for (i = 1;
                      i < td->td_samplesperpixel - td->td_extrasamples && i < 3;
                      i++)
+                {
                     fprintf(fd, " %5" PRIu16, td->td_transferfunction[i][l]);
+                }
                 fputc('\n', fd);
             }
         }
         else
+        {
             fprintf(fd, "(present)\n");
+        }
     }
     if (TIFFFieldSet(tif, FIELD_SUBIFD) && (td->td_subifd))
     {
         uint16_t i;
         fprintf(fd, "  SubIFD Offsets:");
         for (i = 0; i < td->td_nsubifd; i++)
+        {
             fprintf(fd, " %5" PRIu64, td->td_subifd[i]);
+        }
         fputc('\n', fd);
     }
 
@@ -626,21 +844,27 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
 
             fip = TIFFFieldWithTag(tif, tag);
             if (fip == NULL)
+            {
                 continue;
+            }
 
             if (fip->field_passcount)
             {
                 if (fip->field_readcount == TIFF_VARIABLE2)
                 {
                     if (TIFFGetField(tif, tag, &value_count, &raw_data) != 1)
+                    {
                         continue;
+                    }
                 }
                 else if (fip->field_readcount == TIFF_VARIABLE)
                 {
                     uint16_t small_value_count;
                     if (TIFFGetField(tif, tag, &small_value_count, &raw_data) !=
                         1)
+                    {
                         continue;
+                    }
                     value_count = small_value_count;
                 }
                 else
@@ -654,12 +878,18 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
             {
                 if (fip->field_readcount == TIFF_VARIABLE ||
                     fip->field_readcount == TIFF_VARIABLE2)
+                {
                     value_count = 1;
+                }
                 else if (fip->field_readcount == TIFF_SPP)
+                {
                     value_count = td->td_samplesperpixel;
+                }
                 else
-                    value_count = fip->field_readcount;
-                if (fip->field_tag == TIFFTAG_DOTRANGE &&
+                {
+                    value_count = (uint32_t)fip->field_readcount;
+                }
+                if (tag == TIFFTAG_DOTRANGE &&
                     strcmp(fip->field_name, "DotRange") == 0)
                 {
                     /* TODO: This is an evil exception and should not have been
@@ -675,7 +905,9 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
                          fip->field_readcount == TIFF_SPP || value_count > 1)
                 {
                     if (TIFFGetField(tif, tag, &raw_data) != 1)
+                    {
                         continue;
+                    }
                 }
                 else
                 {
@@ -683,7 +915,12 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
                      * "set_get_field_type" to determine internal storage size.
                      */
                     int tv_size = TIFFFieldSetGetSize(fip);
-                    raw_data = _TIFFmallocExt(tif, tv_size * value_count);
+                    raw_data = _TIFFCheckMalloc(tif, value_count, tv_size,
+                                                "for tag data");
+                    if (raw_data == NULL)
+                    {
+                        continue;
+                    }
                     mem_alloc = 1;
                     if (TIFFGetField(tif, tag, raw_data) != 1)
                     {
@@ -702,15 +939,21 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
             if (raw_data != NULL &&
                 !_TIFFPrettyPrintField(tif, fip, fd, tag, value_count,
                                        raw_data))
+            {
                 _TIFFPrintField(fd, fip, value_count, raw_data);
+            }
 
             if (mem_alloc)
+            {
                 _TIFFfreeExt(tif, raw_data);
+            }
         }
     }
 
     if (tif->tif_tagmethods.printdir)
+    {
         (*tif->tif_tagmethods.printdir)(tif, fd, flags);
+    }
 
     if ((flags & TIFFPRINT_STRIPS) && TIFFFieldSet(tif, FIELD_STRIPOFFSETS))
     {
@@ -719,9 +962,11 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
         fprintf(fd, "  %" PRIu32 " %s:\n", td->td_nstrips,
                 isTiled(tif) ? "Tiles" : "Strips");
         for (s = 0; s < td->td_nstrips; s++)
+        {
             fprintf(fd, "    %3" PRIu32 ": [%8" PRIu64 ", %8" PRIu64 "]\n", s,
                     TIFFGetStrileOffset(tif, s),
                     TIFFGetStrileByteCount(tif, s));
+        }
     }
 }
 
@@ -730,6 +975,30 @@ void _TIFFprintAscii(FILE *fd, const char *cp)
     _TIFFprintAsciiBounded(fd, cp, strlen(cp));
 }
 
+/**
+ * @brief Print at most a byte bound using the private ASCII escape convention.
+ * @ingroup libtiff_private_directory_printing
+ *
+ * Writes at the stream's current position without flushing, closing,
+ * allocating, or taking ownership. Printable bytes depend on the current C
+ * locale; quotes and backslashes are written unchanged. Nonprintable tab,
+ * backspace, carriage return, newline, and vertical tab use named backslash
+ * escapes; other bytes use three octal digits. The implementation passes
+ * plain char to isprint(), so portable input is seven-bit ASCII; high-bit
+ * bytes on signed-char hosts are outside the classifier's valid domain
+ * except EOF. Does not check/report stdio failures and returns no status.
+ * Stops at the first NUL or max_chars, whichever comes first, without a
+ * strlen() pre-scan. The bound limits source bytes, not output bytes; one
+ * source byte can expand to four. No quotes/newline are added.
+ *
+ * @param[in,out] fd Non-NULL writable caller-owned stdio stream; not closed
+ * or flushed by this helper.
+ * @param[in] cp Borrowed readable source through the first NUL or max_chars
+ * bytes; may be NULL only when max_chars is zero. Seven-bit ASCII is
+ * portable.
+ * @param[in] max_chars Maximum number of source bytes examined; zero emits
+ * nothing.
+ */
 static void _TIFFprintAsciiBounded(FILE *fd, const char *cp, size_t max_chars)
 {
     for (; max_chars > 0 && *cp != '\0'; cp++, max_chars--)
@@ -742,12 +1011,20 @@ static void _TIFFprintAsciiBounded(FILE *fd, const char *cp, size_t max_chars)
             continue;
         }
         for (tp = "\tt\bb\rr\nn\vv"; *tp; tp++)
+        {
             if (*tp++ == *cp)
+            {
                 break;
+            }
+        }
         if (*tp)
+        {
             fprintf(fd, "\\%c", *tp);
+        }
         else
+        {
             fprintf(fd, "\\%03o", (unsigned int)(*cp & 0xff));
+        }
     }
 }
 

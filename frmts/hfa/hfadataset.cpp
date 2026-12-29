@@ -1905,15 +1905,15 @@ HFARasterBand::HFARasterBand(HFADataset *poDSIn, int nBandIn, int iOverview)
         {
             GDALMajorObject::SetMetadataItem("RESAMPLING",
                                              "AVERAGE_BIT2GRAYSCALE");
-            GDALMajorObject::SetMetadataItem("NBITS", "8");
+            GDALMajorObject::SetMetadataItem(GDALMD_NBITS, "8");
         }
         eHFADataType = eHFADataTypeO;
     }
 
     // Set some other information.
     if (nCompression != 0)
-        GDALMajorObject::SetMetadataItem("COMPRESSION", "RLE",
-                                         "IMAGE_STRUCTURE");
+        GDALMajorObject::SetMetadataItem(GDALMD_COMPRESSION, "RLE",
+                                         GDAL_MDD_IMAGE_STRUCTURE);
 
     switch (eHFADataType)
     {
@@ -1972,8 +1972,9 @@ HFARasterBand::HFARasterBand(HFADataset *poDSIn, int nBandIn, int iOverview)
     if (HFAGetDataTypeBits(eHFADataType) < 8)
     {
         GDALMajorObject::SetMetadataItem(
-            "NBITS", CPLString().Printf("%d", HFAGetDataTypeBits(eHFADataType)),
-            "IMAGE_STRUCTURE");
+            GDALMD_NBITS,
+            CPLString().Printf("%d", HFAGetDataTypeBits(eHFADataType)),
+            GDAL_MDD_IMAGE_STRUCTURE);
     }
 
     // Collect color table if present.
@@ -2105,7 +2106,7 @@ void HFARasterBand::ReadAuxMetadata()
                                 "%.14g", dfValue);
 
                     if (iValue > 0)
-                        osValueList += ",";
+                        osValueList += ',';
                     osValueList += szValueAsString;
                 }
                 if (eErr == CE_None)
@@ -2139,7 +2140,7 @@ void HFARasterBand::ReadAuxMetadata()
                              nValue);
 
                     if (iValue > 0)
-                        osValueList += ",";
+                        osValueList += ',';
                     osValueList += szValueAsString;
                 }
                 if (eErr == CE_None)
@@ -2825,6 +2826,7 @@ CPLErr HFARasterBand::CleanOverviews()
         poChild = poNext;
     }
 
+    CPLErr eErr = CE_None;
     // Clean up dependent file if we are the last band under the
     // assumption there will be nothing else referencing it after
     // this.
@@ -2838,10 +2840,11 @@ CPLErr HFARasterBand::CleanOverviews()
         hHFA->psDependent = nullptr;
 
         CPLDebug("HFA", "Unlink(%s)", osFilename.c_str());
-        VSIUnlink(osFilename);
+        if (VSIUnlinkOrEmit(osFilename, CE_Failure) != 0)
+            eErr = CE_Failure;
     }
 
-    return CE_None;
+    return eErr;
 }
 
 /************************************************************************/
@@ -2953,14 +2956,13 @@ CPLErr HFARasterBand::GetDefaultHistogram(double *pdfMin, double *pdfMax,
                                           void *pProgressData)
 
 {
-    if (GetMetadataItem("STATISTICS_HISTOBINVALUES") != nullptr &&
-        GetMetadataItem("STATISTICS_HISTOMIN") != nullptr &&
-        GetMetadataItem("STATISTICS_HISTOMAX") != nullptr)
+    const char *pszBinValues = GetMetadataItem("STATISTICS_HISTOBINVALUES");
+    const char *pszMin = GetMetadataItem("STATISTICS_HISTOMIN");
+    const char *pszMax = GetMetadataItem("STATISTICS_HISTOMAX");
+    if (pszBinValues && pszMin && pszMax)
     {
-        const char *pszBinValues = GetMetadataItem("STATISTICS_HISTOBINVALUES");
-
-        *pdfMin = CPLAtof(GetMetadataItem("STATISTICS_HISTOMIN"));
-        *pdfMax = CPLAtof(GetMetadataItem("STATISTICS_HISTOMAX"));
+        *pdfMin = CPLAtof(pszMin);
+        *pdfMax = CPLAtof(pszMax);
 
         *pnBuckets = 0;
         for (int i = 0; pszBinValues[i] != '\0'; i++)
@@ -3224,8 +3226,8 @@ CPLErr HFARasterBand::WriteNamedRAT(const char * /*pszName*/,
                 poColumn->SetStringField("dataType", "string");
                 poColumn->SetIntField("maxNumChars", nMaxNumChars);
 
-                char *pachColData = static_cast<char *>(
-                    VSI_MALLOC_VERBOSE(nRowCount * nMaxNumChars));
+                char *pachColData = static_cast<char *>(VSI_MALLOC_VERBOSE(
+                    static_cast<size_t>(nRowCount) * nMaxNumChars));
                 if (!pachColData)
                     return CE_Failure;
                 for (int i = 0; i < nRowCount; i++)
@@ -4474,7 +4476,7 @@ CPLErr HFADataset::ReadProjection()
     // If we got a valid projection and managed to identify a EPSG code,
     // then do not use the ESRI PE String.
     const bool bTryReadingPEString =
-        poSRS == nullptr || poSRS->GetAuthorityCode(nullptr) == nullptr;
+        poSRS == nullptr || poSRS->GetAuthorityCode() == nullptr;
 
     // Special logic for PE string in ProjectionX node.
     char *pszPE_COORDSYS = nullptr;
@@ -4589,6 +4591,11 @@ int HFADataset::Identify(GDALOpenInfo *poOpenInfo)
 /************************************************************************/
 
 GDALDataset *HFADataset::Open(GDALOpenInfo *poOpenInfo)
+{
+    return OpenHFA(poOpenInfo);
+}
+
+HFADataset *HFADataset::OpenHFA(GDALOpenInfo *poOpenInfo)
 
 {
     // Verify that this is a HFA file.
@@ -5021,9 +5028,8 @@ GDALDataset *HFADataset::Create(const char *pszFilenameIn, int nXSize,
                                 CSLConstList papszParamList)
 
 {
-    const int nBits = CSLFetchNameValue(papszParamList, "NBITS") != nullptr
-                          ? atoi(CSLFetchNameValue(papszParamList, "NBITS"))
-                          : 0;
+    const int nBits =
+        atoi(CSLFetchNameValueDef(papszParamList, GDALMD_NBITS, "0"));
 
     const char *pszPixelType = CSLFetchNameValue(papszParamList, "PIXELTYPE");
     if (pszPixelType == nullptr)
@@ -5114,7 +5120,8 @@ GDALDataset *HFADataset::Create(const char *pszFilenameIn, int nXSize,
     }
 
     // Open the dataset normally.
-    HFADataset *poDS = (HFADataset *)GDALOpen(pszFilenameIn, GA_Update);
+    GDALOpenInfo oOpenInfo(pszFilenameIn, GA_Update);
+    HFADataset *poDS = OpenHFA(&oOpenInfo);
 
     // Special creation option to disable checking for UTM
     // parameters when writing the projection.  This is a special
@@ -5260,7 +5267,7 @@ GDALDataset *HFADataset::CreateCopy(const char *pszFilename,
         auto poSrcBand = poSrcDS->GetRasterBand(1);
         poSrcBand->EnablePixelTypeSignedByteWarning(false);
         const char *pszPixelType =
-            poSrcBand->GetMetadataItem("PIXELTYPE", "IMAGE_STRUCTURE");
+            poSrcBand->GetMetadataItem("PIXELTYPE", GDAL_MDD_IMAGE_STRUCTURE);
         poSrcBand->EnablePixelTypeSignedByteWarning(true);
         if (pszPixelType)
         {
@@ -5356,7 +5363,7 @@ GDALDataset *HFADataset::CreateCopy(const char *pszFilename,
                                          &dfStdDev) == CE_None ||
                 poSrcBand->ComputeStatistics(TRUE, &dfMin, &dfMax, &dfMean,
                                              &dfStdDev, pfnProgress,
-                                             pProgressData) == CE_None)
+                                             pProgressData, nullptr) == CE_None)
             {
                 CPLString osValue;
 
@@ -5394,21 +5401,16 @@ GDALDataset *HFADataset::CreateCopy(const char *pszFilename,
                     CSLSetNameValue(papszStatsMD, "STATISTICS_HISTONUMBINS",
                                     osValue.Printf("%d", nBuckets));
 
-                int nBinValuesLen = 0;
-                char *pszBinValues =
-                    static_cast<char *>(CPLCalloc(20, nBuckets + 1));
+                std::string osBinValues;
                 for (int iBin = 0; iBin < nBuckets; iBin++)
                 {
-
-                    strcat(pszBinValues + nBinValuesLen,
-                           osValue.Printf(CPL_FRMT_GUIB, panHistogram[iBin]));
-                    strcat(pszBinValues + nBinValuesLen, "|");
-                    nBinValuesLen +=
-                        static_cast<int>(strlen(pszBinValues + nBinValuesLen));
+                    osBinValues +=
+                        osValue.Printf(CPL_FRMT_GUIB, panHistogram[iBin]);
+                    osBinValues += '|';
                 }
-                papszStatsMD = CSLSetNameValue(
-                    papszStatsMD, "STATISTICS_HISTOBINVALUES", pszBinValues);
-                CPLFree(pszBinValues);
+                papszStatsMD =
+                    CSLSetNameValue(papszStatsMD, "STATISTICS_HISTOBINVALUES",
+                                    osBinValues.c_str());
             }
 
             CPLFree(panHistogram);

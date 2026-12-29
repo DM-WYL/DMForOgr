@@ -106,7 +106,7 @@ bool OGRGPSBabelWriteDataSource::Convert()
             }
         }
 
-        VSIUnlink(osTmpFileName.c_str());
+        VSIUnlinkOrEmit(osTmpFileName.c_str(), CE_Warning);
         osTmpFileName = "";
     }
 
@@ -202,7 +202,7 @@ OGRLayer *OGRGPSBabelWriteDataSource::ICreateLayer(
 /*                           TestCapability()                           */
 /************************************************************************/
 
-int OGRGPSBabelWriteDataSource::TestCapability(const char *pszCap) const
+bool OGRGPSBabelWriteDataSource::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, ODsCCreateLayer))

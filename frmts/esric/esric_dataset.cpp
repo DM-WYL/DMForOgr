@@ -31,9 +31,6 @@ CPL_C_END
 namespace ESRIC
 {
 
-#define ENDS_WITH_CI(a, b)                                                     \
-    (strlen(a) >= strlen(b) && EQUAL(a + strlen(a) - strlen(b), b))
-
 // ESRI tpkx files use root.json
 static int IdentifyJSON(GDALOpenInfo *poOpenInfo)
 {
@@ -43,7 +40,7 @@ static int IdentifyJSON(GDALOpenInfo *poOpenInfo)
     // Recognize .tpkx file directly passed
     if (!STARTS_WITH(poOpenInfo->pszFilename, "/vsizip/") &&
 #if !defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-        ENDS_WITH_CI(poOpenInfo->pszFilename, ".tpkx") &&
+        cpl::ends_with_ci(poOpenInfo->pszFilename, ".tpkx") &&
 #endif
         memcmp(poOpenInfo->pabyHeader, "PK\x03\x04", 4) == 0)
     {
@@ -51,7 +48,7 @@ static int IdentifyJSON(GDALOpenInfo *poOpenInfo)
     }
 
 #if !defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-    if (!ENDS_WITH_CI(poOpenInfo->pszFilename, "root.json"))
+    if (!cpl::ends_with_ci(poOpenInfo->pszFilename, "root.json"))
         return false;
 #endif
     for (int i = 0; i < 2; ++i)
@@ -84,7 +81,7 @@ static int IdentifyXML(GDALOpenInfo *poOpenInfo)
 {
     if (poOpenInfo->eAccess != GA_ReadOnly
 #if !defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-        || !ENDS_WITH_CI(poOpenInfo->pszFilename, "conf.xml")
+        || !cpl::ends_with_ci(poOpenInfo->pszFilename, "conf.xml")
 #endif
         || poOpenInfo->nHeaderBytes < 512)
         return false;
@@ -332,12 +329,13 @@ CPLErr ECDataset::Initialize(CPLXMLNode *CacheInfo, bool ignoreOversizedLods)
         nRasterXSize = int(std::min(dxsz, double(INT32_MAX)));
         nRasterYSize = int(std::min(dysz, double(INT32_MAX)));
 
-        SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL", GDAL_MDD_IMAGE_STRUCTURE);
         compression =
             CPLGetXMLValue(CacheInfo, "TileImageInfo.CacheTileFormat", "JPEG");
-        SetMetadataItem("COMPRESS", compression.c_str(), "IMAGE_STRUCTURE");
+        SetMetadataItem("COMPRESS", compression.c_str(),
+                        GDAL_MDD_IMAGE_STRUCTURE);
 
-        nBands = EQUAL(compression, "JPEG") ? 3 : 4;
+        nBands = cpl::equals_ci(compression, "JPEG") ? 3 : 4;
         for (int i = 1; i <= nBands; i++)
         {
             ECBand *band = new ECBand(this, i);
@@ -413,7 +411,7 @@ CPLErr ECDataset::InitializeFromJSON(const CPLJSONObject &oRoot,
     try
     {
         auto format = oRoot.GetString("storageInfo/storageFormat");
-        isV2 = EQUAL(format.c_str(), "esriMapCacheStorageModeCompactV2");
+        isV2 = cpl::equals_ci(format, "esriMapCacheStorageModeCompactV2");
         if (!isV2)
             throw CPLString("Not recognized as esri V2 bundled cache");
         if (BSZ != oRoot.GetInteger("storageInfo/packetSize"))
@@ -501,9 +499,10 @@ CPLErr ECDataset::InitializeFromJSON(const CPLJSONObject &oRoot,
         nRasterXSize = int(std::min(dxsz, double(INT32_MAX)));
         nRasterYSize = int(std::min(dysz, double(INT32_MAX)));
 
-        SetMetadataItem("INTERLEAVE", "PIXEL", "IMAGE_STRUCTURE");
+        SetMetadataItem(GDALMD_INTERLEAVE, "PIXEL", GDAL_MDD_IMAGE_STRUCTURE);
         compression = oRoot.GetString("tileImageInfo/format");
-        SetMetadataItem("COMPRESS", compression.c_str(), "IMAGE_STRUCTURE");
+        SetMetadataItem("COMPRESS", compression.c_str(),
+                        GDAL_MDD_IMAGE_STRUCTURE);
 
         auto oInitialExtent = oRoot.GetObj("initialExtent");
         if (oInitialExtent.IsValid() &&
@@ -558,7 +557,7 @@ CPLErr ECDataset::InitializeFromJSON(const CPLJSONObject &oRoot,
             }
         }
 
-        nBands = EQUAL(compression, "JPEG") ? 3 : 4;
+        nBands = cpl::equals_ci(compression, "JPEG") ? 3 : 4;
         for (int i = 1; i <= nBands; i++)
         {
             ECBand *band = new ECBand(this, i);
@@ -628,7 +627,7 @@ class ESRICProxyDataset final : public GDALProxyDataset
         m_aosFileList.AddString(pszDescription);
     }
 
-    GDALDriver *GetDriver() override
+    GDALDriver *GetDriver() const override
     {
         return GDALDriver::FromHandle(GDALGetDriverByName("ESRIC"));
     }
@@ -652,8 +651,8 @@ GDALDataset *ECDataset::Open(GDALOpenInfo *poOpenInfo)
 GDALDataset *ECDataset::Open(GDALOpenInfo *poOpenInfo,
                              const char *pszDescription)
 {
-    bool ignoreOversizedLods = CSLFetchBoolean(poOpenInfo->papszOpenOptions,
-                                               "IGNORE_OVERSIZED_LODS", FALSE);
+    bool ignoreOversizedLods = CPL_TO_BOOL(CSLFetchBoolean(
+        poOpenInfo->papszOpenOptions, "IGNORE_OVERSIZED_LODS", FALSE));
     if (IdentifyXML(poOpenInfo))
     {
         CPLXMLNode *config = CPLParseXMLFile(poOpenInfo->pszFilename);
@@ -684,7 +683,7 @@ GDALDataset *ECDataset::Open(GDALOpenInfo *poOpenInfo,
         // Recognize .tpkx file directly passed
         if (!STARTS_WITH(poOpenInfo->pszFilename, "/vsizip/") &&
 #if !defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-            ENDS_WITH_CI(poOpenInfo->pszFilename, ".tpkx") &&
+            cpl::ends_with_ci(poOpenInfo->pszFilename, ".tpkx") &&
 #endif
             memcmp(poOpenInfo->pabyHeader, "PK\x03\x04", 4) == 0)
         {
@@ -807,7 +806,7 @@ Bundle &ECDataset::GetBundle(const char *fname)
     for (auto &bundle : bundles)
     {
         // If a bundle is missing, it still occupies a slot, with fh == nullptr
-        if (EQUAL(bundle.name.c_str(), fname))
+        if (cpl::equals_ci(bundle.name, fname))
             return bundle;
     }
     // Not found, look for an empty // missing slot
@@ -929,15 +928,16 @@ CPLErr ECBand::IReadBlock(int nBlockXOff, int nBlockYOff, void *pData)
     auto mfh = VSIFileFromMemBuffer(magic.c_str(), fbuffer.data(), size, false);
     VSIFCloseL(mfh);
     // Can't open a raster by handle?
-    auto inds = GDALOpen(magic.c_str(), GA_ReadOnly);
+    auto inds = std::unique_ptr<GDALDataset>(GDALDataset::Open(
+        magic.c_str(), GDAL_OF_RASTER | GDAL_OF_VERBOSE_ERROR));
     if (!inds)
     {
-        VSIUnlink(magic.c_str());
+        CPL_IGNORE_RET_VAL(VSIUnlink(magic.c_str()));  // in-mem
         CPLError(CE_Failure, CPLE_FileIO, "Error opening tile");
         return CE_Failure;
     }
     // Duplicate first band if not sufficient bands are provided
-    auto inbands = GDALGetRasterCount(inds);
+    auto inbands = inds->GetRasterCount();
     int ubands[4] = {1, 1, 1, 1};
     int *usebands = nullptr;
     int bandcount = parent->nBands;
@@ -962,7 +962,8 @@ CPLErr ECBand::IReadBlock(int nBlockXOff, int nBlockYOff, void *pData)
             // Grayscale, expecting color
             usebands = ubands;
             // Check for the color table of 1 band rasters
-            hCT = GDALGetRasterColorTable(GDALGetRasterBand(inds, 1));
+            hCT = GDALGetRasterColorTable(
+                GDALGetRasterBand(GDALDataset::ToHandle(inds.get()), 1));
         }
     }
 
@@ -970,9 +971,10 @@ CPLErr ECBand::IReadBlock(int nBlockXOff, int nBlockYOff, void *pData)
     if (nullptr != hCT)
     {
         // Expand color indexed to RGB(A)
-        errcode = GDALDatasetRasterIO(
-            inds, GF_Read, 0, 0, TSZ, TSZ, buffer.data(), TSZ, TSZ, GDT_UInt8,
-            1, usebands, parent->nBands, parent->nBands * TSZ, 1);
+        errcode = GDALDatasetRasterIO(GDALDataset::ToHandle(inds.get()),
+                                      GF_Read, 0, 0, TSZ, TSZ, buffer.data(),
+                                      TSZ, TSZ, GDT_UInt8, 1, usebands,
+                                      parent->nBands, parent->nBands * TSZ, 1);
         if (CE_None == errcode)
         {
             GByte abyCT[4 * 256];
@@ -1028,12 +1030,13 @@ CPLErr ECBand::IReadBlock(int nBlockXOff, int nBlockYOff, void *pData)
     }
     else
     {
-        errcode = GDALDatasetRasterIO(
-            inds, GF_Read, 0, 0, TSZ, TSZ, buffer.data(), TSZ, TSZ, GDT_UInt8,
-            bandcount, usebands, parent->nBands, parent->nBands * TSZ, 1);
+        errcode = GDALDatasetRasterIO(GDALDataset::ToHandle(inds.get()),
+                                      GF_Read, 0, 0, TSZ, TSZ, buffer.data(),
+                                      TSZ, TSZ, GDT_UInt8, bandcount, usebands,
+                                      parent->nBands, parent->nBands * TSZ, 1);
     }
-    GDALClose(inds);
-    VSIUnlink(magic.c_str());
+    inds.reset();
+    CPL_IGNORE_RET_VAL(VSIUnlink(magic.c_str()));  // in-mem
     // Error while unpacking tile
     if (CE_None != errcode)
         return errcode;

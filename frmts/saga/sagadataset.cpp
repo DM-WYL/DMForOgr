@@ -200,14 +200,14 @@ CPLErr SAGARasterBand::IReadBlock(int nBlockXOff, int nBlockYOff, void *pImage)
     if (VSIFSeekL(poGDS->fp, offset, SEEK_SET) != 0)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to seek to beginning of grid row.\n");
+                 "Unable to seek to beginning of grid row.");
         return CE_Failure;
     }
     if (VSIFReadL(pImage, m_nBits / 8, nBlockXSize, poGDS->fp) !=
         static_cast<unsigned>(nBlockXSize))
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to read block from grid file.\n");
+                 "Unable to read block from grid file.");
         return CE_Failure;
     }
 
@@ -226,7 +226,7 @@ CPLErr SAGARasterBand::IWriteBlock(int nBlockXOff, int nBlockYOff, void *pImage)
     if (eAccess == GA_ReadOnly)
     {
         CPLError(CE_Failure, CPLE_NoWriteAccess,
-                 "Unable to write block, dataset opened read only.\n");
+                 "Unable to write block, dataset opened read only.");
         return CE_Failure;
     }
 
@@ -241,7 +241,7 @@ CPLErr SAGARasterBand::IWriteBlock(int nBlockXOff, int nBlockYOff, void *pImage)
     if (VSIFSeekL(poGDS->fp, offset, SEEK_SET) != 0)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to seek to beginning of grid row.\n");
+                 "Unable to seek to beginning of grid row.");
         return CE_Failure;
     }
 
@@ -256,7 +256,7 @@ CPLErr SAGARasterBand::IWriteBlock(int nBlockXOff, int nBlockYOff, void *pImage)
     if (!bSuccess)
     {
         CPLError(CE_Failure, CPLE_FileIO,
-                 "Unable to write block to grid file.\n");
+                 "Unable to write block to grid file.");
         return CE_Failure;
     }
 
@@ -284,7 +284,7 @@ CPLErr SAGARasterBand::SetNoDataValue(double dfNoData)
     if (eAccess == GA_ReadOnly)
     {
         CPLError(CE_Failure, CPLE_NoWriteAccess,
-                 "Unable to set no data value, dataset opened read only.\n");
+                 "Unable to set no data value, dataset opened read only.");
         return CE_Failure;
     }
 
@@ -335,7 +335,7 @@ char **SAGADataset::GetFileList()
     // Main data file, etc.
     char **papszFileList = GDALPamDataset::GetFileList();
 
-    if (!EQUAL(CPLGetExtensionSafe(GetDescription()).c_str(), "sg-grd-z"))
+    if (!cpl::equals_ci(CPLGetExtensionSafe(GetDescription()), "sg-grd-z"))
     {
         // Header file.
         CPLString osFilename = CPLFormCIFilenameSafe(osPath, osName, ".sgrd");
@@ -418,15 +418,15 @@ GDALDataset *SAGADataset::Open(GDALOpenInfo *poOpenInfo)
     /* -------------------------------------------------------------------- */
     const auto &osExtension = poOpenInfo->osExtension;
 
-    if (!EQUAL(osExtension.c_str(), "sdat") &&
-        !EQUAL(osExtension.c_str(), "sg-grd-z"))
+    if (!cpl::equals_ci(osExtension, "sdat") &&
+        !cpl::equals_ci(osExtension, "sg-grd-z"))
     {
         return nullptr;
     }
 
     CPLString osPath, osFullname, osName, osHDRFilename;
 
-    if (EQUAL(osExtension.c_str(), "sg-grd-z") &&
+    if (cpl::equals_ci(osExtension, "sg-grd-z") &&
         !STARTS_WITH(poOpenInfo->pszFilename, "/vsizip"))
     {
         osPath = "/vsizip/{";
@@ -440,7 +440,7 @@ GDALDataset *SAGADataset::Open(GDALOpenInfo *poOpenInfo)
         CPLString file;
         for (int iFile = 0; filesinzip[iFile] != nullptr; iFile++)
         {
-            if (EQUAL(CPLGetExtensionSafe(filesinzip[iFile]).c_str(), "sdat"))
+            if (cpl::equals_ci(CPLGetExtensionSafe(filesinzip[iFile]), "sdat"))
             {
                 file = filesinzip[iFile];
                 break;
@@ -550,14 +550,14 @@ GDALDataset *SAGADataset::Open(GDALOpenInfo *poOpenInfo)
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "Currently the SAGA Binary Grid driver does not support\n"
-                 "SAGA grids written TOPTOBOTTOM.\n");
+                 "SAGA grids written TOPTOBOTTOM.");
         return nullptr;
     }
     if (dZFactor != 1.0)
     {
         CPLError(CE_Warning, CPLE_AppDefined,
                  "Currently the SAGA Binary Grid driver does not support\n"
-                 "ZFACTORs other than 1.\n");
+                 "ZFACTORs other than 1.");
     }
 
     /* -------------------------------------------------------------------- */
@@ -740,7 +740,7 @@ CPLErr SAGADataset::SetGeoTransform(const GDALGeoTransform &gt)
     if (eAccess == GA_ReadOnly)
     {
         CPLError(CE_Failure, CPLE_NoWriteAccess,
-                 "Unable to set GeoTransform, dataset opened read only.\n");
+                 "Unable to set GeoTransform, dataset opened read only.");
         return CE_Failure;
     }
 
@@ -753,7 +753,7 @@ CPLErr SAGADataset::SetGeoTransform(const GDALGeoTransform &gt)
     {
         CPLError(CE_Failure, CPLE_NotSupported,
                  "Unable to set GeoTransform, SAGA binary grids only support "
-                 "the same cellsize in x-y.\n");
+                 "the same cellsize in x-y.");
         return CE_Failure;
     }
 
@@ -843,7 +843,7 @@ GDALDataset *SAGADataset::Create(const char *pszFilename, int nXSize,
     {
         CPLError(CE_Failure, CPLE_IllegalArg,
                  "Unable to create grid, both X and Y size must be "
-                 "non-negative.\n");
+                 "non-negative.");
 
         return nullptr;
     }
@@ -967,7 +967,7 @@ GDALDataset *SAGADataset::Create(const char *pszFilename, int nXSize,
                 VSIFCloseL(fp);
                 VSIFree(pabyNoDataBuf);
                 CPLError(CE_Failure, CPLE_FileIO,
-                         "Unable to write grid cell.  Disk full?\n");
+                         "Unable to write grid cell.  Disk full?");
                 return nullptr;
             }
         }
@@ -977,7 +977,8 @@ GDALDataset *SAGADataset::Create(const char *pszFilename, int nXSize,
 
     VSIFCloseL(fp);
 
-    return GDALDataset::FromHandle(GDALOpen(pszFilename, GA_Update));
+    GDALOpenInfo oOpenInfo(pszFilename, GA_Update);
+    return Open(&oOpenInfo);
 }
 
 /************************************************************************/
@@ -998,7 +999,7 @@ GDALDataset *SAGADataset::CreateCopy(const char *pszFilename,
     {
         CPLError(
             CE_Failure, CPLE_NotSupported,
-            "SAGA driver does not support source dataset with zero band.\n");
+            "SAGA driver does not support source datasets with zero bands.");
         return nullptr;
     }
     else if (nBands > 1)
@@ -1007,13 +1008,13 @@ GDALDataset *SAGADataset::CreateCopy(const char *pszFilename,
         {
             CPLError(CE_Failure, CPLE_NotSupported,
                      "Unable to create copy, SAGA Binary Grid "
-                     "format only supports one raster band.\n");
+                     "format only supports one raster band.");
             return nullptr;
         }
         else
             CPLError(CE_Warning, CPLE_NotSupported,
                      "SAGA Binary Grid format only supports one "
-                     "raster band, first band will be copied.\n");
+                     "raster band, first band will be copied.");
     }
 
     GDALRasterBand *poSrcBand = poSrcDS->GetRasterBand(1);

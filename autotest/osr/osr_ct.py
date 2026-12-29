@@ -294,6 +294,60 @@ def test_osr_ct_8():
 
 
 ###############################################################################
+# Test WebMercator -> WGS84 optimized transform with infinite or huge
+# easting values (#15431)
+
+
+@pytest.mark.parametrize("x", [float("-inf"), -1e30, 1e30])
+def test_osr_ct_webmercator_to_wgs84_huge_easting(x):
+
+    src_srs = osr.SpatialReference()
+    src_srs.ImportFromEPSG(3857)
+
+    dst_srs = osr.SpatialReference()
+    dst_srs.SetWellKnownGeogCS("WGS84")
+    dst_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+
+    ct = osr.CoordinateTransformation(src_srs, dst_srs)
+
+    res_x, res_y, _ = ct.TransformPoint(x, 0, 0)
+
+    if math.isinf(x):
+        # Infinite input reported as a failed point (positive infinity / HUGE_VAL)
+        assert math.isinf(res_x)
+        assert math.isinf(res_y)
+    else:
+        # Huge finite input is wrapped into the valid longitude range
+        assert math.isfinite(res_x)
+        assert -180 <= res_x <= 180
+        assert res_y == pytest.approx(0, abs=1e-10)
+
+
+###############################################################################
+# Test WebMercator -> WGS84 optimized transform with an invalid first point
+# followed by a valid point with the same northing
+
+
+@pytest.mark.parametrize("x", [float("-inf"), float("inf"), float("nan")])
+def test_osr_ct_webmercator_to_wgs84_invalid_first_point(x):
+
+    src_srs = osr.SpatialReference()
+    src_srs.ImportFromEPSG(3857)
+
+    dst_srs = osr.SpatialReference()
+    dst_srs.SetWellKnownGeogCS("WGS84")
+    dst_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+
+    ct = osr.CoordinateTransformation(src_srs, dst_srs)
+
+    res = ct.TransformPoints([(x, 6274861.39400658), (0, 6274861.39400658)])
+
+    assert (res[0][0], res[0][1]) == (float("inf"), float("inf"))
+    assert res[1][0] == pytest.approx(0.0, abs=1e-10)
+    assert res[1][1] == pytest.approx(49.0, abs=1e-10)
+
+
+###############################################################################
 # Test coordinate transformation where only one CRS has a towgs84 clause (#1156)
 
 
@@ -640,6 +694,10 @@ def test_osr_ct_take_into_account_srs_coordinate_epoch():
     t_2030.SetAxisMappingStrategy(osr.OAMS_AUTHORITY_COMPLIANT)
     t_2030.SetFromUserInput("EPSG:9000")  # ITRF2014
     t_2030.SetCoordinateEpoch(2030)
+
+    # Causes native OGRProjCT object to be put in cache, and test
+    # that the cache key takes into account the epoch
+    del ct
 
     ct = osr.CoordinateTransformation(s, t_2030)
     x, y, _ = ct.TransformPoint(-30, 150, 0)
