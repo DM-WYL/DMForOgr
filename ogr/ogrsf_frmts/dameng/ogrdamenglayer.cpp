@@ -36,6 +36,7 @@
 
 #include "ogr_dameng.h"
 #include "cpl_conv.h"
+#include "cpl_string.h"
 #include "ogr_p.h"
 #include <limits>
 #include <cmath>
@@ -232,6 +233,32 @@ OGRFeature *OGRDAMENGLayer::RecordToFeature(
         if (iOGRField < 0)
             continue;
         pabyData = result[iField][iRecord];
+        const slength nFieldLength = hStmt->GetColumnLength(iField, iRecord);
+        if (nFieldLength == DSQL_NULL_DATA)
+        {
+            poFeature->SetFieldNull(iOGRField);
+            continue;
+        }
+        if (poFeatureDefn->GetFieldDefn(iOGRField)->GetType() == OFTBinary)
+        {
+            if (pabyData == nullptr)
+            {
+                poFeature->SetFieldNull(iOGRField);
+                continue;
+            }
+            // VARBINARY values are converted to a hex string by DPI when the
+            // result column is fetched as DSQL_C_NCHAR.
+            int nDecodedSize = 0;
+            GByte *pabyDecoded = CPLHexToBinary(pabyData, &nDecodedSize);
+            if (pabyDecoded == nullptr)
+            {
+                poFeature->SetFieldNull(iOGRField);
+                continue;
+            }
+            poFeature->SetField(iOGRField, nDecodedSize, pabyDecoded);
+            CPLFree(pabyDecoded);
+            continue;
+        }
         if (!pabyData || strlen(pabyData) == 0)
         {
             poFeature->SetFieldNull(iOGRField);

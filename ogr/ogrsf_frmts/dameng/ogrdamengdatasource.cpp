@@ -158,6 +158,7 @@ int OGRDAMENGDataSource::Open(const char *pszNewName, int bUpdate,
 {
     CPLAssert(nLayers == 0);
     papszOpenOptions = CSLDuplicate(papszOpenOptionsIn);
+    ogr_DM_insertnum = FORCED_INSERT_NUM;
 
     if (!STARTS_WITH_CI(pszNewName, "DAMENG:"))
     {
@@ -205,7 +206,9 @@ int OGRDAMENGDataSource::Open(const char *pszNewName, int bUpdate,
         {
             if (pszUserid[i] == ';')
             {
-                ogr_DM_insertnum = atoi(pszUserid + i + 1);
+                const int nBatchSize = atoi(pszUserid + i + 1);
+                if (nBatchSize > 0)
+                    ogr_DM_insertnum = nBatchSize;
                 pszUserid[i] = '\0';
                 break;
             }

@@ -408,6 +408,7 @@ def test_dameng_8_datetime_fields(dm_ds):
 # 9. Test field nullability and default metadata
 
 
+@gdaltest.disable_exceptions()
 def test_dameng_9_constraints_and_defaults(dm_ds):
     """Test field nullability and default metadata after reopening"""
 
@@ -420,6 +421,11 @@ def test_dameng_9_constraints_and_defaults(dm_ds):
     field_defn2 = ogr.FieldDefn("default_field", ogr.OFTInteger)
     field_defn2.SetDefault("42")
     assert layer.CreateField(field_defn2) == 0
+
+    invalid_feat = ogr.Feature(layer.GetLayerDefn())
+    invalid_feat.SetGeometryDirectly(ogr.CreateGeometryFromWkt("POINT (0 0)"))
+    assert layer.CreateFeature(invalid_feat) != ogr.OGRERR_NONE
+    assert layer.GetFeatureCount() == 0
 
     feat = ogr.Feature(layer.GetLayerDefn())
     feat.SetField("required_field", "required_value")
@@ -439,6 +445,7 @@ def test_dameng_9_constraints_and_defaults(dm_ds):
         feat_read = layer_read.GetNextFeature()
         assert feat_read is not None
         assert feat_read.GetField("required_field") == "required_value"
+        assert feat_read.GetField("default_field") == 42
     finally:
         ds_read = None
 
@@ -540,6 +547,7 @@ def test_dameng_12_reopened_field_types(dm_ds):
     feat.SetField("INT64_FIELD", 1234567890123)
     feat.SetField("REAL_FIELD", 1.25)
     feat.SetField("STRING_FIELD", "hello")
+    feat.SetField("BINARY_FIELD", b"\x00\x01\xff")
     feat.SetGeometryDirectly(ogr.CreateGeometryFromWkt("POINT (1.5 2.5)"))
     assert layer.CreateFeature(feat) == ogr.OGRERR_NONE
 
@@ -571,6 +579,7 @@ def test_dameng_12_reopened_field_types(dm_ds):
         assert feat_read.GetField("INT64_FIELD") == 1234567890123
         assert feat_read.GetField("REAL_FIELD") == pytest.approx(1.25)
         assert feat_read.GetField("STRING_FIELD") == "hello"
+        assert feat_read.GetField("BINARY_FIELD") == "0001FF"
     finally:
         ds_read = None
 
@@ -711,18 +720,25 @@ def test_dameng_14_additional_geometry_types(dm_ds):
         feat.SetGeometry(geom)
         assert curve_layer.CreateFeature(feat) == ogr.OGRERR_NONE
 
+    # A feature with no geometry must be stored as SQL NULL, not as a stale
+    # geometry value from a previously inserted feature.
+    null_geom_feat = ogr.Feature(curve_layer.GetLayerDefn())
+    assert curve_layer.CreateFeature(null_geom_feat) == ogr.OGRERR_NONE
+
     ds_read = _open_read_only()
     try:
         layer_read = ds_read.GetLayerByName(curve_layer.GetName())
         assert layer_read is not None
-        assert layer_read.GetFeatureCount() == len(curve_wkts)
-        for feat_read, expected_geom in zip(layer_read, expected_geoms):
+        features = list(layer_read)
+        assert len(features) == len(curve_wkts) + 1
+        for feat_read, expected_geom in zip(features, expected_geoms):
             assert feat_read is not None
             assert feat_read.GetGeometryRef() is not None
             if expected_geom.IsEmpty():
                 assert feat_read.GetGeometryRef().IsEmpty()
             else:
                 ogrtest.check_feature_geometry(feat_read, expected_geom)
+        assert features[-1].GetGeometryRef() is None
     finally:
         ds_read = None
 
@@ -783,3 +799,46 @@ def test_dameng_15_capabilities_and_metadata(dm_ds, poly_layer):
         assert not layer_read.TestCapability(ogr.OLCCreateField)
     finally:
         ds_read = None
+
+
+###############################################################################
+# 16. Batch insertion through the connection string
+
+
+def test_dameng_16_batch_insert(dm_ds):
+    """Test the ;batch_size connection-string option and final flush"""
+
+    batch_ds = ogr.Open(os.environ["DAMENG_CONNECTION_STRING"] + ";4", update=1)
+    assert batch_ds is not None
+    try:
+        layer = _create_layer(batch_ds, "batch", geom_type=ogr.wkbPoint)
+        assert layer.CreateField(ogr.FieldDefn("CASE_ID", ogr.OFTInteger)) == 0
+
+        for i in range(7):
+            feat = ogr.Feature(layer.GetLayerDefn())
+            feat.SetField("CASE_ID", i)
+            feat.SetGeometryDirectly(
+                ogr.CreateGeometryFromWkt(f"POINT ({i} {i})")
+            )
+            assert layer.CreateFeature(feat) == ogr.OGRERR_NONE
+
+        # The first batch of four rows has been committed; three rows are
+        # still buffered until the layer is closed.
+        assert layer.GetFeatureCount() == 4
+    finally:
+        batch_ds = None
+
+    ds_read = _open_read_only()
+    try:
+        layer_read = ds_read.GetLayerByName(_table_name("batch"))
+        assert layer_read is not None
+        features = list(layer_read)
+        assert [feat.GetField("CASE_ID") for feat in features] == list(range(7))
+        assert [
+            feat.GetGeometryRef().ExportToIsoWkt() for feat in features
+        ] == [f"POINT ({i} {i})" for i in range(7)]
+    finally:
+        ds_read = None
+
+    # Opening a normal datasource restores the global default batch size.
+    assert _open_read_only() is not None

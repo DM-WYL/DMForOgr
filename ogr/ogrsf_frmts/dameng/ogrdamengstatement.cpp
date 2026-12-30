@@ -51,7 +51,9 @@ OGRDAMENGStatement::OGRDAMENGStatement(OGRDAMENGConn *poConnIn)
     is_fectmany = 0;
     insert_objs = nullptr;
     insert_geovalues = nullptr;
+    insert_geom_indicators = nullptr;
     insert_values = nullptr;
+    insert_value_indicators = nullptr;
     geonum = 0;
     valuesnum = 0;
     results = nullptr;
@@ -293,12 +295,17 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
 {
     int i = 0;
     int bind_flag = 0;
+    if (nInsertBatchSize <= 0)
+    {
+        nInsertBatchSize =
+            ogr_DM_insertnum > 0 ? ogr_DM_insertnum : FORCED_INSERT_NUM;
+    }
     if (paramdescs == nullptr)
     {
         bind_flag = 1;
         if (!DSQL_SUCCEEDED(dpi_set_stmt_attr(hStatement,
                                               DSQL_ATTR_PARAMSET_SIZE,
-                                              (void *)FORCED_INSERT_NUM, 0)))
+                                              (void *)nInsertBatchSize, 0)))
         {
             CPLError(CE_Failure, CPLE_AppDefined,
                      "failed to set stmt paramset size");
@@ -334,7 +341,7 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
         for (int num = 0; num < i; num++)
         {
             insert_objs[num] = reinterpret_cast<dhobj *>(
-                CPLCalloc(sizeof(dhobj), FORCED_INSERT_NUM));
+                CPLCalloc(sizeof(dhobj), nInsertBatchSize));
         }
         if (i > 0)
         {
@@ -358,7 +365,7 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
         }
         for (int iparam = 0; iparam < i; iparam++)
         {
-            for (int num = 0; num < FORCED_INSERT_NUM; num++)
+            for (int num = 0; num < nInsertBatchSize; num++)
             {
                 if (!DSQL_SUCCEEDED(dpi_alloc_obj((poConn->hCon),
                                                   &insert_objs[iparam][num])))
@@ -381,7 +388,14 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
         for (int iparam = 0; iparam < i; iparam++)
         {
             insert_geovalues[iparam] = reinterpret_cast<GByte **>(
-                CPLCalloc(sizeof(GByte *), FORCED_INSERT_NUM));
+                CPLCalloc(sizeof(GByte *), nInsertBatchSize));
+        }
+        insert_geom_indicators =
+            reinterpret_cast<slength **>(CPLCalloc(sizeof(slength *), i));
+        for (int iparam = 0; iparam < i; iparam++)
+        {
+            insert_geom_indicators[iparam] = reinterpret_cast<slength *>(
+                CPLCalloc(sizeof(slength), nInsertBatchSize));
         }
 
         valuesnum = param_nums - i;
@@ -390,13 +404,20 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
         for (int iparam = 0; iparam < valuesnum; iparam++)
         {
             insert_values[iparam] = reinterpret_cast<char **>(
-                CPLCalloc(sizeof(char *), FORCED_INSERT_NUM));
+                CPLCalloc(sizeof(char *), nInsertBatchSize));
             char *date =
-                reinterpret_cast<char *>(CPLMalloc(8192 * FORCED_INSERT_NUM));
-            for (int num = 0; num < FORCED_INSERT_NUM; num++)
+                reinterpret_cast<char *>(CPLMalloc(8192 * nInsertBatchSize));
+            for (int num = 0; num < nInsertBatchSize; num++)
             {
                 insert_values[iparam][num] = date + 8192 * num;
             }
+        }
+        insert_value_indicators = reinterpret_cast<slength **>(
+            CPLCalloc(sizeof(slength *), valuesnum));
+        for (int iparam = 0; iparam < valuesnum; iparam++)
+        {
+            insert_value_indicators[iparam] = reinterpret_cast<slength *>(
+                CPLCalloc(sizeof(slength), nInsertBatchSize));
         }
     }
     i = 0;
@@ -445,13 +466,15 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
                                  "failed to set obj val");
                         return CE_Failure;
                     }
+                    insert_geom_indicators[num][insert_num] = 0;
                     if (bind_flag == 1)
                     {
                         if (!DSQL_SUCCEEDED(dpi_bind_param(
                                 hStatement, num + 1, DSQL_PARAM_INPUT,
                                 DSQL_C_CLASS, DSQL_CLASS, paramdescs[num].prec,
                                 paramdescs[num].scale, &insert_objs[num][0],
-                                sizeof(dhobj), NULL)))
+                                sizeof(dhobj),
+                                &insert_geom_indicators[num][0])))
                         {
                             CPLError(CE_Failure, CPLE_AppDefined,
                                      "failed to bind param");
@@ -463,6 +486,7 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
         }
         else
         {
+            insert_geom_indicators[num][insert_num] = DSQL_NULL_DATA;
             if (!DSQL_SUCCEEDED(dpi_set_obj_val(insert_objs[num][insert_num], 1,
                                                 DSQL_C_BINARY, nullptr, 0)))
             {
@@ -474,7 +498,8 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
                 if (!DSQL_SUCCEEDED(dpi_bind_param(
                         hStatement, num + 1, DSQL_PARAM_INPUT, DSQL_C_CLASS,
                         DSQL_CLASS, paramdescs[num].prec, paramdescs[num].scale,
-                        &insert_objs[num][0], sizeof(dhobj), NULL)))
+                        &insert_objs[num][0], sizeof(dhobj),
+                        &insert_geom_indicators[num][0])))
                 {
                     CPLError(CE_Failure, CPLE_AppDefined,
                              "failed to bind param");
@@ -488,16 +513,47 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
     {
 
         const OGRFeatureDefn *poFeatureDefn = poFeature->GetDefnRef();
-        OGRFieldType nOGRFieldType = poFeatureDefn->GetFieldDefn(i)->GetType();
+        const int iOGRField = i;
+        OGRFieldType nOGRFieldType =
+            poFeatureDefn->GetFieldDefn(iOGRField)->GetType();
+        const bool bIsBinary = nOGRFieldType == OFTBinary;
+        const bool bFieldSet = poFeature->IsFieldSet(iOGRField);
+        const bool bFieldNotNull = poFeature->IsFieldSetAndNotNull(iOGRField);
         char s[100];
-        strncpy(s, poFeatureDefn->GetFieldDefn(i)->GetNameRef(), 99);
+        strncpy(s, poFeatureDefn->GetFieldDefn(iOGRField)->GetNameRef(), 99);
         s[99] = '\0';
         if (mymap[strToupper(s)] == num + geonum + 1)
         {
-
-            strncpy(insert_values[num][insert_num],
-                    poFeature->GetFieldAsString(i), 8192);
-            insert_values[num][insert_num][8192] = '\0';
+            if (bIsBinary)
+            {
+                int nBinarySize = 0;
+                GByte *pabyBinary = nullptr;
+                if (bFieldNotNull)
+                    pabyBinary =
+                        poFeature->GetFieldAsBinary(iOGRField, &nBinarySize);
+                if (pabyBinary == nullptr)
+                {
+                    insert_value_indicators[num][insert_num] = DSQL_NULL_DATA;
+                    insert_values[num][insert_num][0] = '\0';
+                }
+                else if (nBinarySize > 8192)
+                {
+                    CPLError(CE_Failure, CPLE_AppDefined,
+                             "Binary field value too large for insertion");
+                    return CE_Failure;
+                }
+                else
+                {
+                    memcpy(insert_values[num][insert_num], pabyBinary,
+                           static_cast<size_t>(nBinarySize));
+                    insert_value_indicators[num][insert_num] = nBinarySize;
+                }
+            }
+            else
+            {
+                CPLStrlcpy(insert_values[num][insert_num],
+                           poFeature->GetFieldAsString(iOGRField), 8192);
+            }
             if (i < params->GetFieldCount())
                 i++;
             // Check if date is NULL: 0000-00-00
@@ -511,63 +567,95 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
             else if (nOGRFieldType == OFTReal)
             {
                 //Check for special values. They need to be quoted.
-                double dfVal = poFeature->GetFieldAsDouble(i);
+                double dfVal = poFeature->GetFieldAsDouble(iOGRField);
                 if (std::isnan(dfVal))
                     strncpy(insert_values[num][insert_num], "'NaN'", 8192);
-            }
-            if (bind_flag == 1)
-            {
-                if (!DSQL_SUCCEEDED(
-                        dpi_bind_param(hStatement, (udint2)(num + geonum + 1),
-                                       DSQL_PARAM_INPUT, DSQL_C_NCHAR,
-                                       paramdescs[num + geonum].sql_type,
-                                       paramdescs[num + geonum].prec,
-                                       paramdescs[num + geonum].scale,
-                                       insert_values[num][0], 8192, NULL)))
-                {
-                    CPLError(CE_Failure, CPLE_AppDefined,
-                             "failed to bind param");
-                    return CE_Failure;
-                }
             }
         }
         else
         {
             strncpy(insert_values[num][insert_num], "", 8192);
-            if (bind_flag == 1)
+            if (bIsBinary)
             {
-                if (!DSQL_SUCCEEDED(
-                        dpi_bind_param(hStatement, (udint2)(num + geonum + 1),
-                                       DSQL_PARAM_INPUT, DSQL_C_NCHAR,
-                                       paramdescs[num + geonum].sql_type,
-                                       paramdescs[num + geonum].prec,
-                                       paramdescs[num + geonum].scale,
-                                       insert_values[num][0], 8192, NULL)))
+                insert_value_indicators[num][insert_num] = DSQL_NULL_DATA;
+            }
+        }
+        if (!bIsBinary)
+        {
+            if (!bFieldSet)
+            {
+                const char *pszDefault =
+                    poFeatureDefn->GetFieldDefn(iOGRField)->GetDefault();
+                if (pszDefault != nullptr)
                 {
-                    CPLError(CE_Failure, CPLE_AppDefined,
-                             "failed to bind param");
-                    return CE_Failure;
+                    CPLStrlcpy(insert_values[num][insert_num], pszDefault,
+                               8192);
+                    insert_value_indicators[num][insert_num] =
+                        static_cast<slength>(
+                            strlen(insert_values[num][insert_num]));
                 }
+                else
+                {
+                    insert_value_indicators[num][insert_num] = DSQL_NULL_DATA;
+                }
+            }
+            else if (!bFieldNotNull)
+                insert_value_indicators[num][insert_num] = DSQL_NULL_DATA;
+            else
+                insert_value_indicators[num][insert_num] = static_cast<slength>(
+                    strlen(insert_values[num][insert_num]));
+        }
+        if (bind_flag == 1)
+        {
+            slength *pIndicator = &insert_value_indicators[num][0];
+            if (!DSQL_SUCCEEDED(dpi_bind_param(
+                    hStatement, (udint2)(num + geonum + 1), DSQL_PARAM_INPUT,
+                    bIsBinary ? DSQL_C_BINARY : DSQL_C_NCHAR,
+                    paramdescs[num + geonum].sql_type,
+                    paramdescs[num + geonum].prec,
+                    paramdescs[num + geonum].scale, insert_values[num][0], 8192,
+                    pIndicator)))
+            {
+                CPLError(CE_Failure, CPLE_AppDefined, "failed to bind param");
+                return CE_Failure;
             }
         }
     }
     insert_num++;
-    if (insert_num < FORCED_INSERT_NUM)
+    if (insert_num < nInsertBatchSize)
         return CE_None;
     if (!DSQL_SUCCEEDED(dpi_exec(hStatement)))
     {
         CPLError(CE_Failure, CPLE_AppDefined, "failed to exectue");
+        for (int iparam = 0; iparam < geonum; iparam++)
+        {
+            for (int num = 0; num < insert_num; num++)
+            {
+                CPLFree(insert_geovalues[iparam][num]);
+                insert_geovalues[iparam][num] = nullptr;
+            }
+        }
+        insert_num = 0;
         return CE_Failure;
     }
     if (!DSQL_SUCCEEDED(dpi_commit((poConn->hCon))))
     {
         CPLError(CE_Failure, CPLE_AppDefined, "failed to commit");
+        for (int iparam = 0; iparam < geonum; iparam++)
+        {
+            for (int num = 0; num < insert_num; num++)
+            {
+                CPLFree(insert_geovalues[iparam][num]);
+                insert_geovalues[iparam][num] = nullptr;
+            }
+        }
+        insert_num = 0;
         return CE_Failure;
     }
     insert_num = 0;
     for (int iparam = 0; iparam < geonum; iparam++)
     {
-        for (int num = 0; num < FORCED_INSERT_NUM; num++)
+        for (int num = 0; num < nInsertBatchSize; num++)
         {
             CPLFree(insert_geovalues[iparam][num]);
             insert_geovalues[iparam][num] = nullptr;

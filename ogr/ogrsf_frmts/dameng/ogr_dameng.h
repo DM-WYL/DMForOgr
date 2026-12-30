@@ -206,6 +206,14 @@ class CPL_DLL OGRDAMENGStatement
                col_len[iColumn][0] == DSQL_NULL_DATA;
     }
 
+    slength GetColumnLength(int iColumn, int iRow) const
+    {
+        if (col_len == nullptr || iColumn < 0 || col_len[iColumn] == nullptr ||
+            iRow < 0)
+            return DSQL_NULL_DATA;
+        return col_len[iColumn][iRow];
+    }
+
     char ***Fetchmany(ulength *rows);
 
     int GetColCount() const
@@ -242,12 +250,15 @@ class CPL_DLL OGRDAMENGStatement
     dhobj **insert_objs;
     dhobjdesc insert_objdesc;
     GByte ***insert_geovalues;
+    slength **insert_geom_indicators;
     char ***insert_values;
+    slength **insert_value_indicators;
     int geonum;
     int valuesnum;
     slength **col_len = nullptr;
     size_t gser_length = 0;
     int insert_num = 0;
+    int nInsertBatchSize = 0;
 };
 
 class OGRDAMENGLayer CPL_NON_FINAL : public OGRLayer

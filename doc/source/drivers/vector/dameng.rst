@@ -5,42 +5,69 @@ Dameng (DM)
 
 .. shortname:: Dameng
 
-.. build_dependencies:: Dameng (DM) library
+.. build_dependencies:: Dameng (DM) client library (DPI)
 
-This driver implements read and write access for spatial data in
-`Dameng <http://www.dameng.com/>`__ tables.
+The DAMENG driver provides read and write access to spatial tables stored
+in Dameng (DM) databases using DMGEO2. It is built on the DM DPI API.
 
-The connection string supports specific extensions for performance tuning and schema selection:
-Basic Format: DAMENG:"username/password@host:port"
+Connection string
+-----------------
 
-Schema Selection: Append ?SCHEMA=schema_name to the end of the connection string to specify the target schema.
+A connection string must start with ``DAMENG:``. The basic syntax is::
 
-Example: DAMENG:"SYSDBA/Password_123@localhost:5236?SCHEMA=MY_SCHEMA"
+    DAMENG:username/password@host:port
 
-Batch Insert Size: Append ;batch_size after the port (or after the schema if specified) to enable batch insertion.(default 1)
-Syntax: ...@host:port;N or ...@host:port?SCHEMA=schema;N
+Quote the whole connection string when passing it to a shell if it contains
+characters such as ``?`` or ``;``.
 
-Where N is the number of rows to insert in a single batch.
-Note: Enabling batch insertion significantly improves data loading efficiency but requires sufficient server memory and CPU resources. If the machine performance is insufficient, reducing the batch size or disabling this feature is recommended.
+Schema selection
+~~~~~~~~~~~~~~~~
 
-Example (Batch of 1000 rows): DAMENG:"SYSDBA/Password_123@localhost:5236;1000"
+Append ``?SCHEMA=schema_name`` to select a schema. If no schema is specified,
+the default schema associated with the user login is used. For example::
 
-Example (Schema + Batch): DAMENG:"SYSDBA/Password_123@localhost:5236?SCHEMA=MY_SCHEMA;500"
+    DAMENG:SYSDBA/Password_123@localhost:5236?SCHEMA=MY_SCHEMA
 
-If no schema is specified, the default schema associated with the user login is used.
+Batch insertion
+~~~~~~~~~~~~~~~
 
-Currently all regular user tables containing geometry columns are assumed to be layers from an OGR
-point of view, with the table names as the layer names. Named views are
-not currently supported.
+Append ``;N`` after the port, or after the schema option, to enable batch
+insertion of *N* rows at a time. *N* must be a positive integer. The default
+is 1, which commits each feature separately.
 
-If a single integer field is a primary key, it will be used as the FID;
-otherwise, the FID will be assigned sequentially, and fetches by FID may be
+The first form inserts every 1000 features in a single execution::
+
+    DAMENG:SYSDBA/Password_123@localhost:5236;1000
+
+The second form selects a schema and uses a batch size of 500::
+
+    DAMENG:SYSDBA/Password_123@localhost:5236?SCHEMA=MY_SCHEMA;500
+
+Rows are committed each time a full batch has been inserted. Remaining rows
+in a partially filled batch are committed when the layer is closed. Batch
+insertion reduces network round trips, but larger batches use more client
+and server memory.
+
+Layers and FIDs
+---------------
+
+Spatial tables containing geometry or geography columns registered in
+DMGEO2 are exposed as OGR layers. If a table has a single-column integer
+primary key, that column is used as the FID column. Otherwise, FIDs are
+assigned sequentially while reading and fetching a feature by FID may be
 slower.
 
-By default, SQL statements are passed directly to the Dameng database
-engine. It's also possible to request the driver to handle SQL commands
-with :ref:`OGR SQL <ogr_sql_dialect>` engine, by passing **"OGRSQL"**
-string to the ExecuteSQL() method, as name of the SQL dialect.
+For newly created layers, the default FID column is ``ogc_fid`` and the
+default geometry column is ``wkb_geometry``. The geometry column is named
+``the_geog`` when ``GEOM_TYPE=geography`` is used. These names can be
+overridden with the ``FID`` and ``GEOMETRY_NAME`` layer creation options.
+
+SQL
+---
+
+SQL statements are passed directly to the Dameng database by default. The
+generic :ref:`OGR SQL <ogr_sql_dialect>` engine can also be requested by
+passing ``"OGRSQL"`` as the dialect name to the ``ExecuteSQL()`` method.
 
 Driver capabilities
 -------------------
@@ -49,127 +76,113 @@ Driver capabilities
 
 .. supports_georeferencing::
 
-Caveats
--------
-
--   In the case of a layer defined by a SQL statement, fields either
-    named "OGC_FID" or those that are defined as NOT NULL, are a PRIMARY
-    KEY, and are an integer-like field will be assumed to be the FID.
--   Geometry fields are read from Dameng using standard WKB or DM specific binary formats.
--   The OGR_FID column, which can be overridden with the FID layer
-    creation option, is typically implemented as an IDENTITY or auto-incrementing integer field.
--   The geometry column, which defaults to SHAPE (or GEOMETRY) and can be overridden
-    with the :lco:`GEOMETRY_NAME` layer creation option.
--   SRS information is stored using the OGC Simple Features for SQL
-    layout. Dameng maintains metadata tables similar to *geometry_columns* and *spatial_ref_sys*.
-    If no EPSG code is found for a given table, the system SRID will be used.
-    Batch Insert Performance: When the batch insert size is configured via the connection string, the driver buffers features before committing. This reduces network round-trips and transaction overhead. However, large batch sizes may lead to high memory consumption on the client or server side during the operation.
-    The Dameng driver opens a connection using the standard Dameng client protocol.
-    Character encoding is handled according to the database instance configuration.
-
-Creation Issues
+Creation issues
 ---------------
 
-The Dameng driver does not support creation of new databases (instances), but it does allow
-creation of new layers (tables) within an existing schema. If a schema is specified in the
-connection string, layers will be created within that schema.
+The driver cannot create a new database instance. It can create layers
+(tables) inside an existing schema, including a schema selected through the
+``SCHEMA`` connection-string option.
 
-By default, the Dameng driver will attempt to preserve the precision of
-OGR features when creating and reading Dameng layers. For integer fields,
-it will use appropriate numeric types. For real fields, it will use **DOUBLE**
-or **FLOAT**. For string fields, **VARCHAR** or **VARCHAR2** will be used.
+The driver preserves field widths and precision by default. Integer fields
+are mapped to Dameng integer types, real fields to floating-point or numeric
+types, and string fields to character types. Date, time, timestamp and binary
+fields are also supported. See the layer creation options below for
+overrides.
 
-The Dameng driver supports transactions, leveraging Dameng's native transactional capabilities.
+The OGR transaction API (``StartTransaction`` and related methods) is not
+implemented. Each insert is committed immediately, or after every *N*
+features when batch insertion is enabled.
 
-When batch insertion is enabled, commits occur after every N features (as specified).
-
-Layer Creation Options
+Layer creation options
 ~~~~~~~~~~~~~~~~~~~~~~
 
 |about-layer-creation-options|
+
 The following layer creation options are supported:
+
+-  .. lco:: GEOM_TYPE
+      :choices: geometry, geography
+      :default: geometry
+
+      Selects whether the geometry column uses ``SYSGEO2.ST_Geometry`` or
+      ``SYSGEO2.ST_Geography``.
 
 -  .. lco:: OVERWRITE
       :choices: YES, NO
 
-      This may be "YES" to force an existing layer of the
-      desired name to be destroyed before creating the requested layer.
+      Set to ``YES`` to destroy an existing layer with the requested name
+      before creating the new layer.
 
 -  .. lco:: LAUNDER
       :choices: YES, NO
       :default: YES
 
-      This may be "YES" to force new fields created on this
-      layer to have their field names "laundered" into a form more
-      compatible with Dameng (e.g., converting special characters). If "NO" exact names are
-      preserved (subject to Dameng identifier rules).
+      Set to ``YES`` to normalize new layer and field names (for example,
+      converting unsupported characters). Set to ``NO`` to preserve the
+      requested names, subject to Dameng identifier rules.
 
 -  .. lco:: PRECISION
-      :choices: TRUE, FALSE
-      :default: TRUE
+      :choices: YES, NO
+      :default: YES
 
-      This may be "TRUE" to attempt to preserve field widths
-      and precisions for the creation and reading of Dameng layers.
+      Set to ``YES`` to preserve field widths and precisions when creating
+      and reading Dameng layers.
+
+-  .. lco:: DIM
+      :choices: XY, XYZ, XYM, XYZM, 2, 3, 4
+
+      Sets the coordinate dimension of the geometry column. ``XY`` and
+      ``2`` select two-dimensional geometry, ``XYZ`` and ``3`` add Z,
+      ``XYM`` adds M, and ``XYZM`` or ``4`` add both Z and M.
 
 -  .. lco:: GEOMETRY_NAME
-      :default: SHAPE
+      :default: wkb_geometry
 
-      This option specifies the name of the geometry
-      column. In Dameng, this column must be of a spatial type (e.g., GEOMETRY).
+      Name of the geometry column. The default is ``wkb_geometry`` for
+      ``GEOM_TYPE=geometry`` and ``the_geog`` for ``GEOM_TYPE=geography``.
 
 -  .. lco:: FID
-      :default: OGR_FID
+      :default: ogc_fid
 
-      This option specifies the name of the FID column.
+      Name of the FID column.
 
--  .. lco:: DIMENSION
-      :choices: 2, 3
-      :default: 2
+-  .. lco:: FID64
+      :choices: YES, NO
+      :default: NO
 
-      Specifies the dimension of the geometry column (2D or 3D).
+      Set to ``YES`` to create a 64-bit (``BIGINT``) FID column instead of
+      a 32-bit one.
 
-**Examples**
-------------
+-  .. lco:: DESCRIPTION
+      :type: string
 
-The following example datasource name opens the database with username *SYSDBA*,
-password *Password_123* on localhost port *5236*, targeting the *TEST_SCHEMA* schema,
-and enabling batch insertion of 1000 rows at a time.
+      Description stored for the layer.
 
-::
+Examples
+--------
 
-   DAMENG:"SYSDBA/Password_123@localhost:5236?SCHEMA=TEST_SCHEMA;1000"
+Create a table from a Shapefile in the selected schema and insert 500 rows
+per batch::
 
-The following example uses ogr2ogr to copy the world_borders layer from a shapefile
-into a Dameng table. It targets the default schema, overwrites the existing table
-*borders_dm*, and sets the geometry column name to *GEOMETRY*. Note that batch insertion
-is controlled via the datasource name, not the ogr2ogr flags.
+    ogr2ogr -f DAMENG \
+        "DAMENG:SYSDBA/Password_123@localhost:5236?SCHEMA=DATA_SCHEMA;500" \
+        world_borders.shp -nln borders_dm -lco GEOMETRY_NAME=geom
 
-::
+Display summary information for a layer::
 
-   ogr2ogr -f "Dameng" "DAMENG:SYSDBA/Password_123@localhost:5236;500" world_borders.shp -nln borders_dm -update -overwrite -lco GEOMETRY_NAME=GEOMETRY
+    ogrinfo "DAMENG:SYSDBA/Password_123@localhost:5236?SCHEMA=DATA_SCHEMA" \
+        borders_dm -so
 
-The following example uses ogrinfo to return summary information about the
-*borders_dm* layer located in the *DATA_SCHEMA* schema.
+Testing
+-------
 
-::
+The driver tests are skipped unless a connection string is provided in the
+``DAMENG_CONNECTION_STRING`` environment variable. The test suite creates
+uniquely named tables and removes them when it finishes, so it does not
+overwrite existing tables. Set the variable to a connection string such as::
 
-   ogrinfo "DAMENG:SYSDBA/Password_123@localhost:5236?SCHEMA=DATA_SCHEMA" borders_dm -so
+    DAMENG:SYSDBA/Password_123@localhost:5236
 
-       Layer name: borders_dm
-       Geometry: Polygon
-       Feature Count: 3784
-       Extent: (-180.000000, -90.000000) - (180.000000, 83.623596)
-       Layer SRS WKT:
-       GEOGCS["GCS_WGS_1984",
-           DATUM["WGS_1984",
-               SPHEROID["WGS_84",6378137,298.257223563]],
-           PRIMEM["Greenwich",0],
-           UNIT["Degree",0.017453292519943295]]
-       FID Column = OGR_FID
-       Geometry Column = GEOMETRY
-       cat: Real (0.0)
-       fips_cntry: String (80.0)
-       cntry_name: String (80.0)
-       area: Real (15.2)
-       pop_cntry: Real (15.2)
+Then run the tests from the ``autotest`` directory::
 
+    pytest ogr/ogr_dameng.py
