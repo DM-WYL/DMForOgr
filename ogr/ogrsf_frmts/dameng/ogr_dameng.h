@@ -198,6 +198,14 @@ class CPL_DLL OGRDAMENGStatement
     CPLErr Excute_for_fetchmany(const char *pszStatement);
     void Clean();
     char **SimpleFetchRow();
+
+    bool IsColumnNull(int iColumn) const
+    {
+        return col_len != nullptr && iColumn >= 0 &&
+               col_len[iColumn] != nullptr &&
+               col_len[iColumn][0] == DSQL_NULL_DATA;
+    }
+
     char ***Fetchmany(ulength *rows);
 
     int GetColCount() const

@@ -370,6 +370,97 @@ void OGRDAMENGTableLayer::SetGeometryInformation(DMGeomColumnDesc *pasDesc,
 }
 
 /************************************************************************/
+/*                    OGRDAMENGSetFieldTypeFromSQL()                    */
+/************************************************************************/
+
+static void OGRDAMENGSetFieldTypeFromSQL(OGRFieldDefn &oField,
+                                         const char *pszType, int nLength,
+                                         int nScale)
+{
+    if (pszType == nullptr)
+        return;
+
+    if (EQUAL(pszType, "INT") || EQUAL(pszType, "INTEGER") ||
+        EQUAL(pszType, "PLS_INTEGER"))
+    {
+        oField.SetType(OFTInteger);
+    }
+    else if (EQUAL(pszType, "BIGINT"))
+    {
+        oField.SetType(OFTInteger64);
+    }
+    else if (EQUAL(pszType, "SMALLINT") || EQUAL(pszType, "TINYINT") ||
+             EQUAL(pszType, "BYTE"))
+    {
+        oField.SetType(OFTInteger);
+        oField.SetSubType(OFSTInt16);
+        oField.SetWidth(5);
+    }
+    else if (EQUAL(pszType, "BIT") || EQUAL(pszType, "BOOL") ||
+             EQUAL(pszType, "BOOLEAN"))
+    {
+        oField.SetType(OFTInteger);
+        oField.SetSubType(OFSTBoolean);
+        oField.SetWidth(1);
+    }
+    else if (EQUAL(pszType, "REAL") || EQUAL(pszType, "BINARY_FLOAT"))
+    {
+        oField.SetType(OFTReal);
+        oField.SetSubType(OFSTFloat32);
+    }
+    else if (EQUAL(pszType, "DOUBLE") || EQUAL(pszType, "FLOAT") ||
+             EQUAL(pszType, "BINARY_DOUBLE"))
+    {
+        oField.SetType(OFTReal);
+    }
+    else if (EQUAL(pszType, "NUMERIC") || EQUAL(pszType, "DECIMAL") ||
+             EQUAL(pszType, "DEC") || EQUAL(pszType, "NUMBER"))
+    {
+        if (nScale > 0)
+        {
+            oField.SetType(OFTReal);
+            if (nLength > 0)
+                oField.SetWidth(nLength);
+            oField.SetPrecision(nScale);
+        }
+        else
+        {
+            oField.SetType(nLength > 0 && nLength < 10 ? OFTInteger
+                                                       : OFTInteger64);
+            if (nLength > 0 && nLength < 38)
+                oField.SetWidth(nLength);
+        }
+    }
+    else if (EQUAL(pszType, "VARCHAR") || EQUAL(pszType, "VARCHAR2") ||
+             EQUAL(pszType, "CHAR") || EQUAL(pszType, "TEXT") ||
+             EQUAL(pszType, "CLOB"))
+    {
+        oField.SetType(OFTString);
+        if (nLength > 0 && nLength < 10485760)
+            oField.SetWidth(nLength);
+    }
+    else if (EQUAL(pszType, "BLOB") || EQUAL(pszType, "BINARY") ||
+             EQUAL(pszType, "VARBINARY") || EQUAL(pszType, "IMAGE") ||
+             EQUAL(pszType, "RAW"))
+    {
+        oField.SetType(OFTBinary);
+    }
+    else if (EQUAL(pszType, "DATE"))
+    {
+        oField.SetType(OFTDate);
+    }
+    else if (EQUAL(pszType, "TIME"))
+    {
+        oField.SetType(OFTTime);
+    }
+    else if (STARTS_WITH_CI(pszType, "DATETIME") ||
+             STARTS_WITH_CI(pszType, "TIMESTAMP"))
+    {
+        oField.SetType(OFTDateTime);
+    }
+}
+
+/************************************************************************/
 /*                        ReadTableDefinition()                         */
 /*                                                                      */
 /*      Build a schema from the named table.  Done by querying the      */
@@ -427,45 +518,40 @@ int OGRDAMENGTableLayer::ReadTableDefinition()
     /*      Identify the integer primary key.                               */
     /* -------------------------------------------------------------------- */
 
-    const char *pszTypnameEqualAnyClause =
-        "ANY('INT', 'BIGINT', 'SMALLINT', 'INTEGER')";
-
-    osCommand.Printf("SELECT c.NAME, c.COLID, c.TYPE$ "
-                     "FROM SYSCOLUMNS c "
-                     "JOIN SYSOBJECTS o ON o.ID = c.ID "
-                     "WHERE c.ID = %u AND c.TYPE$ = %s "
-                     "ORDER BY c.COLID",
-                     nTableOID, pszTypnameEqualAnyClause);
+    osCommand.Printf(
+        "SELECT cc.COLUMN_NAME, sc.TYPE$ "
+        "FROM ALL_CONS_COLUMNS cc "
+        "JOIN ALL_CONSTRAINTS c ON c.OWNER = cc.OWNER AND "
+        "c.CONSTRAINT_NAME = cc.CONSTRAINT_NAME "
+        "JOIN SYSCOLUMNS sc ON sc.ID = %u AND sc.NAME = cc.COLUMN_NAME "
+        "WHERE c.CONSTRAINT_TYPE = 'P' AND c.TABLE_NAME = '%s' AND "
+        "c.OWNER = '%s' AND "
+        "sc.TYPE$ IN ('INT', 'BIGINT', 'SMALLINT', 'INTEGER') "
+        "ORDER BY cc.POSITION",
+        nTableOID, pszTableName, pszSchemaName);
 
     eErr = oCommand.Execute(osCommand);
     hResult = oCommand.SimpleFetchRow();
 
-    if (hResult)
+    if (hResult && hResult[0])
     {
-        if (hResult[0])
-        {
-            osPrimaryKey.Printf("%s", hResult[0]);
-            const char *pszFIDType = hResult[2];
-            CPLDebug("DM", "Primary key name (FID): %s, type : %s",
-                     osPrimaryKey.c_str(), pszFIDType);
-            if (oCommand.SimpleFetchRow())
-                CPLError(CE_Warning, CPLE_AppDefined,
-                         "Multi-column primary key in \'%s\' detected but not "
-                         "supported.",
-                         pszTableName);
-        }
-    }
-    else
-    {
-        CPLError(CE_Failure, CPLE_AppDefined,
-                 "Identify the integer primary key Failed");
+        osPrimaryKey.Printf("%s", hResult[0]);
+        const char *pszFIDType = hResult[1];
+        CPLDebug("DM", "Primary key name (FID): %s, type : %s",
+                 osPrimaryKey.c_str(), pszFIDType);
+        if (oCommand.SimpleFetchRow())
+            CPLError(CE_Warning, CPLE_AppDefined,
+                     "Multi-column primary key in \'%s\' detected but not "
+                     "supported.",
+                     pszTableName);
     }
 
     /* -------------------------------------------------------------------- */
     /*      Fire off commands to get back the columns of the table.         */
     /* -------------------------------------------------------------------- */
     osCommand.Printf(
-        "SELECT c.NAME, c.TYPE$, c.NULLABLE$, c.DEFVAL, i.UNIQUENESS "
+        "SELECT c.NAME, c.TYPE$, c.NULLABLE$, c.DEFVAL, i.UNIQUENESS, "
+        "c.LENGTH$, c.SCALE "
         "FROM SYSCOLUMNS c "
         "JOIN SYSOBJECTS o ON o.ID = c.ID "
         "LEFT JOIN "
@@ -497,7 +583,10 @@ int OGRDAMENGTableLayer::ReadTableDefinition()
     {
         OGRFieldDefn oField(hResult[0], OFTString);
         const char *type = hResult[1];
-        typid = atoi(type + 5);
+        if (STARTS_WITH_CI(type, "CLASS"))
+            typid = atoi(type + 5);
+        else
+            typid = 0;
         const char *pszType;
         if (typid >= NDCT_CLSID_GEO2_ST_GEOMETRY &&
             typid <= NDCT_CLSID_GEO2_ST_TIN)
@@ -508,8 +597,9 @@ int OGRDAMENGTableLayer::ReadTableDefinition()
             pszType = type;
         const char *pszNotNull = hResult[2];
         const char *pszDefault = hResult[3];
-        const char *pszIsUnique = hResult[4] ? nullptr : hResult[4];
-        if (pszNotNull && EQUAL(pszNotNull, "Y"))
+        const char *pszIsUnique =
+            !oCommand.IsColumnNull(4) ? hResult[4] : nullptr;
+        if (pszNotNull && EQUAL(pszNotNull, "N"))
             oField.SetNullable(FALSE);
         if (pszIsUnique && EQUAL(pszIsUnique, "UNIQUE"))
             oField.SetUnique(TRUE);
@@ -562,7 +652,13 @@ int OGRDAMENGTableLayer::ReadTableDefinition()
             continue;
         }
 
-        if (pszDefault)
+        const int nLength =
+            !oCommand.IsColumnNull(5) && hResult[5] ? atoi(hResult[5]) : 0;
+        const int nScale =
+            !oCommand.IsColumnNull(6) && hResult[6] ? atoi(hResult[6]) : 0;
+        OGRDAMENGSetFieldTypeFromSQL(oField, pszType, nLength, nScale);
+
+        if (pszDefault && !oCommand.IsColumnNull(3))
             oField.SetDefault(pszDefault);
 
         poFeatureDefn->AddFieldDefn(&oField);

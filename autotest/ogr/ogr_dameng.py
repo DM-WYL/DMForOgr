@@ -1,4 +1,4 @@
-#!/usr/bin/env pytest
+#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 ###############################################################################
 # $Id$
@@ -27,6 +27,7 @@
 ###############################################################################
 
 import os
+import uuid
 
 import gdaltest
 import ogrtest
@@ -42,392 +43,427 @@ pytestmark = [
     pytest.mark.require_driver("DAMENG"),
 ]
 
+# Use a unique table prefix so that a test run never overwrites existing
+# tables, and so that several pytest workers can use the same database.
+_TABLE_PREFIX = f"dm_autotest_{uuid.uuid4().hex[:8]}"
+_CREATED_TABLES = set()
 
-@pytest.fixture(scope="module", autouse=True)
-def setup_and_cleanup():
+_WKT_TEST_CASES = ["10", "2", "1", "4", "5", "6"]
+
+
+def _table_name(suffix):
+    return f"{_TABLE_PREFIX}_{suffix}"
+
+
+def _create_layer(dm_ds, suffix, **kwargs):
+    name = _table_name(suffix)
+    layer = dm_ds.CreateLayer(name, **kwargs)
+    assert layer is not None, f"CreateLayer({name}) failed"
+    _CREATED_TABLES.add(name)
+    return layer
+
+
+def _open_read_only():
+    ds = ogr.Open(os.environ["DAMENG_CONNECTION_STRING"], update=0)
+    assert ds is not None, "Could not reopen DAMENG dataset"
+    return ds
+
+
+@pytest.fixture(scope="module")
+def dm_ds():
     dm_dsname = os.environ.get("DAMENG_CONNECTION_STRING")
     if not dm_dsname:
         pytest.skip("Please set DAMENG_CONNECTION_STRING environment variable.")
 
     with gdaltest.disable_exceptions():
-        gdaltest.dm_ds = ogr.Open(dm_dsname, update=1)
+        ds = ogr.Open(dm_dsname, update=1)
 
-    if gdaltest.dm_ds is None:
+    if ds is None:
         pytest.skip(f"Failed to connect to database: {dm_dsname}")
 
-    yield  # Run tests
+    yield ds
 
-    # Cleanup after tests
-    cleanup_tables()
-    gdaltest.dm_ds = None
-    gdaltest.shp_ds = None
+    for table in sorted(_CREATED_TABLES):
+        with gdal.quiet_errors():
+            ds.ExecuteSQL(f'DROP TABLE IF EXISTS "{table}"')
+    _CREATED_TABLES.clear()
+    ds = None
 
 
-def cleanup_tables():
-    """Drop tables created during testing"""
-    if gdaltest.dm_ds is None:
-        return
+@pytest.fixture(scope="module")
+def poly_layer(dm_ds):
+    """Create the common test layer used by the import/filter/SQL tests."""
 
-    tables_to_drop = [
-        '"tpoly"',
-        '"xpoly"',
-        '"testsrs"',
-        '"testsrs2"',
-        '"geom_test"',
-        '"testdate"',
-        '"dm_test_20"',
-        '"dm_test_21"',
-        '"test_POINT"',
-        '"test_LINESTRING"',
-        '"test_POLYGON"',
-        '"test_MULTIPOINT"',
-        '"test_MULTILINESTRING"',
-        '"test_MULTIPOLYGON"',
-        '"test_GEOMETRYCOLLECTION"',
-        '"test_NONE"',
-    ]
+    layer = _create_layer(dm_ds, "poly", options=["OVERWRITE=YES"])
+    ogrtest.quick_create_layer_def(
+        layer,
+        [("AREA", ogr.OFTReal), ("EAS_ID", ogr.OFTInteger), ("PRFEDEA", ogr.OFTString)],
+    )
 
-    for table in tables_to_drop:
-        try:
-            with gdal.quiet_errors():
-                gdaltest.dm_ds.ExecuteSQL(f"DROP TABLE IF EXISTS {table}")
-        except Exception:
-            pass
+    shp_ds = ogr.Open("data/poly.shp")
+    assert shp_ds is not None, "Cannot find test data: data/poly.shp"
+    try:
+        shp_layer = shp_ds.GetLayer(0)
+        for src_feat in shp_layer:
+            dst_feat = ogr.Feature(feature_def=layer.GetLayerDefn())
+            dst_feat.SetFrom(src_feat)
+            assert layer.CreateFeature(dst_feat) == ogr.OGRERR_NONE
+    finally:
+        shp_ds = None
+
+    # Record geometries used by the geometry-type test in the same layer.
+    for item in _WKT_TEST_CASES:
+        with open(f"data/wkb_wkt/{item}.wkt") as wkt_file:
+            geom = ogr.CreateGeometryFromWkt(wkt_file.read())
+        assert geom is not None
+        dst_feat = ogr.Feature(feature_def=layer.GetLayerDefn())
+        dst_feat.SetGeometryDirectly(geom)
+        dst_feat.SetField("PRFEDEA", item)
+        assert layer.CreateFeature(dst_feat) == ogr.OGRERR_NONE
+
+    layer.ResetReading()
+    return layer
 
 
 ###############################################################################
 # 1. Create Dameng table and import poly.shp data
+
+
 @gdaltest.disable_exceptions()
-def test_dameng_1_create_table_and_import():
+def test_dameng_1_create_table_and_import(poly_layer):
     """Test creating a Dameng table and importing Shapefile data"""
 
-    # Clean up any existing table
-    with gdal.quiet_errors():
-        gdaltest.dm_ds.ExecuteSQL('DROP TABLE IF EXISTS "tpoly"')
+    assert poly_layer.GetFIDColumn() == "ogc_fid"
+    assert poly_layer.GetFeatureCount() == 10 + len(_WKT_TEST_CASES)
 
-    # Create layer
-    gdaltest.dm_lyr = gdaltest.dm_ds.CreateLayer("tpoly", options=["OVERWRITE=TRUE"])
-
-    # Define fields
-    ogrtest.quick_create_layer_def(
-        gdaltest.dm_lyr,
-        [("AREA", ogr.OFTReal), ("EAS_ID", ogr.OFTInteger), ("PRFEDEA", ogr.OFTString)],
-    )
-
-    # Import poly.shp data
-    shp_ds = ogr.Open("data/poly.shp")
-    if shp_ds is None:
-        pytest.skip("Cannot find test data: data/poly.shp")
-
-    gdaltest.shp_ds = shp_ds
-    shp_lyr = shp_ds.GetLayer(0)
-
-    gdaltest.poly_feat = []
-
-    # Copy features
-    for feat in shp_lyr:
-        gdaltest.poly_feat.append(feat)
-
-        dst_feat = ogr.Feature(feature_def=gdaltest.dm_lyr.GetLayerDefn())
-        dst_feat.SetFrom(feat)
-        gdaltest.dm_lyr.CreateFeature(dst_feat)
-
-    # Test updating a non-existing feature
-    shp_lyr.ResetReading()
-    feat = shp_lyr.GetNextFeature()
+    # Test updating and deleting a non-existing feature.
+    feat = poly_layer.GetNextFeature()
+    assert feat is not None
     feat.SetFID(-10)
     assert (
-        gdaltest.dm_lyr.SetFeature(feat) == ogr.OGRERR_NON_EXISTING_FEATURE
+        poly_layer.SetFeature(feat) == ogr.OGRERR_NON_EXISTING_FEATURE
     ), "Expected failure of SetFeature()."
-
-    # Test deleting a non-existing feature
     assert (
-        gdaltest.dm_lyr.DeleteFeature(-10) == ogr.OGRERR_NON_EXISTING_FEATURE
+        poly_layer.DeleteFeature(-10) == ogr.OGRERR_NON_EXISTING_FEATURE
     ), "Expected failure of DeleteFeature()."
+    assert poly_layer.GetFeature(-10) is None
+    poly_layer.ResetReading()
 
 
 ###############################################################################
 # 2. Verify imported data
 
 
-def test_dameng_2_verify_imported_data():
+def test_dameng_2_verify_imported_data(poly_layer):
     """Verify data imported into the Dameng table"""
 
     expected_ids = [168, 169, 166, 158, 165]
 
-    # Set attribute filter
-    gdaltest.dm_lyr.SetAttributeFilter("EAS_ID < 170")
+    with ogrtest.attribute_filter(poly_layer, "EAS_ID < 170"):
+        ogrtest.check_features_against_list(poly_layer, "EAS_ID", expected_ids)
 
-    # Verify attribute values
-    ogrtest.check_features_against_list(gdaltest.dm_lyr, "EAS_ID", expected_ids)
+    poly_layer.ResetReading()
 
-    gdaltest.dm_lyr.SetAttributeFilter(None)
+    shp_ds = ogr.Open("data/poly.shp")
+    assert shp_ds is not None
+    try:
+        shp_layer = shp_ds.GetLayer(0)
+        for src_feat in shp_layer:
+            read_feat = poly_layer.GetNextFeature()
+            assert read_feat is not None
 
-    # Verify geometry and attributes
-    for i in range(len(gdaltest.poly_feat)):
-        orig_feat = gdaltest.poly_feat[i]
-        read_feat = gdaltest.dm_lyr.GetNextFeature()
+            ref_geom = src_feat.GetGeometryRef().Clone()
+            ref_geom.SetCoordinateDimension(2)
+            ogrtest.check_feature_geometry(read_feat, ref_geom, max_error=0.000000001)
 
-        # Verify geometry
-        ref_geom = orig_feat.GetGeometryRef()
-        ref_geom.SetCoordinateDimension(2)
-        ogrtest.check_feature_geometry(read_feat, ref_geom, max_error=0.000000001)
+            for field_idx in range(3):
+                assert src_feat.GetField(field_idx) == read_feat.GetField(
+                    field_idx
+                ), f"Field {field_idx} value mismatch"
+    finally:
+        shp_ds = None
 
-        # Verify attributes
-        for fld in range(3):
-            assert orig_feat.GetField(fld) == read_feat.GetField(
-                fld
-            ), f"Field {fld} value mismatch"
-
-    gdaltest.poly_feat = None
-    gdaltest.shp_ds = None
+    poly_layer.ResetReading()
 
 
 ###############################################################################
 # 3. Test various geometry types
 
 
-def test_dameng_3_geometry_types():
+def test_dameng_3_geometry_types(poly_layer):
     """Test writing and reading various WKT geometry types"""
 
-    wkt_test_cases = ["10", "2", "1", "3d_1", "4", "5", "6"]
+    for item in _WKT_TEST_CASES:
+        with open(f"data/wkb_wkt/{item}.wkt") as wkt_file:
+            geom = ogr.CreateGeometryFromWkt(wkt_file.read())
+        geom.CloseRings()
 
-    for item in wkt_test_cases:
-        # Create geometry object
-        wkt = open("data/wkb_wkt/" + item + ".wkt").read()
-        geom = ogr.CreateGeometryFromWkt(wkt)
+        poly_layer.ResetReading()
+        with ogrtest.attribute_filter(poly_layer, "PRFEDEA = '%s'" % item):
+            feat_read = poly_layer.GetNextFeature()
 
-        # Create and write feature
-        dst_feat = ogr.Feature(feature_def=gdaltest.dm_lyr.GetLayerDefn())
-        dst_feat.SetGeometryDirectly(geom)
-        dst_feat.SetField("PRFEDEA", item)
-        gdaltest.dm_lyr.CreateFeature(dst_feat)
-
-        # Read and verify
-        gdaltest.dm_lyr.SetAttributeFilter("PRFEDEA = '%s'" % item)
-        feat_read = gdaltest.dm_lyr.GetNextFeature()
-
+        assert feat_read is not None
         ogrtest.check_feature_geometry(feat_read, geom)
+
+    poly_layer.ResetReading()
 
 
 ###############################################################################
 # 4. Test SQL queries
 
 
-def test_dameng_4_sql_queries():
+def test_dameng_4_sql_queries(dm_ds, poly_layer):
     """Test SQL query functionality in Dameng database"""
 
     expect = [None, 179, 173, 172, 171, 170, 169, 168, 166, 165, 158]
 
-    sql_lyr = gdaltest.dm_ds.ExecuteSQL(
-        'SELECT DISTINCT eas_id FROM "tpoly" ORDER BY eas_id DESC'
+    sql_lyr = dm_ds.ExecuteSQL(
+        f'SELECT DISTINCT eas_id FROM "{poly_layer.GetName()}" ORDER BY eas_id DESC'
     )
-    assert sql_lyr.GetLayerDefn().GetGeomFieldCount() == 0
-
-    ogrtest.check_features_against_list(sql_lyr, "eas_id", expect)
-
-    gdaltest.dm_ds.ReleaseResultSet(sql_lyr)
+    assert sql_lyr is not None
+    try:
+        assert sql_lyr.GetLayerDefn().GetGeomFieldCount() == 0
+        ogrtest.check_features_against_list(sql_lyr, "eas_id", expect)
+    finally:
+        dm_ds.ReleaseResultSet(sql_lyr)
 
 
 ###############################################################################
 # 5. Test spatial SQL queries
 
 
-def test_dameng_5_sql_queries_with_geometry():
+def test_dameng_5_sql_queries_with_geometry(dm_ds, poly_layer):
     """Test SQL queries with geometry in Dameng database"""
 
-    sql_lyr = gdaltest.dm_ds.ExecuteSQL("SELECT * FROM \"tpoly\" where prfedea = '2'")
-    assert sql_lyr.GetLayerDefn().GetGeomFieldCount() == 1
-
+    sql_lyr = dm_ds.ExecuteSQL(
+        f"SELECT * FROM \"{poly_layer.GetName()}\" where prfedea = '2'"
+    )
+    assert sql_lyr is not None
     try:
+        assert sql_lyr.GetLayerDefn().GetGeomFieldCount() == 1
+
         ogrtest.check_features_against_list(sql_lyr, "PRFEDEA", ["2"])
         sql_lyr.ResetReading()
         feat_read = sql_lyr.GetNextFeature()
+        assert feat_read is not None
         geom = feat_read.GetGeometryRef()
         ogrtest.check_feature_geometry(
             geom,
-            "MULTILINESTRING ((5.00121349 2.99853132,5.00121349 1.99853133),(5.00121349 1.99853133,5.00121349 0.99853133),(3.00121351 1.99853127,5.00121349 1.99853133),(5.00121349 1.99853133,6.00121348 1.99853135))",
+            "MULTILINESTRING ((5.00121349 2.99853132,5.00121349 1.99853133),"
+            "(5.00121349 1.99853133,5.00121349 0.99853133),"
+            "(3.00121351 1.99853127,5.00121349 1.99853133),"
+            "(5.00121349 1.99853133,6.00121348 1.99853135))",
             max_error=1e-3,
         )
     finally:
-        gdaltest.dm_ds.ReleaseResultSet(sql_lyr)
+        dm_ds.ReleaseResultSet(sql_lyr)
 
 
 ###############################################################################
-# 6. Test spatial filtering
+# 6. Test spatial and attribute filters
 
 
-def test_dameng_6_spatial_filter():
-    """Test spatial filtering functionality in Dameng database"""
+def test_dameng_6_spatial_filter(dm_ds):
+    """Test spatial filters and their combination with attribute filters"""
 
-    # Create spatial filter geometry
-    filter_geom = ogr.CreateGeometryFromWkt(
-        "POLYGON ((479000 4763000, 481000 4763000, 481000 4764000, 479000 4764000, 479000 4763000))"
-    )
+    lyr = _create_layer(dm_ds, "spatial", geom_type=ogr.wkbPoint)
+    assert lyr.CreateField(ogr.FieldDefn("CASE_ID", ogr.OFTInteger)) == 0
 
-    gdaltest.dm_lyr.SetSpatialFilter(filter_geom)
+    for i in range(5):
+        feat = ogr.Feature(lyr.GetLayerDefn())
+        feat.SetField("CASE_ID", i)
+        feat.SetGeometryDirectly(ogr.CreateGeometryFromWkt(f"POINT ({i * 10} 0)"))
+        assert lyr.CreateFeature(feat) == ogr.OGRERR_NONE
 
-    # Get number of filtered features
-    filtered_count = gdaltest.dm_lyr.GetFeatureCount()
-    assert filtered_count >= 0, "Spatial filter query failed"
+    assert lyr.GetFeatureCount() == 5
+    assert lyr.GetExtent(True) == pytest.approx((0.0, 40.0, 0.0, 0.0))
 
-    # Reset spatial filter
-    gdaltest.dm_lyr.SetSpatialFilter(None)
+    with ogrtest.spatial_filter(lyr, 5, -1, 25, 1):
+        assert lyr.GetFeatureCount() == 2
+        lyr.ResetReading()
+        assert sorted(feat.GetField("CASE_ID") for feat in lyr) == [1, 2]
 
-    # Verify all features can be retrieved after reset
-    total_count = gdaltest.dm_lyr.GetFeatureCount()
-    assert (
-        total_count >= filtered_count
-    ), "Feature count should increase after resetting filter"
+    assert lyr.GetFeatureCount() == 5
+
+    with ogrtest.attribute_filter(lyr, "CASE_ID > 1"):
+        assert lyr.GetFeatureCount() == 3
+        with ogrtest.spatial_filter(lyr, 5, -1, 25, 1):
+            assert lyr.GetFeatureCount() == 1
 
 
 ###############################################################################
 # 7. Test coordinate system support
 
 
-def test_dameng_7_coordinate_systems():
-    """Test coordinate system support in Dameng database"""
+def test_dameng_7_coordinate_systems(dm_ds):
+    """Test creating and reopening a layer with a spatial reference"""
 
-    # Clean up test table
-    with gdal.quiet_errors():
-        gdaltest.dm_ds.ExecuteSQL("DROP TABLE IF EXISTS testsrs")
-
-    # Create WGS84 spatial reference
     srs = osr.SpatialReference()
     srs.SetWellKnownGeogCS("WGS84")
     srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
 
-    # Create layer with spatial reference
-    dm_lyr2 = gdaltest.dm_ds.CreateLayer(
-        "testsrs", srs=srs, geom_type=ogr.wkbPoint, options=["OVERWRITE=YES"]
+    layer = _create_layer(
+        dm_ds,
+        "srs",
+        srs=srs,
+        geom_type=ogr.wkbPoint,
+        options=["OVERWRITE=YES", "GEOMETRY_NAME=geom"],
     )
+    assert layer.CreateField(ogr.FieldDefn("NAME", ogr.OFTString)) == 0
 
-    # Create fields
-    ogrtest.quick_create_layer_def(dm_lyr2, [("name", ogr.OFTString)])
+    feat = ogr.Feature(layer.GetLayerDefn())
+    feat.SetField("NAME", "test_point")
+    feat.SetGeometryDirectly(ogr.CreateGeometryFromWkt("POINT (116.0 39.0)"))
+    assert layer.CreateFeature(feat) == ogr.OGRERR_NONE
+    layer.SyncToDisk()
+    layer_name = layer.GetName()
 
-    # Add test feature
-    feat = ogr.Feature(dm_lyr2.GetLayerDefn())
-    feat.SetField("name", "test_point")
-    point_geom = ogr.CreateGeometryFromWkt("POINT (116.0 39.0)")
-    feat.SetGeometry(point_geom)
-    dm_lyr2.CreateFeature(feat)
+    ds_read = _open_read_only()
+    try:
+        layer_read = ds_read.GetLayerByName(layer_name)
+        assert layer_read is not None
+        assert layer_read.GetLayerDefn().GetGeomFieldDefn(0).GetNameRef() == "geom"
 
-    # Verify spatial reference
-    srs2 = dm_lyr2.GetSpatialRef()
-    assert srs2 is not None, "Layer should have a spatial reference"
+        srs_read = layer_read.GetSpatialRef()
+        assert srs_read is not None, "Layer should have a spatial reference"
+        assert srs_read.IsSame(srs), "Spatial references do not match"
 
-    # For Dameng, specific EPSG codes might be required
-    wkt1 = srs.ExportToWkt()
-    wkt2 = srs2.ExportToWkt()
-    assert srs2.IsSame(
-        srs
-    ), f"Spatial references do not match\n Original: {wkt1}\n Read: {wkt2}"
+        feat_read = layer_read.GetNextFeature()
+        assert feat_read is not None
+        geom_read = feat_read.GetGeometryRef()
+        assert geom_read is not None
+        assert geom_read.GetSpatialReference() is not None
+        assert geom_read.GetSpatialReference().IsSame(srs)
+        ogrtest.check_feature_geometry(geom_read, "POINT (116 39)")
+    finally:
+        ds_read = None
 
 
 ###############################################################################
 # 8. Test date/time fields
 
 
-def test_dameng_8_datetime_fields():
-    """Test date/time field support in Dameng database"""
+def test_dameng_8_datetime_fields(dm_ds):
+    """Test date/time fields and their round-trip after reopening"""
 
-    # Clean up test table
-    with gdal.quiet_errors():
-        gdaltest.dm_ds.ExecuteSQL("DROP TABLE IF EXISTS testdate")
+    layer = _create_layer(dm_ds, "datetime", geom_type=ogr.wkbNone)
+    for name, field_type in [
+        ("date_field", ogr.OFTDate),
+        ("time_field", ogr.OFTTime),
+        ("datetime_field", ogr.OFTDateTime),
+        ("string_field", ogr.OFTString),
+    ]:
+        assert layer.CreateField(ogr.FieldDefn(name, field_type)) == 0
 
-    # Create layer with date fields
-    lyr = gdaltest.dm_ds.CreateLayer(
-        "testdate", geom_type=ogr.wkbNone, options=["OVERWRITE=YES"]
-    )
-
-    # Add various date fields
-    lyr.CreateField(ogr.FieldDefn("date_field", ogr.OFTDate))
-    lyr.CreateField(ogr.FieldDefn("time_field", ogr.OFTTime))
-    lyr.CreateField(ogr.FieldDefn("datetime_field", ogr.OFTDateTime))
-    lyr.CreateField(ogr.FieldDefn("string_field", ogr.OFTString))
-
-    # Add test data
-    feat = ogr.Feature(lyr.GetLayerDefn())
-    feat.SetField("date_field", "2023-12-01")
-    feat.SetField("time_field", "14:30:45")
-    feat.SetField("datetime_field", "2023-12-01 14:30:45")
+    feat = ogr.Feature(layer.GetLayerDefn())
+    feat.SetField("date_field", "2024-02-03")
+    feat.SetField("time_field", "14:15:16")
+    feat.SetField("datetime_field", "2024-02-03 14:15:16")
     feat.SetField("string_field", "test")
-    lyr.CreateFeature(feat)
+    assert layer.CreateFeature(feat) == ogr.OGRERR_NONE
+    layer.SyncToDisk()
 
-    # Verify field types
-    lyr_def = lyr.GetLayerDefn()
-    assert lyr_def.GetFieldDefn(0).GetType() == ogr.OFTDate
-    assert lyr_def.GetFieldDefn(1).GetType() == ogr.OFTTime
-    assert lyr_def.GetFieldDefn(2).GetType() == ogr.OFTDateTime
+    ds_read = _open_read_only()
+    try:
+        layer_read = ds_read.GetLayerByName(layer.GetName())
+        assert layer_read is not None
+        lyr_def = layer_read.GetLayerDefn()
+        assert lyr_def.GetFieldDefn(0).GetType() == ogr.OFTDate
+        assert lyr_def.GetFieldDefn(1).GetType() == ogr.OFTTime
+        assert lyr_def.GetFieldDefn(2).GetType() == ogr.OFTDateTime
+        assert lyr_def.GetFieldDefn(3).GetType() == ogr.OFTString
 
-    # Sync to disk
-    lyr.SyncToDisk()
+        feat_read = layer_read.GetNextFeature()
+        assert feat_read is not None
+        assert list(feat_read.GetFieldAsDateTime("date_field")[:6]) == [
+            2024,
+            2,
+            3,
+            0,
+            0,
+            0.0,
+        ]
+        assert list(feat_read.GetFieldAsDateTime("time_field")[:6]) == [
+            0,
+            0,
+            0,
+            14,
+            15,
+            16.0,
+        ]
+        assert list(feat_read.GetFieldAsDateTime("datetime_field")[:6]) == [
+            2024,
+            2,
+            3,
+            14,
+            15,
+            16.0,
+        ]
+        assert feat_read.GetField("string_field") == "test"
+    finally:
+        ds_read = None
 
 
 ###############################################################################
-# 9. Test NOT NULL constraints and default values
+# 9. Test field nullability and default metadata
 
 
-def test_dameng_9_constraints_and_defaults():
-    """Test field constraints and default values in Dameng database"""
+def test_dameng_9_constraints_and_defaults(dm_ds):
+    """Test field nullability and default metadata after reopening"""
 
-    # Clean up test table
-    with gdal.quiet_errors():
-        gdaltest.dm_ds.ExecuteSQL("DROP TABLE IF EXISTS dm_test_20")
+    layer = _create_layer(dm_ds, "constraints", geom_type=ogr.wkbPoint)
 
-    # Create layer with NOT NULL geometry
-    lyr = gdaltest.dm_ds.CreateLayer(
-        "dm_test_20",
-        geom_type=ogr.wkbPoint,
-        options=["OVERWRITE=YES", "GEOMETRY_NULLABLE=NO"],
-    )
-
-    # Create NOT NULL field
     field_defn = ogr.FieldDefn("required_field", ogr.OFTString)
-    field_defn.SetNullable(0)  # NOT NULL
-    lyr.CreateField(field_defn)
+    field_defn.SetNullable(0)
+    assert layer.CreateField(field_defn) == 0
 
-    # Create nullable field
-    field_defn2 = ogr.FieldDefn("optional_field", ogr.OFTString)
-    field_defn2.SetNullable(1)  # Nullable
-    lyr.CreateField(field_defn2)
+    field_defn2 = ogr.FieldDefn("default_field", ogr.OFTInteger)
+    field_defn2.SetDefault("42")
+    assert layer.CreateField(field_defn2) == 0
 
-    # Add test feature (must provide geometry and required field)
-    feat = ogr.Feature(lyr.GetLayerDefn())
+    feat = ogr.Feature(layer.GetLayerDefn())
     feat.SetField("required_field", "required_value")
     feat.SetGeometryDirectly(ogr.CreateGeometryFromWkt("POINT (0 0)"))
-    result = lyr.CreateFeature(feat)
-    assert result == ogr.OGRERR_NONE, "Creating valid feature should succeed"
+    assert layer.CreateFeature(feat) == ogr.OGRERR_NONE
+    layer.SyncToDisk()
 
-    lyr.SyncToDisk()
+    ds_read = _open_read_only()
+    try:
+        layer_read = ds_read.GetLayerByName(layer.GetName())
+        assert layer_read is not None
+        lyr_def = layer_read.GetLayerDefn()
+        assert not lyr_def.GetFieldDefn(0).IsNullable()
+        assert lyr_def.GetFieldDefn(1).IsNullable()
+        assert lyr_def.GetFieldDefn(1).GetDefault() == "42"
+
+        feat_read = layer_read.GetNextFeature()
+        assert feat_read is not None
+        assert feat_read.GetField("required_field") == "required_value"
+    finally:
+        ds_read = None
 
 
 ###############################################################################
 # 10. Test error handling
+
+
 @gdaltest.disable_exceptions()
-def test_dameng_10_error_handling():
+def test_dameng_10_error_handling(dm_ds):
     """Test error handling in Dameng driver"""
 
     # Test invalid SQL
     with gdal.quiet_errors():
-        invalid_lyr = gdaltest.dm_ds.ExecuteSQL("SELECT * FROM non_existent_table")
-
+        invalid_lyr = dm_ds.ExecuteSQL("SELECT * FROM non_existent_table")
     assert invalid_lyr is None, "Invalid SQL should return None"
 
-    # Test invalid geometry
+    # Test invalid geometry WKT
     with gdal.quiet_errors():
         invalid_geom = ogr.CreateGeometryFromWkt("INVALID WKT")
-        if invalid_geom is not None:
-            feat = ogr.Feature(gdaltest.dm_lyr.GetLayerDefn())
-            feat.SetGeometry(invalid_geom)
-            result = gdaltest.dm_lyr.CreateFeature(feat)
-            assert result != ogr.OGRERR_NONE, "Inserting invalid geometry should fail"
+    assert invalid_geom is None, "Invalid WKT should not create a geometry"
 
     # Test invalid connection
     with gdal.quiet_errors():
-        invalid_ds = ogr.Open(
-            "DM:invalid_user/invalid_password@invalid_host:invalid_port"
-        )
+        invalid_ds = ogr.Open("DAMENG:invalid_user/invalid_password@127.0.0.1:1")
     assert invalid_ds is None, "Invalid connection should return None."
 
 
@@ -436,58 +472,314 @@ def test_dameng_10_error_handling():
 
 
 @gdaltest.disable_exceptions()
-def test_dameng_11_crud_operations():
+def test_dameng_11_crud_operations(dm_ds):
     """Test CRUD operations in Dameng database"""
 
-    # Clean up test table
-    with gdal.quiet_errors():
-        gdaltest.dm_ds.ExecuteSQL("DROP TABLE IF EXISTS crud_test")
+    crud_lyr = _create_layer(dm_ds, "crud", geom_type=ogr.wkbPoint)
+    assert crud_lyr.CreateField(ogr.FieldDefn("NAME", ogr.OFTString)) == 0
+    assert crud_lyr.CreateField(ogr.FieldDefn("VALUE", ogr.OFTInteger)) == 0
 
-    # 1. Create table
-    crud_lyr = gdaltest.dm_ds.CreateLayer(
-        "crud_test", geom_type=ogr.wkbPoint, options=["OVERWRITE=YES"]
-    )
-
-    crud_lyr.CreateField(ogr.FieldDefn("NAME", ogr.OFTString))
-    crud_lyr.CreateField(ogr.FieldDefn("VALUE", ogr.OFTInteger))
-
-    # 2. Insert data
-    test_features = []
     for i in range(5):
         feat = ogr.Feature(crud_lyr.GetLayerDefn())
         feat.SetField("NAME", f"feature_{i}")
         feat.SetField("VALUE", i * 10)
         feat.SetGeometryDirectly(ogr.CreateGeometryFromWkt(f"POINT ({i} {i})"))
-        result = crud_lyr.CreateFeature(feat)
-        assert result == ogr.OGRERR_NONE, f"CreateFeature{i} failed."
-        test_features.append(i + 1)
+        assert crud_lyr.CreateFeature(feat) == ogr.OGRERR_NONE
 
-    # 3. Query data
-    crud_lyr.SetAttributeFilter("VALUE > 20")
-    count = crud_lyr.GetFeatureCount()
-    assert count == 2, f"GetFeatureCount() method error,expected 2,actually {count}"
-    crud_lyr.SetAttributeFilter(None)
+    fids = [feat.GetFID() for feat in crud_lyr]
+    assert len(fids) == 5
 
-    # 4. Update data
-    crud_lyr.ResetReading()
-    feat = crud_lyr.GetNextFeature()
-    if feat is not None:
-        fid = feat.GetFID()
-        feat.SetField("name", "updated_name")
-        result = crud_lyr.SetFeature(feat)
-        assert result == ogr.OGRERR_NONE, "SetFeature() method failed."
+    with ogrtest.attribute_filter(crud_lyr, "VALUE > 20"):
+        assert crud_lyr.GetFeatureCount() == 2
 
-        # Verify update
-        updated_feat = crud_lyr.GetFeature(fid)
-        assert (
-            updated_feat.GetField("name") == "updated_name"
-        ), "SetFeature() seems to have had no effect."
+    assert crud_lyr.GetFeatureCount() == 5
 
-    # 5. Delete data
-    if test_features:
-        result = crud_lyr.DeleteFeature(test_features[0])
-        assert result == ogr.OGRERR_NONE, "DeleteFeature() method failed."
+    feat = crud_lyr.GetFeature(fids[0])
+    assert feat is not None
+    feat.SetField("NAME", "updated_name")
+    assert crud_lyr.SetFeature(feat) == ogr.OGRERR_NONE
 
-        # Verify deletion
-        deleted_feat = crud_lyr.GetFeature(test_features[0])
-        assert deleted_feat is None, "DeleteFeature() seems to have had no effect."
+    updated_feat = crud_lyr.GetFeature(fids[0])
+    assert updated_feat is not None
+    assert updated_feat.GetField("NAME") == "updated_name"
+    assert updated_feat.GetGeometryRef().ExportToIsoWkt() == "POINT (0 0)"
+
+    assert crud_lyr.DeleteFeature(fids[0]) == ogr.OGRERR_NONE
+    assert crud_lyr.GetFeature(fids[0]) is None
+    assert crud_lyr.GetFeatureCount() == 4
+
+
+###############################################################################
+# 12. Check reopened field types and widths
+
+
+def test_dameng_12_reopened_field_types(dm_ds):
+    """Test that field types and widths survive a write/reopen cycle"""
+
+    layer = _create_layer(dm_ds, "types", geom_type=ogr.wkbPoint)
+    field_defs = [
+        ("INT_FIELD", ogr.OFTInteger, None, None),
+        ("INT64_FIELD", ogr.OFTInteger64, None, None),
+        ("REAL_FIELD", ogr.OFTReal, 12, 4),
+        ("STRING_FIELD", ogr.OFTString, 20, None),
+        ("DATE_FIELD", ogr.OFTDate, None, None),
+        ("TIME_FIELD", ogr.OFTTime, None, None),
+        ("DATETIME_FIELD", ogr.OFTDateTime, None, None),
+        ("BINARY_FIELD", ogr.OFTBinary, None, None),
+    ]
+    for name, field_type, width, precision in field_defs:
+        field_defn = ogr.FieldDefn(name, field_type)
+        if width is not None:
+            field_defn.SetWidth(width)
+        if precision is not None:
+            field_defn.SetPrecision(precision)
+        assert layer.CreateField(field_defn) == 0
+
+    feat = ogr.Feature(layer.GetLayerDefn())
+    feat.SetField("INT_FIELD", 42)
+    feat.SetField("INT64_FIELD", 1234567890123)
+    feat.SetField("REAL_FIELD", 1.25)
+    feat.SetField("STRING_FIELD", "hello")
+    feat.SetGeometryDirectly(ogr.CreateGeometryFromWkt("POINT (1.5 2.5)"))
+    assert layer.CreateFeature(feat) == ogr.OGRERR_NONE
+
+    ds_read = _open_read_only()
+    try:
+        layer_read = ds_read.GetLayerByName(layer.GetName())
+        assert layer_read is not None
+        lyr_def = layer_read.GetLayerDefn()
+        expected_types = [
+            ogr.OFTInteger,
+            ogr.OFTInteger64,
+            ogr.OFTReal,
+            ogr.OFTString,
+            ogr.OFTDate,
+            ogr.OFTTime,
+            ogr.OFTDateTime,
+            ogr.OFTBinary,
+        ]
+        for i, expected_type in enumerate(expected_types):
+            assert lyr_def.GetFieldDefn(i).GetType() == expected_type
+
+        assert lyr_def.GetFieldDefn(2).GetWidth() == 12
+        assert lyr_def.GetFieldDefn(2).GetPrecision() == 4
+        assert lyr_def.GetFieldDefn(3).GetWidth() == 20
+
+        feat_read = layer_read.GetNextFeature()
+        assert feat_read is not None
+        assert feat_read.GetField("INT_FIELD") == 42
+        assert feat_read.GetField("INT64_FIELD") == 1234567890123
+        assert feat_read.GetField("REAL_FIELD") == pytest.approx(1.25)
+        assert feat_read.GetField("STRING_FIELD") == "hello"
+    finally:
+        ds_read = None
+
+
+###############################################################################
+# 13. Alter fields, rename a table and delete a layer
+
+
+def test_dameng_13_schema_operations(dm_ds):
+    """Test renaming and deleting fields, table rename, and layer deletion"""
+
+    layer = _create_layer(dm_ds, "schemaops", geom_type=ogr.wkbPoint)
+    field_defn = ogr.FieldDefn("OLD_NAME", ogr.OFTString)
+    field_defn.SetWidth(30)
+    assert layer.CreateField(field_defn) == 0
+    assert layer.CreateField(ogr.FieldDefn("DROP_ME", ogr.OFTInteger)) == 0
+
+    feat = ogr.Feature(layer.GetLayerDefn())
+    feat.SetField("OLD_NAME", "keep")
+    feat.SetField("DROP_ME", 7)
+    feat.SetGeometryDirectly(ogr.CreateGeometryFromWkt("POINT (3 4)"))
+    assert layer.CreateFeature(feat) == ogr.OGRERR_NONE
+
+    new_field = ogr.FieldDefn("NEW_NAME", ogr.OFTString)
+    new_field.SetWidth(30)
+    assert (
+        layer.AlterFieldDefn(
+            layer.GetLayerDefn().GetFieldIndex("OLD_NAME"),
+            new_field,
+            ogr.ALTER_NAME_FLAG,
+        )
+        == ogr.OGRERR_NONE
+    )
+    assert layer.GetLayerDefn().GetFieldIndex("NEW_NAME") >= 0
+    assert layer.GetLayerDefn().GetFieldIndex("OLD_NAME") < 0
+
+    assert (
+        layer.DeleteField(layer.GetLayerDefn().GetFieldIndex("DROP_ME"))
+        == ogr.OGRERR_NONE
+    )
+    assert layer.GetLayerDefn().GetFieldIndex("DROP_ME") < 0
+
+    ds_read = _open_read_only()
+    try:
+        layer_read = ds_read.GetLayerByName(layer.GetName())
+        assert layer_read is not None
+        feat_read = layer_read.GetNextFeature()
+        assert feat_read is not None
+        assert feat_read.GetField("NEW_NAME") == "keep"
+    finally:
+        ds_read = None
+
+    old_name = layer.GetName()
+    new_name = _table_name("schemaops_renamed")
+    assert layer.Rename(new_name) == ogr.OGRERR_NONE
+    assert layer.GetName() == new_name
+    _CREATED_TABLES.discard(old_name)
+    _CREATED_TABLES.add(new_name)
+
+    ds_read = _open_read_only()
+    try:
+        assert ds_read.GetLayerByName(new_name) is not None
+        assert ds_read.GetLayerByName(old_name) is None
+    finally:
+        ds_read = None
+
+    layer_index = next(
+        i
+        for i in range(dm_ds.GetLayerCount())
+        if dm_ds.GetLayer(i).GetName() == new_name
+    )
+    assert dm_ds.DeleteLayer(layer_index) == ogr.OGRERR_NONE
+    assert dm_ds.GetLayerByName(new_name) is None
+    _CREATED_TABLES.discard(new_name)
+
+
+###############################################################################
+# 14. Additional geometry types: empty geometries, Z, curves and TIN
+
+
+def test_dameng_14_additional_geometry_types(dm_ds):
+    """Test empty geometries, XYZ geometries, curves, triangles and TIN"""
+
+    # 3D coordinates require DIM=XYZ on the layer.
+    z_layer = _create_layer(
+        dm_ds,
+        "xyz",
+        geom_type=ogr.wkbUnknown,
+        options=["OVERWRITE=YES", "DIM=XYZ"],
+    )
+    z_wkts = [
+        "POINT Z (1 2 3)",
+        "LINESTRING Z (0 0 1,1 1 2)",
+        "POLYGON Z ((0 0 1,0 1 2,1 1 3,0 0 1))",
+    ]
+    with open("data/wkb_wkt/3d_1.wkt") as wkt_file:
+        z_wkts.append(wkt_file.read())
+    z_geoms = []
+    for wkt in z_wkts:
+        geom = ogr.CreateGeometryFromWkt(wkt)
+        geom.CloseRings()
+        z_geoms.append(geom)
+        feat = ogr.Feature(z_layer.GetLayerDefn())
+        feat.SetGeometry(geom)
+        assert z_layer.CreateFeature(feat) == ogr.OGRERR_NONE
+
+    ds_read = _open_read_only()
+    try:
+        layer_read = ds_read.GetLayerByName(z_layer.GetName())
+        assert layer_read is not None
+        for feat_read, expected_geom in zip(layer_read, z_geoms):
+            assert feat_read is not None
+            ogrtest.check_feature_geometry(feat_read, expected_geom)
+    finally:
+        ds_read = None
+
+    curve_layer = _create_layer(dm_ds, "curves", geom_type=ogr.wkbUnknown)
+    curve_wkts = [
+        "POINT EMPTY",
+        "LINESTRING EMPTY",
+        "POLYGON EMPTY",
+        "MULTIPOINT EMPTY",
+        "CIRCULARSTRING (0 0,1 1,2 0)",
+        "COMPOUNDCURVE (CIRCULARSTRING (0 0,1 1,2 0),(2 0,3 0))",
+        "CURVEPOLYGON (CIRCULARSTRING (0 0,1 1,2 0,1 -1,0 0))",
+        "MULTICURVE (LINESTRING (0 0,1 1),CIRCULARSTRING (1 1,2 2,3 1))",
+        "MULTISURFACE (POLYGON ((0 0,0 1,1 1,1 0,0 0)))",
+        "TRIANGLE ((0 0,0 1,1 0,0 0))",
+        "TIN (((0 0,0 1,1 0,0 0)),((1 0,1 1,0 1,1 0)))",
+    ]
+    expected_geoms = []
+    for wkt in curve_wkts:
+        geom = ogr.CreateGeometryFromWkt(wkt)
+        assert geom is not None
+        geom.CloseRings()
+        expected_geoms.append(geom)
+        feat = ogr.Feature(curve_layer.GetLayerDefn())
+        feat.SetGeometry(geom)
+        assert curve_layer.CreateFeature(feat) == ogr.OGRERR_NONE
+
+    ds_read = _open_read_only()
+    try:
+        layer_read = ds_read.GetLayerByName(curve_layer.GetName())
+        assert layer_read is not None
+        assert layer_read.GetFeatureCount() == len(curve_wkts)
+        for feat_read, expected_geom in zip(layer_read, expected_geoms):
+            assert feat_read is not None
+            assert feat_read.GetGeometryRef() is not None
+            if expected_geom.IsEmpty():
+                assert feat_read.GetGeometryRef().IsEmpty()
+            else:
+                ogrtest.check_feature_geometry(feat_read, expected_geom)
+    finally:
+        ds_read = None
+
+
+###############################################################################
+# 15. Driver metadata and capabilities
+
+
+def test_dameng_15_capabilities_and_metadata(dm_ds, poly_layer):
+    """Test driver metadata, datasource capabilities and layer capabilities"""
+
+    driver = gdal.GetDriverByName("DAMENG")
+    assert driver is not None
+    assert driver.GetMetadataItem(gdal.DCAP_VECTOR) == "YES"
+    assert driver.GetMetadataItem(gdal.DCAP_CREATE) == "YES"
+    assert driver.GetMetadataItem(gdal.DCAP_CREATE_LAYER) == "YES"
+    assert driver.GetMetadataItem(gdal.DCAP_DELETE_LAYER) == "YES"
+    assert driver.GetMetadataItem(gdal.DCAP_CREATE_FIELD) == "YES"
+    assert driver.GetMetadataItem(gdal.DCAP_DELETE_FIELD) == "YES"
+    assert driver.GetMetadataItem(gdal.DCAP_CURVE_GEOMETRIES) == "YES"
+    assert driver.GetMetadataItem(gdal.DCAP_MEASURED_GEOMETRIES) == "YES"
+    assert driver.GetMetadataItem(gdal.DCAP_Z_GEOMETRIES) == "YES"
+    assert driver.GetMetadataItem("DMD_CONNECTION_PREFIX") == "DAMENG:"
+
+    assert dm_ds.TestCapability(ogr.ODsCCreateLayer)
+    assert dm_ds.TestCapability(ogr.ODsCDeleteLayer)
+    assert dm_ds.TestCapability(ogr.ODsCCreateGeomFieldAfterCreateLayer)
+    assert dm_ds.TestCapability(ogr.ODsCRandomLayerWrite)
+
+    for capability in [
+        ogr.OLCSequentialWrite,
+        ogr.OLCRandomRead,
+        ogr.OLCRandomWrite,
+        ogr.OLCUpdateFeature,
+        ogr.OLCDeleteFeature,
+        ogr.OLCCreateField,
+        ogr.OLCDeleteField,
+        ogr.OLCAlterFieldDefn,
+        ogr.OLCRename,
+        ogr.OLCFastFeatureCount,
+        ogr.OLCFastSetNextByIndex,
+        ogr.OLCFastSpatialFilter,
+        ogr.OLCFastGetExtent,
+        ogr.OLCStringsAsUTF8,
+        ogr.OLCCurveGeometries,
+        ogr.OLCMeasuredGeometries,
+        ogr.OLCZGeometries,
+    ]:
+        assert poly_layer.TestCapability(capability), capability
+
+    ds_read = _open_read_only()
+    try:
+        layer_read = ds_read.GetLayerByName(poly_layer.GetName())
+        assert layer_read is not None
+        assert layer_read.TestCapability(ogr.OLCRandomRead)
+        assert not layer_read.TestCapability(ogr.OLCSequentialWrite)
+        assert not layer_read.TestCapability(ogr.OLCRandomWrite)
+        assert not layer_read.TestCapability(ogr.OLCCreateField)
+    finally:
+        ds_read = None

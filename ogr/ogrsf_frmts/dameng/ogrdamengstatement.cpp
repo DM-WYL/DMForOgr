@@ -665,6 +665,11 @@ CPLErr OGRDAMENGStatement::Execute(const char *pszSQLStatement, int nMode)
     blob_len = reinterpret_cast<int *>(CPLCalloc(sizeof(int), column_count));
     col_len = reinterpret_cast<slength **>(
         CPLCalloc(sizeof(slength *), column_count + 1));
+    for (int iColumn = 0; iColumn < column_count; iColumn++)
+    {
+        col_len[iColumn] =
+            reinterpret_cast<slength *>(CPLCalloc(sizeof(slength), 1));
+    }
     result = reinterpret_cast<char **>(
         CPLCalloc(sizeof(char *), nRawColumnCount + 1));
 
