@@ -17,6 +17,12 @@ conda install -c conda-forge rattler-build yq -y
 
 git clone  https://github.com/conda-forge/gdal-feedstock.git
 
+# The checkout directory is the repository name (DMForOgr here), not "gdal".
+# Resolve the source tree from this script's location instead.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+echo "Project Root detected as: $PROJECT_ROOT"
+
 cd gdal-feedstock
 
 # Patch version: "X.Y.Z" to "X.Y.99"
@@ -25,7 +31,7 @@ mv recipe.yaml recipe/recipe.yaml
 
 cat > recipe/recipe_clobber.yaml <<EOL
 source:
-  path: ../../../gdal
+  path: ${PROJECT_ROOT}
 
 build:
   number: 2112

@@ -669,10 +669,8 @@ char *OGRDAMENGCommonLaunderName(const char *pszSrcName,
 void OGRDAMENGCommonAppendFieldValue(CPLString &osCommand,
                                      OGRFeature *poFeature, int i);
 
-OGRErr OGRDAMENGGeometryToGSerialized(const OGRGeometry *poGeometry,
-                                      int nSrsId,
-                                      GByte **ppabyBuffer,
-                                      size_t *pnSize);
+OGRErr OGRDAMENGGeometryToGSerialized(const OGRGeometry *poGeometry, int nSrsId,
+                                      GByte **ppabyBuffer, size_t *pnSize);
 
 OGRErr OGRDAMENGGeometryFromGSerialized(const GByte *pabyBuffer,
                                         size_t nBufferSize,

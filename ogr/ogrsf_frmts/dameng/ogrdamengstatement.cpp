@@ -380,9 +380,8 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
             reinterpret_cast<GByte ***>(CPLCalloc(sizeof(GByte **), i));
         for (int iparam = 0; iparam < i; iparam++)
         {
-            insert_geovalues[iparam] =
-                reinterpret_cast<GByte **>(CPLCalloc(sizeof(GByte *),
-                                                     FORCED_INSERT_NUM));
+            insert_geovalues[iparam] = reinterpret_cast<GByte **>(
+                CPLCalloc(sizeof(GByte *), FORCED_INSERT_NUM));
         }
 
         valuesnum = param_nums - i;
@@ -429,8 +428,8 @@ CPLErr OGRDAMENGStatement::Execute_for_insert(OGRDAMENGFeatureDefn *params,
                     GByte *pabyGeometry = nullptr;
                     size_t nGeometrySize = 0;
                     if (OGRDAMENGGeometryToGSerialized(
-                            poGeom, nSRSId, &pabyGeometry,
-                            &nGeometrySize) != OGRERR_NONE)
+                            poGeom, nSRSId, &pabyGeometry, &nGeometrySize) !=
+                        OGRERR_NONE)
                     {
                         CPLError(CE_Failure, CPLE_AppDefined,
                                  "failed to serialize geometry value");

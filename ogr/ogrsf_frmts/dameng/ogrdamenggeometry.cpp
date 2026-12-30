@@ -214,8 +214,7 @@ void AppendWkbOrdinates(std::vector<GByte> &abyOut,
 #ifdef CPL_LSB
     // On little-endian hosts the in-memory doubles already have the byte
     // order required by the NDR WKB we produce.
-    const GByte *pabyValues =
-        reinterpret_cast<const GByte *>(adfValues.data());
+    const GByte *pabyValues = reinterpret_cast<const GByte *>(adfValues.data());
     abyOut.insert(abyOut.end(), pabyValues,
                   pabyValues + adfValues.size() * sizeof(double));
 #else
@@ -225,7 +224,7 @@ void AppendWkbOrdinates(std::vector<GByte> &abyOut,
 }
 
 /************************************************************************/
-/*                       WKB reader (OGR -> DM)                         */
+/*                        WKB reader (OGR -> DM)                        */
 /************************************************************************/
 
 class DMWkbReader
@@ -483,7 +482,7 @@ bool DMWkbReader::ReadGeometry(DMGeometry &oGeom, int nExpectedDims)
 }
 
 /************************************************************************/
-/*                     WKB output (DM -> OGR)                           */
+/*                        WKB output (DM -> OGR)                        */
 /************************************************************************/
 
 bool AppendWkbGeometry(std::vector<GByte> &abyOut, const DMGeometry &oGeom)
@@ -508,7 +507,8 @@ bool AppendWkbGeometry(std::vector<GByte> &abyOut, const DMGeometry &oGeom)
         if (oGeom.adfOrdinates.empty())
         {
             for (int i = 0; i < nDims; ++i)
-                AppendLEDouble(abyOut, std::numeric_limits<double>::quiet_NaN());
+                AppendLEDouble(abyOut,
+                               std::numeric_limits<double>::quiet_NaN());
         }
         else
         {
@@ -519,8 +519,7 @@ bool AppendWkbGeometry(std::vector<GByte> &abyOut, const DMGeometry &oGeom)
         return true;
     }
 
-    if (oGeom.nType == DM_BLOB_LINESTRING ||
-        oGeom.nType == DM_BLOB_CIRCSTRING)
+    if (oGeom.nType == DM_BLOB_LINESTRING || oGeom.nType == DM_BLOB_CIRCSTRING)
     {
         if (oGeom.adfOrdinates.size() % nDims != 0)
             return false;
@@ -539,9 +538,9 @@ bool AppendWkbGeometry(std::vector<GByte> &abyOut, const DMGeometry &oGeom)
         AppendLE32(abyOut, bEmpty ? 0 : 1);
         if (!bEmpty)
         {
-            AppendLE32(abyOut, static_cast<uint32_t>(
-                                   oGeom.adfOrdinates.size() /
-                                   static_cast<size_t>(nDims)));
+            AppendLE32(abyOut,
+                       static_cast<uint32_t>(oGeom.adfOrdinates.size() /
+                                             static_cast<size_t>(nDims)));
             AppendWkbOrdinates(abyOut, oGeom.adfOrdinates);
         }
         return true;
@@ -585,8 +584,7 @@ size_t WkbGeometrySize(const DMGeometry &oGeom)
                    ? 5 + static_cast<size_t>(oGeom.nDims()) * sizeof(double)
                    : nSize;
     }
-    if (oGeom.nType == DM_BLOB_LINESTRING ||
-        oGeom.nType == DM_BLOB_CIRCSTRING)
+    if (oGeom.nType == DM_BLOB_LINESTRING || oGeom.nType == DM_BLOB_CIRCSTRING)
     {
         return nSize + 4;
     }
@@ -608,7 +606,7 @@ size_t WkbGeometrySize(const DMGeometry &oGeom)
 }
 
 /************************************************************************/
-/*                    DMGEO2 blob reading helpers                       */
+/*                     DMGEO2 blob reading helpers                      */
 /************************************************************************/
 
 bool ReadNativeU32(const GByte *pabyData, size_t nLimit, size_t &nOffset,
@@ -628,7 +626,8 @@ bool ReadNativeDoubles(const GByte *pabyData, size_t nLimit, size_t &nOffset,
         return false;
     adfValues.resize(nCount);
     if (nCount > 0)
-        std::memcpy(adfValues.data(), pabyData + nOffset, nCount * sizeof(double));
+        std::memcpy(adfValues.data(), pabyData + nOffset,
+                    nCount * sizeof(double));
     nOffset += nCount * sizeof(double);
     return true;
 }
@@ -669,8 +668,7 @@ bool ParseDMBody(const GByte *pabyData, size_t nLimit, size_t &nOffset,
         if (!ReadNativeU32(pabyData, nLimit, nOffset, nPoints))
             return false;
         if (static_cast<size_t>(nPoints) >
-            (nLimit - nOffset) /
-                (sizeof(double) * static_cast<size_t>(nDims)))
+            (nLimit - nOffset) / (sizeof(double) * static_cast<size_t>(nDims)))
             return false;
         return ReadNativeDoubles(pabyData, nLimit, nOffset,
                                  static_cast<size_t>(nPoints) * nDims,
@@ -764,7 +762,7 @@ bool ParseDMSerializedGeometry(const GByte *pabyData, size_t nBufferSize,
     size_t nOffset = 8;
     if (bExtended)
     {
-        if (nOffset > nSize || nSize - nOffset < 8)
+        if (nSize - nOffset < 8)
             return false;
         nOffset += 8;
     }
@@ -773,7 +771,7 @@ bool ParseDMSerializedGeometry(const GByte *pabyData, size_t nBufferSize,
     {
         const size_t nFloats =
             bGeodetic ? 6 : static_cast<size_t>(2) * (2 + bHasZ + bHasM);
-        if (nOffset > nSize || nSize - nOffset < nFloats * sizeof(float))
+        if (nSize - nOffset < nFloats * sizeof(float))
             return false;
         nOffset += nFloats * sizeof(float);
     }
@@ -823,15 +821,13 @@ bool AppendDMBody(const DMGeometry &oGeom, std::vector<GByte> &abyOut)
     }
 
     if (oGeom.nType == DM_BLOB_LINESTRING ||
-        oGeom.nType == DM_BLOB_CIRCSTRING ||
-        oGeom.nType == DM_BLOB_TRIANGLE)
+        oGeom.nType == DM_BLOB_CIRCSTRING || oGeom.nType == DM_BLOB_TRIANGLE)
     {
         if (oGeom.adfOrdinates.size() % nDims != 0)
             return false;
-        AppendNativeU32(
-            abyOut,
-            static_cast<uint32_t>(oGeom.adfOrdinates.size() /
-                                  static_cast<size_t>(nDims)));
+        AppendNativeU32(abyOut,
+                        static_cast<uint32_t>(oGeom.adfOrdinates.size() /
+                                              static_cast<size_t>(nDims)));
         AppendNative(abyOut, oGeom.adfOrdinates.data(),
                      oGeom.adfOrdinates.size() * sizeof(double));
         return true;
@@ -844,10 +840,9 @@ bool AppendDMBody(const DMGeometry &oGeom, std::vector<GByte> &abyOut)
         {
             if (adfRing.size() % nDims != 0)
                 return false;
-            AppendNativeU32(
-                abyOut,
-                static_cast<uint32_t>(adfRing.size() /
-                                      static_cast<size_t>(nDims)));
+            AppendNativeU32(abyOut,
+                            static_cast<uint32_t>(adfRing.size() /
+                                                  static_cast<size_t>(nDims)));
         }
         if (oGeom.aoRings.size() % 2 != 0)
             AppendNativeU32(abyOut, 0);
@@ -915,8 +910,7 @@ size_t CountVertices(const DMGeometry &oGeom)
             size_t nCount = 0;
             for (const auto &adfRing : oGeom.aoRings)
             {
-                nCount += adfRing.size() /
-                          static_cast<size_t>(oGeom.nDims());
+                nCount += adfRing.size() / static_cast<size_t>(oGeom.nDims());
             }
             return nCount;
         }
@@ -945,8 +939,7 @@ bool NeedsBBox(const DMGeometry &oGeom)
         case DM_BLOB_MULTIPOINT:
             return oGeom.aoChildren.size() != 1;
         case DM_BLOB_MULTILINESTRING:
-            return !(oGeom.aoChildren.size() == 1 &&
-                     CountVertices(oGeom) <= 2);
+            return !(oGeom.aoChildren.size() == 1 && CountVertices(oGeom) <= 2);
         default:
             return true;
     }
@@ -1030,9 +1023,8 @@ uint32_t ClampSrid(int nSrid)
         return 0;
     if (nSrid > SRID_MAXIMUM)
     {
-        const int nNewSrid =
-            SRID_USER_MAXIMUM + 1 +
-            (nSrid % (SRID_MAXIMUM - SRID_USER_MAXIMUM - 1));
+        const int nNewSrid = SRID_USER_MAXIMUM + 1 +
+                             (nSrid % (SRID_MAXIMUM - SRID_USER_MAXIMUM - 1));
         CPLError(CE_Warning, CPLE_AppDefined,
                  "SRID value %d > SRID_MAXIMUM converted to %d", nSrid,
                  nNewSrid);
@@ -1112,7 +1104,7 @@ bool BuildDMSerializedGeometry(const DMGeometry &oGeom, int nSrid,
 }  // namespace
 
 /************************************************************************/
-/*                   OGRDAMENGGeometryToGSerialized()                       */
+/*                   OGRDAMENGGeometryToGSerialized()                   */
 /************************************************************************/
 
 /**
@@ -1126,7 +1118,7 @@ bool BuildDMSerializedGeometry(const DMGeometry &oGeom, int nSrid,
  * @return OGRERR_NONE on success.
  */
 OGRErr OGRDAMENGGeometryToGSerialized(const OGRGeometry *poGeometry, int nSrid,
-                                   GByte **ppabyBuffer, size_t *pnSize)
+                                      GByte **ppabyBuffer, size_t *pnSize)
 {
     if (ppabyBuffer == nullptr || pnSize == nullptr)
         return OGRERR_FAILURE;
@@ -1165,7 +1157,7 @@ OGRErr OGRDAMENGGeometryToGSerialized(const OGRGeometry *poGeometry, int nSrid,
 }
 
 /************************************************************************/
-/*                  OGRDAMENGGeometryFromGSerialized()                      */
+/*                  OGRDAMENGGeometryFromGSerialized()                  */
 /************************************************************************/
 
 /**
@@ -1179,8 +1171,8 @@ OGRErr OGRDAMENGGeometryToGSerialized(const OGRGeometry *poGeometry, int nSrid,
  * @return OGRERR_NONE on success.
  */
 OGRErr OGRDAMENGGeometryFromGSerialized(const GByte *pabyBuffer,
-                                     size_t nBufferSize,
-                                     OGRGeometry **ppoGeometry)
+                                        size_t nBufferSize,
+                                        OGRGeometry **ppoGeometry)
 {
     if (ppoGeometry == nullptr)
         return OGRERR_FAILURE;
